@@ -1,6 +1,6 @@
 # sale_api/services.py
 from datetime import timedelta
-from decimal import Decimal, ROUND_HALF_UP
+from decimal import Decimal
 
 from account_api.models import AccountType, ChartOfAccount
 from django.conf import settings
@@ -933,8 +933,7 @@ def get_sales_by_category(days):
     Covers ``days`` days ending today. CANCELLED and RETURNED sales
     are excluded. A product in several categories is counted in
     each of them; a product with no category is reported as
-    "Uncategorized". Percentages are the share of each row in the
-    reported total.
+    "Uncategorized".
     """
     end_date = timezone.now().date()
     start_date = end_date - timedelta(days=days - 1)
@@ -953,7 +952,10 @@ def get_sales_by_category(days):
         )
         .order_by()
         .values(cat_id=F('product_variant__product__categories__id'))
-        .annotate(sales=Sum('line_total'))
+        .annotate(
+            sales=Sum('line_total'),
+            units=Sum('quantity'),
+        )
     )
 
     category_map = {
@@ -981,25 +983,18 @@ def get_sales_by_category(days):
             'name': name,
             'slug': slug,
             'sales_amount': Decimal('0.00'),
+            'units_sold': 0,
         })
         bucket['sales_amount'] += row['sales'] or Decimal('0.00')
+        bucket['units_sold'] += row['units'] or 0
 
-    total_sales = sum(
-        (bucket['sales_amount'] for bucket in buckets.values()),
-        Decimal('0.00'),
-    )
-    categories = []
-    for bucket in buckets.values():
-        if total_sales:
-            percentage = (
-                bucket['sales_amount'] / total_sales * 100
-            ).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
-        else:
-            percentage = Decimal('0.00')
-        bucket['percentage'] = percentage
-        categories.append(bucket)
+    categories = list(buckets.values())
     categories.sort(
         key=lambda bucket: (-bucket['sales_amount'], bucket['name'])
+    )
+    total_sales = sum(
+        (bucket['sales_amount'] for bucket in categories),
+        Decimal('0.00'),
     )
 
     return {
