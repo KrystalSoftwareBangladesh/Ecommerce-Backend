@@ -1,12 +1,14 @@
 # product_api/services/product.py
 from django.core.exceptions import ValidationError
 from django.db import transaction
-from django.db.models import F
+from django.db.models import F, Sum, Count
 from django.utils import timezone
+from datetime import timedelta
 
 from product_api.models import ProductImage, Product, ProductVariant
 
 from .product_image import set_product_image_resolution
+from sale_api.models import SaleItem, SaleStatus
 
 
 DEFAULT_VARIANT_SKU_PREFIX = 'P-'
@@ -255,3 +257,87 @@ def soft_delete_product(product, deleted_by=None):
         )
 
         return product
+
+
+def get_top_selling_products(days, request=None):
+    """Return the top five selling products for the given period."""
+
+    end_date = timezone.now().date()
+    start_date = end_date - timedelta(days=days - 1)
+
+    rows = (
+        SaleItem.objects.filter(
+            sale__is_active=True,
+            sale__sale_date__gte=start_date,
+            sale__sale_date__lte=end_date,
+            product_variant__product__is_active=True,
+        )
+        .exclude(
+            sale__status__in=[
+                SaleStatus.CANCELLED,
+                SaleStatus.RETURNED,
+            ],
+        )
+        .order_by()
+        .values(
+            'product_variant__product_id',
+            'product_variant__product__name',
+        )
+        .annotate(
+            sold_units=Sum('quantity'),
+            order_count=Count('sale_id', distinct=True),
+        )
+        .order_by(
+            '-sold_units',
+            'product_variant__product_id',
+        )[:5]
+    )
+
+    rows = list(rows)
+
+    product_ids = [
+        row['product_variant__product_id']
+        for row in rows
+    ]
+
+    images = ProductImage.objects.filter(
+        product_id__in=product_ids,
+        is_default=True,
+        is_active=True,
+        deleted_at__isnull=True,
+    ).only('product_id', 'image')
+
+    image_map = {
+        image.product_id: image
+        for image in images
+    }
+
+    products = []
+
+    for row in rows:
+        product_id = row['product_variant__product_id']
+        image = image_map.get(product_id)
+
+        default_image = None
+        if image and image.image:
+            image_url = image.image.url
+            default_image = (
+                request.build_absolute_uri(image_url)
+                if request else image_url
+            )
+
+        products.append({
+            'product_name': row['product_variant__product__name'],
+            'default_image': default_image,
+            'sold_units': row['sold_units'],
+            'order_count': row['order_count'],
+        })
+
+    return {
+        'period': {
+            'days': days,
+            'start_date': start_date,
+            'end_date': end_date,
+        },
+        'products': products,
+    }
