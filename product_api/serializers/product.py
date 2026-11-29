@@ -300,3 +300,26 @@ class ProductVariantCreateUpdateSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError(
                 "A variant with this SKU already exists.")
         return value
+
+
+class TopSellingProductsQuerySerializer(serializers.Serializer):
+    days = serializers.IntegerField(
+        required=False,
+        default=90,
+        min_value=1,
+        max_value=365,
+    )
+
+
+class TopSellingProductSerializer(serializers.Serializer):
+    product_name = serializers.CharField()
+    default_image = serializers.URLField(
+        allow_null=True,
+    )
+    sold_units = serializers.IntegerField()
+    order_count = serializers.IntegerField()
+
+
+class TopSellingProductsReportSerializer(serializers.Serializer):
+    success = serializers.BooleanField()
+    data = serializers.DictField()
