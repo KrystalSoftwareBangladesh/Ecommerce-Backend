@@ -320,6 +320,18 @@ class TopSellingProductSerializer(serializers.Serializer):
     order_count = serializers.IntegerField()
 
 
+class TopSellingProductsPeriodSerializer(serializers.Serializer):
+    days = serializers.IntegerField()
+    start_date = serializers.DateField()
+    end_date = serializers.DateField()
+
+
+class TopSellingProductsDataSerializer(serializers.Serializer):
+    period = TopSellingProductsPeriodSerializer()
+    products = TopSellingProductSerializer(many=True)
+
+
 class TopSellingProductsReportSerializer(serializers.Serializer):
     success = serializers.BooleanField()
-    data = serializers.DictField()
+    # data = serializers.DictField()
+    data = TopSellingProductsDataSerializer()

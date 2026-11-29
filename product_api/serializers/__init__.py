@@ -10,6 +10,8 @@ from .product import (
     ProductVariantCreateUpdateSerializer,
     TopSellingProductsQuerySerializer,
     TopSellingProductSerializer,
+    TopSellingProductsPeriodSerializer,
+    TopSellingProductsDataSerializer,
     TopSellingProductsReportSerializer,
 )
 from .brand import (
@@ -48,6 +50,8 @@ __all__ = [
     "ProductVariantCreateUpdateSerializer",
     "TopSellingProductsQuerySerializer",
     "TopSellingProductSerializer",
+    "TopSellingProductsPeriodSerializer",
+    "TopSellingProductsDataSerializer",
     "TopSellingProductsReportSerializer",
     "BrandListSerializer",
     "BrandDetailSerializer",
