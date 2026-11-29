@@ -313,6 +313,7 @@ class TopSellingProductsQuerySerializer(serializers.Serializer):
 
 class TopSellingProductSerializer(serializers.Serializer):
     product_name = serializers.CharField()
+    slug = serializers.SlugField()
     default_image = serializers.URLField(
         allow_null=True,
     )
