@@ -527,8 +527,7 @@ class SaleViewSet(CustomPermissionAccessMixin, viewsets.ModelViewSet):
             "RETURNED sales are excluded. A product in several "
             "categories is counted in each of them; products "
             "without a category are reported as \"Uncategorized\". "
-            "Percentages are the share of each row in the "
-            "reported total."
+            "Each row also reports its sold unit count."
         ),
         parameters=[
             OpenApiParameter(

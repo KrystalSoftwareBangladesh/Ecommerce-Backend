@@ -147,9 +147,9 @@ today (`days`, default `90`, max `365`). `CANCELLED` and `RETURNED`
 sales and soft-deleted sales are excluded. A sale is attributed to the
 root of each of its product's category trees (a product in several
 categories is counted in each of them), and products without a category
-are reported as "Uncategorized"; percentages are each row's share of the
-reported total. Rows are ordered by sales amount descending. It is not
-paginated and does not honour the list filters.
+are reported as "Uncategorized"; each row also reports `units_sold`,
+the sum of its sale item quantities. Rows are ordered by sales amount
+descending. It is not paginated and does not honour the list filters.
 
 ### Storefront orders
 

@@ -397,9 +397,7 @@ class SalesByCategoryRowSerializer(serializers.Serializer):
     sales_amount = serializers.DecimalField(
         max_digits=20, decimal_places=2
     )
-    percentage = serializers.DecimalField(
-        max_digits=5, decimal_places=2
-    )
+    units_sold = serializers.IntegerField()
 
 
 class SalesByCategoryDataSerializer(serializers.Serializer):

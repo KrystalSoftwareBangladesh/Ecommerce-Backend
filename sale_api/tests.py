@@ -2087,7 +2087,7 @@ class SaleSalesByCategoryApiTests(APITestCase):
     def _create_sale(
         self, variant, line_total,
         sale_status=SaleStatus.DELIVERED, sale_date=None,
-        is_active=True,
+        is_active=True, quantity=1,
     ):
         sale = Sale.objects.create(
             customer=self.customer,
@@ -2102,19 +2102,20 @@ class SaleSalesByCategoryApiTests(APITestCase):
         SaleItem.objects.create(
             sale=sale,
             product_variant=variant,
-            quantity=1,
+            quantity=quantity,
             unit_price=line_total,
             line_total=line_total,
         )
         return sale
 
-    def test_groups_by_top_level_category_with_shares(self):
+    def test_groups_by_top_level_category_with_units(self):
         electronics = self._create_category('Electronics')
         phones = self._create_category('Phones', parent=electronics)
         apparel = self._create_category('Apparel')
         self._create_sale(
             self._create_variant('SKU-EL-1', 'Phone X', phones),
             Decimal('300.00'),
+            quantity=2,
         )
         self._create_sale(
             self._create_variant('SKU-AP-1', 'Shirt', apparel),
@@ -2140,15 +2141,15 @@ class SaleSalesByCategoryApiTests(APITestCase):
             [
                 (
                     row['id'], row['name'], row['slug'],
-                    row['sales_amount'], row['percentage'],
+                    row['sales_amount'], row['units_sold'],
                 )
                 for row in data['categories']
             ],
             [
                 (electronics.id, 'Electronics', 'electronics',
-                 '300.00', '75.00'),
+                 '300.00', 2),
                 (apparel.id, 'Apparel', 'apparel',
-                 '100.00', '25.00'),
+                 '100.00', 1),
             ],
         )
 
@@ -2190,12 +2191,12 @@ class SaleSalesByCategoryApiTests(APITestCase):
         self.assertEqual(
             [
                 (row['id'], row['name'], row['slug'],
-                 row['sales_amount'], row['percentage'])
+                 row['sales_amount'], row['units_sold'])
                 for row in data['categories']
             ],
             [
                 (None, 'Uncategorized', None,
-                 '120.00', '100.00'),
+                 '120.00', 1),
             ],
         )
 
@@ -2216,12 +2217,12 @@ class SaleSalesByCategoryApiTests(APITestCase):
         self.assertEqual(data['total_sales'], '200.00')
         self.assertEqual(
             [
-                (row['name'], row['sales_amount'], row['percentage'])
+                (row['name'], row['sales_amount'], row['units_sold'])
                 for row in data['categories']
             ],
             [
-                ('Audio', '100.00', '50.00'),
-                ('Gadgets', '100.00', '50.00'),
+                ('Audio', '100.00', 1),
+                ('Gadgets', '100.00', 1),
             ],
         )
 
