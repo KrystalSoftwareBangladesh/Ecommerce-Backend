@@ -282,6 +282,7 @@ def get_top_selling_products(days, request=None):
         .values(
             'product_variant__product_id',
             'product_variant__product__name',
+            'product_variant__product__slug',
         )
         .annotate(
             sold_units=Sum('quantity'),
@@ -328,6 +329,7 @@ def get_top_selling_products(days, request=None):
 
         products.append({
             'product_name': row['product_variant__product__name'],
+            'slug': row['product_variant__product__slug'],
             'default_image': default_image,
             'sold_units': row['sold_units'],
             'order_count': row['order_count'],
