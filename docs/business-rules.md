@@ -523,8 +523,8 @@ the published set and can never surface a draft or a soft-deleted post.
 - Categories reuse the shared `Category` tree; a post may have several
   categories and several tags.
 - Tags are written on create/update but are not included in blog post
-  read responses (list or detail) — tag data is served only by the blog
-  tag endpoints.
+  read responses (list or detail) — a post's tags are served by
+  `GET /api/v1/blog/posts/{id}/tags/` and the blog tag endpoints.
 - Deleting a post or a tag is a soft delete.
 
 ### View count
@@ -574,8 +574,12 @@ the published set and can never surface a draft or a soft-deleted post.
   same for every caller. Tags without any such post are omitted. A post
   on several tags counts on each of them.
 - Each entry is minimal: `id`, `name`, `blog_post_count`.
-
-## Sitemap
+- `GET /api/v1/blog/posts/{id}/tags/` is public and lists the tags
+  attached to one blog post (identified by id or slug). It applies the
+  same public visibility gate as the post detail read: a caller without
+  `view_blogpost` reaches published posts only. Inactive and
+  soft-deleted tags are omitted. Each entry is minimal: `id`, `name`,
+  `slug`, ordered by name. The response is a plain, unpaginated list.
 
 `GET /api/v1/seo/sitemap-urls/` (`meta_api`) is public, read-only and
 unpaginated. It returns `products`, `categories`, `brands` and `blogs`,

@@ -31,10 +31,12 @@ from blog_api.serializers import (
     BlogPostUpdateSerializer,
     BlogPostCategoryAddSerializer,
     BlogPostMostViewedSerializer,
+    BlogTagSummarySerializer,
 )
 from blog_api.services import (
     delete_blog_post,
     get_blog_categories_with_post_counts,
+    get_blog_post_tags,
     get_most_viewed_blog_posts,
     publish_blog_post,
     record_blog_post_view,
@@ -73,7 +75,13 @@ class BlogPostViewSet(
     without being allowed to put them live.
     """
     permission_classes = [IsAuthenticated, ModelPermissionAccess]
-    public_actions = ["list", "retrieve", "categories", "most_viewed"]
+    public_actions = [
+        "list",
+        "retrieve",
+        "categories",
+        "most_viewed",
+        "tags",
+    ]
     custom_permissions = {
         "publish": "publish_blog_post",
         "unpublish": "unpublish_blog_post",
@@ -333,6 +341,35 @@ class BlogPostViewSet(
         return self._detail_response(
             updated_post,
             status.HTTP_200_OK,
+        )
+
+    @extend_schema(
+        tags=["Blog"],
+        parameters=[BLOG_POST_LOOKUP_PARAMETER],
+        request=None,
+        responses={200: BlogTagSummarySerializer(many=True)},
+        description=(
+            "The tags attached to a blog post, identified by ID or "
+            "slug. Public and limited to published posts, like the "
+            "detail read. Inactive and deleted tags are omitted. "
+            "Returns a plain, unpaginated list of `id`, `name`, "
+            "`slug`, ordered by name."
+        ),
+    )
+    @action(
+        detail=True,
+        methods=["get"],
+        url_path="tags",
+        filter_backends=[],
+        pagination_class=None,
+    )
+    def tags(self, request, id=None):
+        post = self.get_object()
+
+        tags = get_blog_post_tags(post=post)
+
+        return Response(
+            BlogTagSummarySerializer(tags, many=True).data,
         )
 
     @extend_schema(
