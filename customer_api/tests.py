@@ -1,4 +1,7 @@
+from datetime import timedelta
+
 from django.test import TestCase
+from django.utils import timezone
 from rest_framework.test import APIClient
 from rest_framework import status
 
@@ -321,3 +324,77 @@ class CustomerAddressAutoProvisionTestCase(TestCase):
                 user=self.user
             ).exists()
         )
+
+
+class CustomerSignupReportAPITestCase(TestCase):
+    """Test cases for GET /api/v1/customers/reports/new-customers/."""
+
+    def setUp(self):
+        self.client = APIClient()
+        self.user = User.objects.create_user(
+            username="reporter@example.com",
+            email="reporter@example.com",
+            password="TestPass123!",
+        )
+        self.client.force_authenticate(user=self.user)
+        self.url = "/api/v1/customers/reports/new-customers/"
+
+    def _create_profile_on(self, day, *, is_active=True, suffix=""):
+        user = User.objects.create_user(
+            username=f"signup{suffix}{day.isoformat()}@example.com",
+            email=f"signup{suffix}{day.isoformat()}@example.com",
+            password="TestPass123!",
+        )
+        profile = CustomerProfile.objects.create(
+            user=user, customer_type="WEBSITE", is_active=is_active,
+        )
+        CustomerProfile.objects.filter(pk=profile.pk).update(
+            created_at=timezone.now().replace(
+                hour=12, minute=0, second=0, microsecond=0,
+            ) - timedelta(days=(timezone.now().date() - day).days),
+        )
+        return profile
+
+    def test_requires_authentication(self):
+        self.client.force_authenticate(user=None)
+        resp = self.client.get(self.url)
+        self.assertEqual(resp.status_code, status.HTTP_401_UNAUTHORIZED)
+
+    def test_default_days_window(self):
+        resp = self.client.get(self.url)
+        self.assertEqual(resp.status_code, status.HTTP_200_OK)
+        self.assertTrue(resp.data["success"])
+        self.assertEqual(resp.data["data"]["period"]["days"], 90)
+        self.assertEqual(len(resp.data["data"]["daily_trend"]), 90)
+
+    def test_counts_signups_per_day_and_zero_fills(self):
+        today = timezone.now().date()
+        self._create_profile_on(today)
+        self._create_profile_on(today, suffix="b")
+        self._create_profile_on(today - timedelta(days=2))
+
+        resp = self.client.get(f"{self.url}?days=5")
+        self.assertEqual(resp.status_code, status.HTTP_200_OK)
+        trend = {
+            row["date"]: row["count"]
+            for row in resp.data["data"]["daily_trend"]
+        }
+        self.assertEqual(len(trend), 5)
+        self.assertEqual(trend[str(today)], 2)
+        self.assertEqual(trend[str(today - timedelta(days=2))], 1)
+        self.assertEqual(trend[str(today - timedelta(days=1))], 0)
+
+    def test_excludes_inactive_profiles(self):
+        today = timezone.now().date()
+        self._create_profile_on(today, is_active=False)
+
+        resp = self.client.get(f"{self.url}?days=5")
+        trend = {
+            row["date"]: row["count"]
+            for row in resp.data["data"]["daily_trend"]
+        }
+        self.assertEqual(trend[str(today)], 0)
+
+    def test_rejects_days_over_max(self):
+        resp = self.client.get(f"{self.url}?days=400")
+        self.assertEqual(resp.status_code, status.HTTP_400_BAD_REQUEST)
