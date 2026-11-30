@@ -2,10 +2,12 @@
 from django.core.exceptions import ValidationError as DjangoValidationError
 from datetime import timedelta
 from decimal import ROUND_HALF_UP, Decimal
-from django.db.models import Count, Sum
+from django.db.models import Count, Prefetch, Q, Sum
+from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from rest_framework import viewsets, status
 from rest_framework.exceptions import ValidationError as DRFValidationError
+from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 from rest_framework.decorators import action
 from rest_framework.filters import SearchFilter, OrderingFilter
@@ -17,19 +19,24 @@ from drf_spectacular.utils import (
 import django_filters
 import logging
 
-from sale_api.models import Sale, SaleStatus, get_next_sale_statuses
+from sale_api.models import (
+    Sale, SaleItem, SaleStatus, get_next_sale_statuses,
+)
 from sale_api.serializers import (
     SaleCreateSerializer, SaleUpdateSerializer, SaleListSerializer,
     SaleDetailSerializer, SaleChannelListSerializer, SaleStatusListSerializer,
     SaleStatusUpdateSerializer, SaleCountSummarySerializer,
     SaleAmountSummarySerializer, SalePendingCountSerializer,
+    SaleTrackingSerializer,
     SalePerformanceReportQuerySerializer,
     SalePerformanceReportSerializer,
     RecentOrdersSerializer,
+    SalesByCategoryQuerySerializer,
+    SalesByCategoryReportSerializer,
 )
 from sale_api.services import (
     create_sale, update_sale, update_sale_status,
-    mark_cod_payment_collected,
+    get_sales_by_category, mark_cod_payment_collected,
 )
 from EcommerceBackend.core.permission import CustomPermissionAccessMixin
 
@@ -96,7 +103,14 @@ class SaleViewSet(CustomPermissionAccessMixin, viewsets.ModelViewSet):
             'account',
             'accounting_transaction',
             'return_transaction',
-        ).prefetch_related('items')
+        ).prefetch_related(
+            Prefetch(
+                'items',
+                queryset=SaleItem.objects.select_related(
+                    'product_variant__product'
+                ),
+            )
+        )
 
     def get_serializer_class(self):
         if self.action == 'list':
@@ -109,6 +123,8 @@ class SaleViewSet(CustomPermissionAccessMixin, viewsets.ModelViewSet):
             return SaleUpdateSerializer
         if self.action == 'update_status':
             return SaleStatusUpdateSerializer
+        if self.action == 'track':
+            return SaleTrackingSerializer
         return SaleDetailSerializer
 
     def create(self, request, *args, **kwargs):
@@ -330,8 +346,9 @@ class SaleViewSet(CustomPermissionAccessMixin, viewsets.ModelViewSet):
         description=(
             "Order and revenue totals for a reporting period ending "
             "today, compared against the immediately preceding period "
-            "of equal duration, plus a zero-filled daily trend, "
-            "today's order count and the latest order's details."
+            "of equal duration, the period's total delivered-order "
+            "amount, plus a zero-filled daily trend, today's order "
+            "count and the latest order's details."
         ),
         parameters=[
             OpenApiParameter(
@@ -407,7 +424,12 @@ class SaleViewSet(CustomPermissionAccessMixin, viewsets.ModelViewSet):
         )
 
         current_totals = current_qs.aggregate(
-            total_orders=Count('id'), total_revenue=Sum('total_amount')
+            total_orders=Count('id'),
+            total_revenue=Sum('total_amount'),
+            delivered_order_amount=Sum(
+                'total_amount',
+                filter=Q(status=SaleStatus.DELIVERED),
+            ),
         )
         previous_totals = previous_qs.aggregate(
             total_orders=Count('id'), total_revenue=Sum('total_amount')
@@ -416,6 +438,9 @@ class SaleViewSet(CustomPermissionAccessMixin, viewsets.ModelViewSet):
         total_orders = current_totals['total_orders'] or 0
         total_revenue = (
             current_totals['total_revenue'] or Decimal('0.00')
+        )
+        delivered_order_amount = (
+            current_totals['delivered_order_amount'] or Decimal('0.00')
         )
         average_order_value = (
             (total_revenue / total_orders).quantize(
@@ -475,6 +500,7 @@ class SaleViewSet(CustomPermissionAccessMixin, viewsets.ModelViewSet):
                     'total_orders': total_orders,
                     'total_revenue': total_revenue,
                     'average_order_value': average_order_value,
+                    'delivered_order_amount': delivered_order_amount,
                 },
                 'comparison': {
                     'previous_period_orders': previous_period_orders,
@@ -536,4 +562,79 @@ class SaleViewSet(CustomPermissionAccessMixin, viewsets.ModelViewSet):
             'success': True,
             'data': data,
         })
+        return Response(serializer.data)
+
+    @extend_schema(
+        tags=["Sales"],
+        summary="Sales by product category",
+        description=(
+            "Sales amount grouped by top-level product category "
+            "for a reporting period ending today. CANCELLED and "
+            "RETURNED sales are excluded. A product in several "
+            "categories is counted in each of them; products "
+            "without a category are reported as \"Uncategorized\". "
+            "Each row also reports its sold unit count."
+        ),
+        parameters=[
+            OpenApiParameter(
+                name="days",
+                type=int,
+                required=False,
+                description=(
+                    "Reporting period length in days. "
+                    "Default 90, maximum 365."
+                ),
+            ),
+        ],
+        request=None,
+        responses={200: SalesByCategoryReportSerializer},
+    )
+    @action(
+        detail=False,
+        methods=['get'],
+        url_path='reports/by-category',
+        filter_backends=[],
+        pagination_class=None,
+    )
+    def sales_by_category(self, request):
+        query_serializer = SalesByCategoryQuerySerializer(
+            data=request.query_params
+        )
+        query_serializer.is_valid(raise_exception=True)
+        data = get_sales_by_category(
+            **query_serializer.validated_data
+        )
+        serializer = SalesByCategoryReportSerializer({
+            'success': True,
+            'data': data,
+        })
+        return Response(serializer.data)
+
+    @extend_schema(
+        tags=["Sales"],
+        summary="Track order by invoice number",
+        description=(
+            "Public endpoint. Returns the order details and fulfilment "
+            "status for the given invoice number. Customer identity, "
+            "contact details, notes and payment information are never "
+            "included. Unknown or inactive invoices return 404."
+        ),
+        request=None,
+        responses={200: SaleTrackingSerializer},
+    )
+    @action(
+        detail=False,
+        methods=['get'],
+        url_path='track/(?P<invoice_number>[^/.]+)',
+        permission_classes=[AllowAny],
+        pagination_class=None,
+    )
+    def track(self, request, invoice_number=None):
+        sale = get_object_or_404(
+            self.get_queryset().prefetch_related(
+                'items__product_variant__product'
+            ),
+            invoice_number=invoice_number,
+        )
+        serializer = self.get_serializer(sale)
         return Response(serializer.data)

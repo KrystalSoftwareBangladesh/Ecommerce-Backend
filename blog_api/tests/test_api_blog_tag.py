@@ -1,4 +1,7 @@
 # blog_api/tests/test_api_blog_tag.py
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
+
 from rest_framework.test import APITestCase
 
 from blog_api.models import BlogTag
@@ -159,6 +162,29 @@ class BlogTagCrudTests(BlogTagApiTestCase):
         self.assertIsNotNone(tag.deleted_at)
         self.assertEqual(tag.updated_by, self.manager)
 
+    def test_delete_is_blocked_while_a_post_uses_the_tag(self):
+        self.authenticate()
+        tag = factories.tag('Routine')
+        factories.post(tags=[tag])
+
+        response = self.client.delete(detail_url(tag))
+        tag.refresh_from_db()
+
+        self.assertEqual(response.status_code, 400)
+        self.assertTrue(tag.is_active)
+
+    def test_delete_succeeds_once_the_last_post_detaches(self):
+        self.authenticate()
+        tag = factories.tag('Routine')
+        post = factories.post(tags=[tag])
+        post.tags.remove(tag)
+
+        response = self.client.delete(detail_url(tag))
+        tag.refresh_from_db()
+
+        self.assertEqual(response.status_code, 204)
+        self.assertFalse(tag.is_active)
+
     def test_a_soft_deleted_tag_disappears_from_the_public_list(self):
         tag = factories.tag('Routine')
         tag.soft_delete()
@@ -242,4 +268,230 @@ class BlogTagPermissionTests(BlogTagApiTestCase):
         self.assertEqual(
             self.client.delete(detail_url(tag)).status_code,
             403,
+        )
+
+
+class BlogTagFilterTests(BlogTagApiTestCase):
+    def test_no_blog_post_true_returns_only_unused_tags(self):
+        factories.tag('Unused')
+        used = factories.tag('Used')
+        factories.post(tags=[used])
+
+        response = self.client.get(
+            TAGS_URL,
+            {'no_blog_post': 'true'},
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            [item['name'] for item in response.data['results']],
+            ['Unused'],
+        )
+
+    def test_no_blog_post_false_returns_only_used_tags(self):
+        factories.tag('Unused')
+        used = factories.tag('Used')
+        factories.post(tags=[used])
+
+        response = self.client.get(
+            TAGS_URL,
+            {'no_blog_post': 'false'},
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            [item['name'] for item in response.data['results']],
+            ['Used'],
+        )
+
+    def test_a_draft_post_still_counts_as_a_blog_post(self):
+        tag = factories.tag('Routine')
+        factories.post(tags=[tag])
+
+        response = self.client.get(
+            TAGS_URL,
+            {'no_blog_post': 'true'},
+        )
+
+        self.assertEqual(response.data['count'], 0)
+
+    def test_an_inactive_post_does_not_count(self):
+        tag = factories.tag('Routine')
+        post = factories.post(tags=[tag])
+        post.is_active = False
+        post.save()
+
+        response = self.client.get(
+            TAGS_URL,
+            {'no_blog_post': 'true'},
+        )
+
+        self.assertEqual(
+            [item['name'] for item in response.data['results']],
+            ['Routine'],
+        )
+
+    def test_a_soft_deleted_post_does_not_count(self):
+        tag = factories.tag('Routine')
+        post = factories.post(tags=[tag])
+        post.soft_delete()
+
+        response = self.client.get(
+            TAGS_URL,
+            {'no_blog_post': 'true'},
+        )
+
+        self.assertEqual(
+            [item['name'] for item in response.data['results']],
+            ['Routine'],
+        )
+
+    def test_is_active_filter_still_works(self):
+        factories.tag('Live')
+        inactive = factories.tag('Hidden')
+        inactive.is_active = False
+        inactive.save()
+
+        response = self.client.get(
+            TAGS_URL,
+            {'is_active': 'true'},
+        )
+
+        self.assertEqual(
+            [item['name'] for item in response.data['results']],
+            ['Live'],
+        )
+
+    def test_the_filter_does_not_add_queries_per_tag(self):
+        used = factories.tag('Used')
+        factories.post(tags=[used])
+        factories.tag('Unused')
+
+        with CaptureQueriesContext(connection) as small:
+            self.client.get(
+                TAGS_URL,
+                {'no_blog_post': 'true'},
+            )
+
+        for index in range(4):
+            extra_used = factories.tag(f'Used {index}')
+            factories.post(title=f'Extra {index}', tags=[extra_used])
+            factories.tag(f'Unused {index}')
+
+        with CaptureQueriesContext(connection) as large:
+            self.client.get(
+                TAGS_URL,
+                {'no_blog_post': 'true'},
+            )
+
+        self.assertEqual(len(small), len(large))
+
+
+class BlogTagCountTests(BlogTagApiTestCase):
+    url = f'{TAGS_URL}counts/'
+
+    def test_the_endpoint_is_public(self):
+        response = self.client.get(self.url)
+
+        self.assertEqual(response.status_code, 200)
+
+    def test_it_lists_tags_with_their_published_post_counts(self):
+        tag = factories.tag('Skincare')
+        factories.post(title='One', published=True, tags=[tag])
+        factories.post(title='Two', published=True, tags=[tag])
+
+        response = self.client.get(self.url)
+
+        self.assertEqual(response.data['results'], [
+            {
+                'id': tag.id,
+                'name': 'Skincare',
+                'blog_post_count': 2,
+            },
+        ])
+
+    def test_it_counts_only_published_active_undeleted_posts(self):
+        tag = factories.tag('Skincare')
+        factories.post(title='Live', published=True, tags=[tag])
+        factories.post(title='Draft', tags=[tag])
+        inactive = factories.post(
+            title='Inactive', published=True, tags=[tag],
+        )
+        inactive.is_active = False
+        inactive.save()
+        deleted = factories.post(
+            title='Deleted', published=True, tags=[tag],
+        )
+        deleted.soft_delete()
+
+        response = self.client.get(self.url)
+
+        self.assertEqual(
+            response.data['results'][0]['blog_post_count'], 1,
+        )
+
+    def test_it_omits_tags_without_published_posts(self):
+        tag = factories.tag('Skincare')
+        factories.post(title='Draft', tags=[tag])
+
+        response = self.client.get(self.url)
+
+        self.assertEqual(response.data['count'], 0)
+
+    def test_it_omits_inactive_or_deleted_tags(self):
+        active = factories.tag('Active')
+        factories.post(title='One', published=True, tags=[active])
+        inactive = factories.tag('Inactive')
+        factories.post(title='One', published=True, tags=[inactive])
+        inactive.is_active = False
+        inactive.save()
+        deleted = factories.tag('Deleted')
+        factories.post(title='One', published=True, tags=[deleted])
+        deleted.soft_delete()
+
+        response = self.client.get(self.url)
+
+        self.assertEqual(
+            [row['id'] for row in response.data['results']],
+            [active.id],
+        )
+
+    def test_a_post_counts_on_each_of_its_tags(self):
+        first = factories.tag('First')
+        second = factories.tag('Second')
+        factories.post(title='One', published=True, tags=[first, second])
+
+        response = self.client.get(self.url)
+
+        self.assertEqual(
+            {row['name']: row['blog_post_count']
+             for row in response.data['results']},
+            {'First': 1, 'Second': 1},
+        )
+
+    def test_it_sorts_by_post_count_then_name(self):
+        busy = factories.tag('Busy')
+        factories.post(title='One', published=True, tags=[busy])
+        factories.post(title='Two', published=True, tags=[busy])
+        alpha = factories.tag('Alpha')
+        factories.post(title='Three', published=True, tags=[alpha])
+        zulu = factories.tag('Zulu')
+        factories.post(title='Four', published=True, tags=[zulu])
+
+        response = self.client.get(self.url)
+
+        self.assertEqual(
+            [row['name'] for row in response.data['results']],
+            ['Busy', 'Alpha', 'Zulu'],
+        )
+
+    def test_the_response_carries_only_id_name_and_count(self):
+        tag = factories.tag('Skincare')
+        factories.post(title='One', published=True, tags=[tag])
+
+        response = self.client.get(self.url)
+
+        self.assertEqual(
+            sorted(response.data['results'][0].keys()),
+            ['blog_post_count', 'id', 'name'],
         )

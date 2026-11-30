@@ -1,11 +1,15 @@
 from datetime import date, timedelta
 from decimal import Decimal
 
+from django.conf import settings
+from django.db import connection
 from django.test import TestCase
+from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 from rest_framework.test import APITestCase
 
 from account_api.models import AccountType, ChartOfAccount
+from category_api.models import Category
 from customer_api.models import CustomerProfile
 from product_api.models import Product, ProductVariant
 from inventory_api.models import InventoryMovement, MovementType, ReferenceType
@@ -68,14 +72,22 @@ class SaleInvoiceGenerationTests(TestCase):
         sale = create_sale(self.staff_user, self._payload(invoice_number=None))
 
         self.assertIsNotNone(sale.invoice_number)
-        self.assertTrue(sale.invoice_number.startswith('SALE-20260306-'))
+        self.assertTrue(
+            sale.invoice_number.startswith(
+                f'{settings.INVOICE_NUMBER_PREFIX}-20260306-'
+            )
+        )
         self.assertEqual(sale.channel, Sale.SaleChannel.WALK_IN)
 
     def test_create_sale_generates_invoice_number_when_blank(self):
         sale = create_sale(self.staff_user, self._payload(invoice_number='  '))
 
         self.assertIsNotNone(sale.invoice_number)
-        self.assertTrue(sale.invoice_number.startswith('SALE-20260306-'))
+        self.assertTrue(
+            sale.invoice_number.startswith(
+                f'{settings.INVOICE_NUMBER_PREFIX}-20260306-'
+            )
+        )
 
     def test_create_sale_keeps_provided_invoice_number(self):
         sale = create_sale(
@@ -1776,6 +1788,480 @@ class SalePerformanceReportApiTests(APITestCase):
 
         self.assertEqual(response.status_code, 400)
 
+    def test_overview_delivered_order_amount_counts_delivered_only(self):
+        self._create_sale(
+            self.today, Decimal('300.00'),
+            sale_status=SaleStatus.DELIVERED,
+        )
+        self._create_sale(
+            self.today, Decimal('150.00'),
+            sale_status=SaleStatus.PENDING,
+        )
+        self._create_sale(
+            self.today, Decimal('200.00'),
+            sale_status=SaleStatus.RETURNED,
+        )
+
+        response = self.client.get('/api/v1/sales/reports/performance/')
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            str(
+                response.data['data']['overview'][
+                    'delivered_order_amount'
+                ]
+            ),
+            '300.00',
+        )
+
+    def test_overview_delivered_order_amount_zero_without_delivered(self):
+        self._create_sale(
+            self.today, Decimal('100.00'),
+            sale_status=SaleStatus.PENDING,
+        )
+
+        response = self.client.get('/api/v1/sales/reports/performance/')
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            str(
+                response.data['data']['overview'][
+                    'delivered_order_amount'
+                ]
+            ),
+            '0.00',
+        )
+
+    def test_delivered_order_amount_no_query_growth_with_sales(self):
+        for _ in range(2):
+            self._create_sale(
+                self.today, Decimal('100.00'),
+                sale_status=SaleStatus.DELIVERED,
+            )
+
+        with CaptureQueriesContext(connection) as small_queries:
+            response = self.client.get(
+                '/api/v1/sales/reports/performance/'
+            )
+        self.assertEqual(response.status_code, 200)
+
+        for _ in range(10):
+            self._create_sale(
+                self.today, Decimal('100.00'),
+                sale_status=SaleStatus.DELIVERED,
+            )
+
+        with CaptureQueriesContext(connection) as large_queries:
+            response = self.client.get(
+                '/api/v1/sales/reports/performance/'
+            )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(len(small_queries), len(large_queries))
+
+
+class SaleTrackingApiTests(APITestCase):
+    def setUp(self):
+        self.staff_user = User.objects.create_user(
+            username='staff1', email='staff1@example.com', password='pw',
+            is_staff=True, is_superuser=True,
+        )
+        self.customer_user = User.objects.create_user(
+            username='cust1', email='cust1@example.com', password='pw',
+        )
+        self.customer = CustomerProfile.objects.create(user=self.customer_user)
+        self.product = Product.objects.create(
+            name='Laptop', current_selling_price=Decimal('50.00'),
+            created_by=self.staff_user, updated_by=self.staff_user,
+        )
+        self.variant = ProductVariant.objects.create(
+            product=self.product, sku='LAP-15'
+        )
+
+    def _create_tracked_sale(self, invoice_number, is_active=True):
+        sale = Sale.objects.create(
+            customer=self.customer,
+            invoice_number=invoice_number,
+            sale_date=date(2026, 11, 27),
+            status=SaleStatus.SHIPPED,
+            subtotal_amount=Decimal('100.00'),
+            total_amount=Decimal('110.00'),
+            is_active=is_active,
+            created_by=self.staff_user,
+            updated_by=self.staff_user,
+        )
+        SaleItem.objects.create(
+            sale=sale,
+            product_variant=self.variant,
+            quantity=2,
+            unit_price=Decimal('50.00'),
+            line_total=Decimal('100.00'),
+        )
+        return sale
+
+    def test_track_is_public_and_returns_order_details(self):
+        self._create_tracked_sale('SALE-20261127-000001')
+
+        response = self.client.get(
+            '/api/v1/sales/track/SALE-20261127-000001/'
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            response.data['invoice_number'], 'SALE-20261127-000001'
+        )
+        self.assertEqual(response.data['status'], SaleStatus.SHIPPED)
+        self.assertEqual(response.data['status_label'], 'Shipped')
+        self.assertEqual(len(response.data['items']), 1)
+        item = response.data['items'][0]
+        self.assertEqual(item['product_name'], 'Laptop')
+        self.assertEqual(item['sku'], 'LAP-15')
+        self.assertEqual(item['quantity'], 2)
+        self.assertEqual(Decimal(item['line_total']), Decimal('100.00'))
+
+    def test_track_hides_customer_and_payment_data(self):
+        self._create_tracked_sale('SALE-20261127-000002')
+
+        response = self.client.get(
+            '/api/v1/sales/track/SALE-20261127-000002/'
+        )
+
+        self.assertEqual(response.status_code, 200)
+        allowed = {
+            'invoice_number', 'sale_date', 'created_at',
+            'status', 'status_label',
+            'subtotal_amount', 'discount_amount', 'tax_amount',
+            'shipping_amount', 'total_amount',
+            'shipping_method_snapshot', 'items',
+        }
+        self.assertEqual(set(response.data.keys()), allowed)
+
+    def test_track_returns_404_for_unknown_invoice(self):
+        response = self.client.get(
+            '/api/v1/sales/track/SALE-DOES-NOT-EXIST/'
+        )
+
+        self.assertEqual(response.status_code, 404)
+
+    def test_track_returns_404_for_soft_deleted_sale(self):
+        self._create_tracked_sale('SALE-20261127-000003', is_active=False)
+
+        response = self.client.get(
+            '/api/v1/sales/track/SALE-20261127-000003/'
+        )
+
+        self.assertEqual(response.status_code, 404)
+
+
+class SaleDetailProductSlugTests(APITestCase):
+    def setUp(self):
+        self.staff_user = User.objects.create_user(
+            username='staff-slug',
+            email='staffslug@example.com',
+            password='test-pass-123',
+            role='STAFF'
+        )
+        self.customer_user = User.objects.create_user(
+            username='customer-slug',
+            email='customerslug@example.com',
+            password='test-pass-123',
+            role='CUSTOMER'
+        )
+        self.customer = CustomerProfile.objects.create(
+            user=self.customer_user
+        )
+        self.cash_account = ChartOfAccount.objects.create(
+            name='Cash Slug',
+            account_type=AccountType.ASSET,
+            created_by=self.staff_user,
+            updated_by=self.staff_user,
+        )
+        self.client.force_authenticate(user=self.staff_user)
+
+    def _create_sale_with_items(self, count, sku_prefix, name_prefix):
+        items = []
+        for index in range(count):
+            product = Product.objects.create(
+                name=f'{name_prefix} Product {index}',
+                current_selling_price=Decimal('100.00')
+            )
+            variant = ProductVariant.objects.create(
+                product=product,
+                sku=f'{sku_prefix}-{index}'
+            )
+            InventoryMovement.objects.create(
+                product_variant=variant,
+                quantity=5,
+                movement_type=MovementType.OPENING,
+                reference_type=ReferenceType.MANUAL,
+                created_by=self.staff_user
+            )
+            items.append({
+                'product_variant': variant,
+                'quantity': 1,
+                'unit_price': Decimal('100.00'),
+                'line_total': Decimal('100.00'),
+            })
+        return create_sale(self.staff_user, {
+            'customer': self.customer,
+            'account': self.cash_account,
+            'sale_date': date(2026, 11, 25),
+            'invoice_number': None,
+            'discount_amount': Decimal('0.00'),
+            'tax_amount': Decimal('0.00'),
+            'notes': None,
+            'items': items,
+        })
+
+    def test_detail_items_include_product_slug(self):
+        sale = self._create_sale_with_items(2, 'SKU-SLUG', 'Slug')
+
+        response = self.client.get(f'/api/v1/sales/{sale.id}/')
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(len(response.data['items']), 2)
+        expected = {
+            item.product_variant_id: item.product_variant.product.slug
+            for item in sale.items.all()
+        }
+        for item in response.data['items']:
+            variant_id = item['product_variant']['id']
+            self.assertEqual(item['product_slug'], expected[variant_id])
+
+    def test_detail_product_slug_no_query_growth_per_item(self):
+        small_sale = self._create_sale_with_items(1, 'SKU-SMALL', 'Small')
+        large_sale = self._create_sale_with_items(3, 'SKU-LARGE', 'Large')
+
+        with CaptureQueriesContext(connection) as small_queries:
+            response = self.client.get(f'/api/v1/sales/{small_sale.id}/')
+        self.assertEqual(response.status_code, 200)
+
+        with CaptureQueriesContext(connection) as large_queries:
+            response = self.client.get(f'/api/v1/sales/{large_sale.id}/')
+        self.assertEqual(response.status_code, 200)
+
+        for item in response.data['items']:
+            self.assertTrue(item['product_slug'])
+        self.assertEqual(len(small_queries), len(large_queries))
+class SaleSalesByCategoryApiTests(APITestCase):
+    def setUp(self):
+        self.staff_user = User.objects.create_user(
+            username='staff-by-category',
+            email='staff-by-category@example.com',
+            password='test-pass-123',
+            role='STAFF'
+        )
+        self.customer_user = User.objects.create_user(
+            username='customer-by-category',
+            email='customer-by-category@example.com',
+            password='test-pass-123',
+            role='CUSTOMER'
+        )
+        self.customer = CustomerProfile.objects.create(
+            user=self.customer_user
+        )
+        self.today = timezone.now().date()
+        self.client.force_authenticate(user=self.staff_user)
+
+    def _create_category(self, name, parent=None):
+        return Category.objects.create(
+            name=name,
+            parent=parent,
+            created_by=self.staff_user,
+            updated_by=self.staff_user,
+        )
+
+    def _create_variant(self, sku, name, *categories):
+        product = Product.objects.create(
+            name=name,
+            slug=sku.lower(),
+            current_selling_price=Decimal('100.00'),
+        )
+        if categories:
+            product.categories.set(categories)
+        return ProductVariant.objects.create(
+            product=product,
+            sku=sku,
+        )
+
+    def _create_sale(
+        self, variant, line_total,
+        sale_status=SaleStatus.DELIVERED, sale_date=None,
+        is_active=True, quantity=1,
+    ):
+        sale = Sale.objects.create(
+            customer=self.customer,
+            sale_date=sale_date or self.today,
+            status=sale_status,
+            subtotal_amount=line_total,
+            total_amount=line_total,
+            created_by=self.staff_user,
+            updated_by=self.staff_user,
+            is_active=is_active,
+        )
+        SaleItem.objects.create(
+            sale=sale,
+            product_variant=variant,
+            quantity=quantity,
+            unit_price=line_total,
+            line_total=line_total,
+        )
+        return sale
+
+    def test_groups_by_top_level_category_with_units(self):
+        electronics = self._create_category('Electronics')
+        phones = self._create_category('Phones', parent=electronics)
+        apparel = self._create_category('Apparel')
+        self._create_sale(
+            self._create_variant('SKU-EL-1', 'Phone X', phones),
+            Decimal('300.00'),
+            quantity=2,
+        )
+        self._create_sale(
+            self._create_variant('SKU-AP-1', 'Shirt', apparel),
+            Decimal('100.00'),
+        )
+
+        response = self.client.get(
+            '/api/v1/sales/reports/by-category/'
+        )
+
+        self.assertEqual(response.status_code, 200)
+        data = response.data['data']
+        self.assertEqual(data['total_sales'], '400.00')
+        self.assertEqual(data['period']['days'], 90)
+        self.assertEqual(
+            data['period']['start_date'],
+            str(self.today - timedelta(days=89)),
+        )
+        self.assertEqual(
+            data['period']['end_date'], str(self.today)
+        )
+        self.assertEqual(
+            [
+                (
+                    row['id'], row['name'], row['slug'],
+                    row['sales_amount'], row['units_sold'],
+                )
+                for row in data['categories']
+            ],
+            [
+                (electronics.id, 'Electronics', 'electronics',
+                 '300.00', 2),
+                (apparel.id, 'Apparel', 'apparel',
+                 '100.00', 1),
+            ],
+        )
+
+    def test_excludes_cancelled_returned_and_inactive(self):
+        category = self._create_category('Apparel')
+        variant = self._create_variant('SKU-EX-1', 'Shoes', category)
+        for sale_status in (
+            SaleStatus.CANCELLED,
+            SaleStatus.RETURNED,
+        ):
+            self._create_sale(
+                variant, Decimal('500.00'),
+                sale_status=sale_status,
+            )
+        self._create_sale(
+            variant, Decimal('200.00'), is_active=False,
+        )
+
+        response = self.client.get(
+            '/api/v1/sales/reports/by-category/'
+        )
+
+        self.assertEqual(response.status_code, 200)
+        data = response.data['data']
+        self.assertEqual(data['total_sales'], '0.00')
+        self.assertEqual(data['categories'], [])
+
+    def test_uncategorized_products_bucket(self):
+        variant = self._create_variant('SKU-NC-1', 'Loose Item')
+
+        self._create_sale(variant, Decimal('120.00'))
+
+        response = self.client.get(
+            '/api/v1/sales/reports/by-category/'
+        )
+
+        data = response.data['data']
+        self.assertEqual(data['total_sales'], '120.00')
+        self.assertEqual(
+            [
+                (row['id'], row['name'], row['slug'],
+                 row['sales_amount'], row['units_sold'])
+                for row in data['categories']
+            ],
+            [
+                (None, 'Uncategorized', None,
+                 '120.00', 1),
+            ],
+        )
+
+    def test_multi_category_product_counted_in_each(self):
+        audio = self._create_category('Audio')
+        gadgets = self._create_category('Gadgets')
+        variant = self._create_variant(
+            'SKU-MC-1', 'Speaker', audio, gadgets
+        )
+
+        self._create_sale(variant, Decimal('100.00'))
+
+        response = self.client.get(
+            '/api/v1/sales/reports/by-category/'
+        )
+
+        data = response.data['data']
+        self.assertEqual(data['total_sales'], '200.00')
+        self.assertEqual(
+            [
+                (row['name'], row['sales_amount'], row['units_sold'])
+                for row in data['categories']
+            ],
+            [
+                ('Audio', '100.00', 1),
+                ('Gadgets', '100.00', 1),
+            ],
+        )
+
+    def test_respects_days_window(self):
+        category = self._create_category('Apparel')
+        variant = self._create_variant('SKU-DW-1', 'Pants', category)
+        self._create_sale(
+            variant, Decimal('50.00'),
+            sale_date=self.today - timedelta(days=10),
+        )
+        self._create_sale(variant, Decimal('150.00'))
+
+        response = self.client.get(
+            '/api/v1/sales/reports/by-category/?days=5'
+        )
+        self.assertEqual(
+            response.data['data']['total_sales'], '150.00'
+        )
+
+        response = self.client.get(
+            '/api/v1/sales/reports/by-category/?days=30'
+        )
+        self.assertEqual(
+            response.data['data']['total_sales'], '200.00'
+        )
+
+    def test_days_validation(self):
+        self.assertEqual(
+            self.client.get(
+                '/api/v1/sales/reports/by-category/?days=0'
+            ).status_code,
+            400,
+        )
+        self.assertEqual(
+            self.client.get(
+                '/api/v1/sales/reports/by-category/?days=366'
+            ).status_code,
+            400,
+        )
+
 
 class RecentOrdersApiTests(APITestCase):
     def setUp(self):
@@ -1849,7 +2335,9 @@ class RecentOrdersApiTests(APITestCase):
         )
 
     def test_order_fields_match_sale_customer_and_items(self):
-        sale = self._create_sale(date(2026, 11, 1), total_amount=Decimal('250.00'))
+        sale = self._create_sale(
+            date(2026, 11, 1), total_amount=Decimal('250.00')
+        )
 
         response = self.client.get('/api/v1/sales/recent/')
 

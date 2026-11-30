@@ -29,6 +29,7 @@ from cart_api.models import CartItem
 from product_api.services import (
     increment_product_view_count,
     soft_delete_product,
+    get_top_selling_products,
 )
 from product_api.serializers import (
     ProductListSerializer,
@@ -39,6 +40,8 @@ from product_api.serializers import (
     ProductVariantDetailSerializer,
     ProductVariantCreateUpdateSerializer,
     ProductImageListSerializer,
+    TopSellingProductsReportSerializer,
+    TopSellingProductsQuerySerializer,
 )
 from review_api.serializers import (
     ReviewListSerializer,
@@ -355,6 +358,52 @@ class ProductViewSet(PublicReadPermissionMixin, viewsets.ModelViewSet):
         )
 
         serializer = ProductReviewSummarySerializer(summary)
+        return Response(serializer.data)
+
+    @extend_schema(
+        summary="Top selling products",
+        description=(
+            "Returns the five best-selling products for a reporting "
+            "period ending today. CANCELLED and RETURNED sales "
+            "are excluded. Sold units are aggregated across all "
+            "variants of each product."
+        ),
+        parameters=[
+            OpenApiParameter(
+                name="days",
+                type=int,
+                required=False,
+                description=(
+                    "Reporting period length in days. "
+                    "Default 90, maximum 365."
+                ),
+            ),
+        ],
+        request=None,
+        responses={200: TopSellingProductsReportSerializer},
+    )
+    @action(
+        detail=False,
+        methods=['get'],
+        url_path='top-selling',
+        filter_backends=[],
+        pagination_class=None,
+    )
+    def top_selling(self, request):
+        query_serializer = TopSellingProductsQuerySerializer(
+            data=request.query_params
+        )
+        query_serializer.is_valid(raise_exception=True)
+
+        data = get_top_selling_products(
+            days=query_serializer.validated_data['days'],
+            request=request,
+        )
+
+        serializer = TopSellingProductsReportSerializer({
+            'success': True,
+            'data': data,
+        })
         return Response(serializer.data)
 
 

@@ -51,11 +51,15 @@ class SaleItemSerializer(serializers.ModelSerializer):
         source='product_variant',
         write_only=True,
     )
+    product_slug = serializers.CharField(
+        source='product_variant.product.slug',
+        read_only=True,
+    )
 
     class Meta:
         model = SaleItem
         fields = ['id', 'product_variant', 'product_variant_id',
-                  'quantity', 'unit_price', 'line_total']
+                  'product_slug', 'quantity', 'unit_price', 'line_total']
         read_only_fields = ['line_total']
 
     def validate(self, data):
@@ -277,6 +281,42 @@ class SalePendingCountSerializer(serializers.Serializer):
     data = SalePendingCountDataSerializer()
 
 
+class SaleTrackingItemSerializer(serializers.ModelSerializer):
+    product_name = serializers.CharField(
+        source='product_variant.product.name', read_only=True
+    )
+    variant_name = serializers.CharField(
+        source='product_variant.name', read_only=True, allow_null=True
+    )
+    sku = serializers.CharField(
+        source='product_variant.sku', read_only=True
+    )
+
+    class Meta:
+        model = SaleItem
+        fields = [
+            'product_name', 'variant_name', 'sku',
+            'quantity', 'unit_price', 'line_total',
+        ]
+
+
+class SaleTrackingSerializer(serializers.ModelSerializer):
+    status_label = serializers.CharField(
+        source='get_status_display', read_only=True
+    )
+    items = SaleTrackingItemSerializer(many=True, read_only=True)
+
+    class Meta:
+        model = Sale
+        fields = [
+            'invoice_number', 'sale_date', 'created_at',
+            'status', 'status_label',
+            'subtotal_amount', 'discount_amount', 'tax_amount',
+            'shipping_amount', 'total_amount',
+            'shipping_method_snapshot', 'items',
+        ]
+
+
 class SalePerformanceReportQuerySerializer(serializers.Serializer):
     days = serializers.IntegerField(
         required=False, default=90, min_value=1, max_value=365
@@ -293,6 +333,9 @@ class SalePerformanceOverviewSerializer(serializers.Serializer):
     total_orders = serializers.IntegerField()
     total_revenue = serializers.DecimalField(max_digits=20, decimal_places=2)
     average_order_value = serializers.DecimalField(
+        max_digits=20, decimal_places=2
+    )
+    delivered_order_amount = serializers.DecimalField(
         max_digits=20, decimal_places=2
     )
 
@@ -352,3 +395,38 @@ class RecentOrderSerializer(serializers.Serializer):
 class RecentOrdersSerializer(serializers.Serializer):
     success = serializers.BooleanField(default=True)
     data = RecentOrderSerializer(many=True)
+
+
+class SalesByCategoryQuerySerializer(serializers.Serializer):
+    days = serializers.IntegerField(
+        required=False, default=90, min_value=1, max_value=365
+    )
+
+
+class SalesByCategoryPeriodSerializer(serializers.Serializer):
+    days = serializers.IntegerField()
+    start_date = serializers.DateField()
+    end_date = serializers.DateField()
+
+
+class SalesByCategoryRowSerializer(serializers.Serializer):
+    id = serializers.IntegerField(allow_null=True)
+    name = serializers.CharField()
+    slug = serializers.CharField(allow_null=True)
+    sales_amount = serializers.DecimalField(
+        max_digits=20, decimal_places=2
+    )
+    units_sold = serializers.IntegerField()
+
+
+class SalesByCategoryDataSerializer(serializers.Serializer):
+    period = SalesByCategoryPeriodSerializer()
+    total_sales = serializers.DecimalField(
+        max_digits=20, decimal_places=2
+    )
+    categories = SalesByCategoryRowSerializer(many=True)
+
+
+class SalesByCategoryReportSerializer(serializers.Serializer):
+    success = serializers.BooleanField(default=True)
+    data = SalesByCategoryDataSerializer()
