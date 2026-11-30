@@ -125,6 +125,50 @@ class ProductVariantApiTests(TestCase):
         self.assertEqual(response.data['results'][0]['name'], 'Filtered Product')
 
 
+class ProductIsZeroFilterTests(TestCase):
+    def setUp(self):
+        self.client = APIClient()
+        self.user = get_user_model().objects.create_user(
+            email='zero-tester@example.com',
+            username='zero-tester',
+            password='secret123'
+        )
+        self.client.force_authenticate(user=self.user)
+        self.zero_product = Product.objects.create(
+            name='Zero Priced Product',
+            current_selling_price='0.00',
+            slug='zero-priced-product'
+        )
+        self.paid_product = Product.objects.create(
+            name='Paid Product',
+            current_selling_price='25.00',
+            slug='paid-product'
+        )
+
+    def test_is_zero_true_returns_only_zero_priced_products(self):
+        response = self.client.get('/api/v1/products/?is_zero=true')
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data['count'], 1)
+        self.assertEqual(
+            response.data['results'][0]['name'],
+            'Zero Priced Product'
+        )
+
+    def test_is_zero_false_excludes_zero_priced_products(self):
+        response = self.client.get('/api/v1/products/?is_zero=false')
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data['count'], 1)
+        self.assertEqual(response.data['results'][0]['name'], 'Paid Product')
+
+    def test_is_zero_absent_returns_all_products(self):
+        response = self.client.get('/api/v1/products/')
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data['count'], 2)
+
+
 class ProductWriteSerializerTests(TestCase):
     def setUp(self):
         self.client = APIClient()
