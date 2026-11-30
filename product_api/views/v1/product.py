@@ -66,10 +66,24 @@ class ProductFilter(django_filters.FilterSet):
         field_name='brand__id',
         lookup_expr='in',
     )
+    is_zero = django_filters.BooleanFilter(
+        method='filter_is_zero',
+    )
 
     class Meta:
         model = Product
-        fields = ['categories', 'brands']
+        fields = ['categories', 'brands', 'is_zero']
+
+    def filter_is_zero(self, queryset, name, value):
+        if value is None:
+            return queryset
+
+        zero_price = Q(current_selling_price=0)
+
+        if value:
+            return queryset.filter(zero_price)
+
+        return queryset.exclude(zero_price)
 
 
 class ProductOrderingFilter(filters.BaseFilterBackend):
