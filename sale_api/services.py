@@ -1006,3 +1006,69 @@ def get_sales_by_category(days):
         'total_sales': total_sales,
         'categories': categories,
     }
+
+
+def get_sales_by_brand(days):
+    """Sales amount grouped by product brand.
+
+    Covers ``days`` days ending today. CANCELLED and RETURNED sales
+    are excluded. A product belongs to one brand; a product with no
+    brand is reported as "Unbranded".
+    """
+    end_date = timezone.now().date()
+    start_date = end_date - timedelta(days=days - 1)
+
+    rows = (
+        SaleItem.objects.filter(
+            sale__is_active=True,
+            sale__sale_date__gte=start_date,
+            sale__sale_date__lte=end_date,
+        )
+        .exclude(
+            sale__status__in=[
+                SaleStatus.CANCELLED,
+                SaleStatus.RETURNED,
+            ],
+        )
+        .order_by()
+        .values(
+            brand_id=F('product_variant__product__brand_id'),
+            brand_name=F('product_variant__product__brand__name'),
+            brand_slug=F('product_variant__product__brand__slug'),
+        )
+        .annotate(
+            sales=Sum('line_total'),
+            units=Sum('quantity'),
+        )
+    )
+
+    buckets = {}
+    for row in rows:
+        bucket = buckets.setdefault(row['brand_id'], {
+            'id': row['brand_id'],
+            'name': row['brand_name'] or 'Unbranded',
+            'slug': row['brand_slug'],
+            'sales_amount': Decimal('0.00'),
+            'units_sold': 0,
+        })
+        bucket['sales_amount'] += row['sales'] or Decimal('0.00')
+        bucket['units_sold'] += row['units'] or 0
+
+    brands = list(buckets.values())
+    brands.sort(
+        key=lambda bucket: (-bucket['sales_amount'], bucket['name'])
+    )
+    total_sales = sum(
+        (bucket['sales_amount'] for bucket in brands),
+        Decimal('0.00'),
+    )
+
+    return {
+        'period': {
+            'days': days,
+            'start_date': start_date,
+            'end_date': end_date,
+        },
+        'total_sales': total_sales,
+        'brands': brands,
+    }

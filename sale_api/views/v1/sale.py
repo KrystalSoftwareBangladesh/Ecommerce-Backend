@@ -33,10 +33,13 @@ from sale_api.serializers import (
     RecentOrdersSerializer,
     SalesByCategoryQuerySerializer,
     SalesByCategoryReportSerializer,
+    SalesByBrandQuerySerializer,
+    SalesByBrandReportSerializer,
 )
 from sale_api.services import (
     create_sale, update_sale, update_sale_status,
-    get_sales_by_category, mark_cod_payment_collected,
+    get_sales_by_brand, get_sales_by_category,
+    mark_cod_payment_collected,
 )
 from EcommerceBackend.core.permission import CustomPermissionAccessMixin
 
@@ -605,6 +608,52 @@ class SaleViewSet(CustomPermissionAccessMixin, viewsets.ModelViewSet):
             **query_serializer.validated_data
         )
         serializer = SalesByCategoryReportSerializer({
+            'success': True,
+            'data': data,
+        })
+        return Response(serializer.data)
+
+    @extend_schema(
+        tags=["Sales"],
+        summary="Sales by product brand",
+        description=(
+            "Sales amount grouped by product brand for a "
+            "reporting period ending today. CANCELLED and "
+            "RETURNED sales are excluded. A product belongs to "
+            "one brand; products without a brand are reported "
+            "as \"Unbranded\". Each row also reports its sold "
+            "unit count."
+        ),
+        parameters=[
+            OpenApiParameter(
+                name="days",
+                type=int,
+                required=False,
+                description=(
+                    "Reporting period length in days. "
+                    "Default 90, maximum 365."
+                ),
+            ),
+        ],
+        request=None,
+        responses={200: SalesByBrandReportSerializer},
+    )
+    @action(
+        detail=False,
+        methods=['get'],
+        url_path='reports/by-brand',
+        filter_backends=[],
+        pagination_class=None,
+    )
+    def sales_by_brand(self, request):
+        query_serializer = SalesByBrandQuerySerializer(
+            data=request.query_params
+        )
+        query_serializer.is_valid(raise_exception=True)
+        data = get_sales_by_brand(
+            **query_serializer.validated_data
+        )
+        serializer = SalesByBrandReportSerializer({
             'success': True,
             'data': data,
         })
