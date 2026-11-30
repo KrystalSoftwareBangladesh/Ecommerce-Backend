@@ -126,6 +126,13 @@ recent active sale's ID, customer name and email, `sale_date`,
 `created_at` and `total_amount`, or `null` when there are no sales;
 selected by `sale_date` then `id`, newest first).
 
+`GET /api/v1/sales/recent/` returns the 5 most recently placed active
+sales (`sale_date` then `id`, newest first), each with `invoice_number`,
+`customer_name`, `items` (`id`, `slug`, `name` of the product behind
+each sale item — a product with more than one ordered variant appears
+once per item), `status` and `total`. It is not paginated and does not
+honour list filters.
+
 Available stock is active inventory movements minus active, unexpired
 storefront reservations. POS confirmation and storefront reservation both
 lock the product variant rows (in primary-key order) before checking it, so
