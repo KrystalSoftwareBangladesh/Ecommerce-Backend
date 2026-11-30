@@ -430,3 +430,38 @@ class SalesByCategoryDataSerializer(serializers.Serializer):
 class SalesByCategoryReportSerializer(serializers.Serializer):
     success = serializers.BooleanField(default=True)
     data = SalesByCategoryDataSerializer()
+
+
+class SalesByBrandQuerySerializer(serializers.Serializer):
+    days = serializers.IntegerField(
+        required=False, default=90, min_value=1, max_value=365
+    )
+
+
+class SalesByBrandPeriodSerializer(serializers.Serializer):
+    days = serializers.IntegerField()
+    start_date = serializers.DateField()
+    end_date = serializers.DateField()
+
+
+class SalesByBrandRowSerializer(serializers.Serializer):
+    id = serializers.IntegerField(allow_null=True)
+    name = serializers.CharField()
+    slug = serializers.CharField(allow_null=True)
+    sales_amount = serializers.DecimalField(
+        max_digits=20, decimal_places=2
+    )
+    units_sold = serializers.IntegerField()
+
+
+class SalesByBrandDataSerializer(serializers.Serializer):
+    period = SalesByBrandPeriodSerializer()
+    total_sales = serializers.DecimalField(
+        max_digits=20, decimal_places=2
+    )
+    brands = SalesByBrandRowSerializer(many=True)
+
+
+class SalesByBrandReportSerializer(serializers.Serializer):
+    success = serializers.BooleanField(default=True)
+    data = SalesByBrandDataSerializer()

@@ -158,6 +158,14 @@ are reported as "Uncategorized"; each row also reports `units_sold`,
 the sum of its sale item quantities. Rows are ordered by sales amount
 descending. It is not paginated and does not honour the list filters.
 
+`GET /api/v1/sales/reports/by-brand/` is the brand counterpart of
+`by-category`, for the same reporting period (`days`, default `90`,
+max `365`) and the same exclusions. A product belongs to one brand, so
+each sale item is counted once; products without a brand are reported
+as "Unbranded". Each row reports `id`, `name`, `slug`, `sales_amount`
+and `units_sold`, ordered by sales amount descending. It is not
+paginated and does not honour the list filters.
+
 ### Storefront orders
 
 API contract: [checkout-api.md](checkout-api.md).
