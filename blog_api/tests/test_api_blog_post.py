@@ -807,3 +807,78 @@ class BlogPostMostViewedTests(BlogPostApiTestCase):
             sorted(response.data['results'][0].keys()),
             ['id', 'name', 'slug', 'view_count'],
         )
+
+
+class BlogPostTagsEndpointTests(BlogPostApiTestCase):
+    def tags_url(self, post):
+        return f'{POSTS_URL}{post.id}/tags/'
+
+    def test_it_returns_the_posts_tags_by_id_and_by_slug(self):
+        post = factories.post(
+            published=True,
+            tags=[factories.tag('Routine'), factories.tag('Tips')],
+        )
+
+        by_id = self.client.get(self.tags_url(post))
+        by_slug = self.client.get(f'{POSTS_URL}{post.slug}/tags/')
+
+        self.assertEqual(by_id.status_code, 200)
+        self.assertEqual(by_slug.status_code, 200)
+        self.assertEqual(
+            [tag['name'] for tag in by_id.data],
+            ['Routine', 'Tips'],
+        )
+        self.assertEqual(by_id.data, by_slug.data)
+        self.assertEqual(
+            set(by_id.data[0]),
+            {'id', 'name', 'slug'},
+        )
+
+    def test_it_returns_an_empty_list_for_an_untagged_post(self):
+        post = factories.post(published=True)
+
+        response = self.client.get(self.tags_url(post))
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data, [])
+
+    def test_it_omits_inactive_and_deleted_tags(self):
+        post = factories.post(published=True)
+        post.tags.add(
+            factories.tag('Live'),
+            factories.tag('Hidden', is_active=False),
+        )
+        gone = factories.tag('Gone')
+        post.tags.add(gone)
+        gone.soft_delete()
+
+        response = self.client.get(self.tags_url(post))
+
+        self.assertEqual(
+            [tag['name'] for tag in response.data],
+            ['Live'],
+        )
+
+    def test_a_drafts_tags_are_hidden_from_the_public(self):
+        post = factories.post(tags=[factories.tag('Routine')])
+
+        response = self.client.get(self.tags_url(post))
+
+        self.assertEqual(response.status_code, 404)
+
+    def test_a_viewer_can_read_a_drafts_tags(self):
+        post = factories.post(tags=[factories.tag('Routine')])
+        self.authenticate()
+
+        response = self.client.get(self.tags_url(post))
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data[0]['name'], 'Routine')
+
+    def test_a_soft_deleted_post_returns_404(self):
+        post = factories.post(published=True, tags=[factories.tag('Tips')])
+        post.soft_delete()
+
+        response = self.client.get(self.tags_url(post))
+
+        self.assertEqual(response.status_code, 404)

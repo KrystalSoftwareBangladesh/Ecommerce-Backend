@@ -297,3 +297,18 @@ def get_most_viewed_blog_posts():
         is_active=True,
         deleted_at__isnull=True,
     ).order_by('-view_count', '-id')
+
+
+def get_blog_post_tags(*, post):
+    """
+    The tags attached to a blog post.
+
+    Business Rules
+    --------------
+    - Inactive and soft-deleted tags are not returned.
+    - Tags are ordered by name.
+    """
+    return post.tags.filter(
+        is_active=True,
+        deleted_at__isnull=True,
+    ).order_by('name')
