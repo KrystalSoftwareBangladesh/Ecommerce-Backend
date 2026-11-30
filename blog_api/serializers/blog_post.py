@@ -9,8 +9,6 @@ from category_api.serializers import CategorySummarySerializer
 from blog_api.models import BlogPost, BlogTag
 from blog_api.services import create_blog_post, update_blog_post
 
-from .blog_tag import BlogTagSummarySerializer
-
 
 CATEGORY_QUERYSET = Category.objects.filter(
     is_active=True,
@@ -24,7 +22,6 @@ TAG_QUERYSET = BlogTag.objects.filter(
 
 class BlogPostListSerializer(serializers.ModelSerializer):
     categories = CategorySummarySerializer(many=True, read_only=True)
-    tags = BlogTagSummarySerializer(many=True, read_only=True)
     featured_image = AbsoluteImageField(read_only=True)
 
     class Meta:
@@ -38,14 +35,12 @@ class BlogPostListSerializer(serializers.ModelSerializer):
             'featured_image',
             'featured_image_alt_text',
             'categories',
-            'tags',
             'created_at',
         ]
 
 
 class BlogPostDetailSerializer(serializers.ModelSerializer):
     categories = CategorySummarySerializer(many=True, read_only=True)
-    tags = BlogTagSummarySerializer(many=True, read_only=True)
     featured_image = AbsoluteImageField(read_only=True)
     created_by = serializers.StringRelatedField(read_only=True)
     updated_by = serializers.StringRelatedField(read_only=True)
@@ -62,7 +57,6 @@ class BlogPostDetailSerializer(serializers.ModelSerializer):
             'featured_image',
             'featured_image_alt_text',
             'categories',
-            'tags',
             'seo_title',
             'seo_description',
             'seo_focus_keyword',

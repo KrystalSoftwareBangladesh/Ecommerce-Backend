@@ -522,6 +522,9 @@ the published set and can never surface a draft or a soft-deleted post.
   SEO record.
 - Categories reuse the shared `Category` tree; a post may have several
   categories and several tags.
+- Tags are written on create/update but are not included in blog post
+  read responses (list or detail) — tag data is served only by the blog
+  tag endpoints.
 - Deleting a post or a tag is a soft delete.
 
 ### View count

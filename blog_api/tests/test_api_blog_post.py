@@ -198,7 +198,7 @@ class BlogPostCrudTests(BlogPostApiTestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.data['title'], 'Before')
         self.assertEqual(response.data['seo_title'], 'New search title')
-        self.assertEqual(len(response.data['tags']), 1)
+        self.assertEqual(post.tags.count(), 1)
 
     def test_update_requires_the_change_permission(self):
         self.authenticate(self.outsider)
@@ -577,9 +577,10 @@ class BlogPostRelationshipTests(BlogPostApiTestCase):
         )
 
         self.assertEqual(len(created.data['categories']), 2)
-        self.assertEqual(len(created.data['tags']), 2)
+        created_post = BlogPost.objects.get(pk=created.data['id'])
+        self.assertEqual(created_post.tags.count(), 2)
 
-    def test_the_detail_payload_expands_categories_and_tags(self):
+    def test_the_detail_payload_expands_categories_and_omits_tags(self):
         post = factories.post(
             published=True,
             author=factories.user('house-writer'),
@@ -590,11 +591,11 @@ class BlogPostRelationshipTests(BlogPostApiTestCase):
         response = self.client.get(detail_url(post))
 
         self.assertNotIn('author', response.data)
+        self.assertNotIn('tags', response.data)
         self.assertEqual(
             response.data['categories'][0]['name'],
             'Skincare',
         )
-        self.assertEqual(response.data['tags'][0]['name'], 'Routine')
 
     def test_the_featured_image_is_returned_as_an_absolute_url(self):
         post = factories.post(

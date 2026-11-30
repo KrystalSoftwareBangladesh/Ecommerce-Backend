@@ -143,7 +143,7 @@ class BlogPostViewSet(
                 status=BlogPostStatus.PUBLISHED,
             )
 
-        queryset = queryset.prefetch_related('categories', 'tags')
+        queryset = queryset.prefetch_related('categories')
 
         if self.action == 'list':
             return queryset
