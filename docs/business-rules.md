@@ -257,6 +257,17 @@ An existing inactive profile is never reactivated or replaced: creation
 fails with `400`. Listing addresses (`GET /api/v1/customer-addresses/`)
 never provisions a profile — a user without one gets an empty list.
 
+### Customer signup report
+
+`GET /api/v1/customers/reports/new-customers/` returns a day-by-day
+count of `CustomerProfile` records created within a reporting period
+ending today (`days`, default `90`, max `365`), zero-filled for dates
+with no signups and grouped by `created_at` date. Soft-deleted
+(`is_active=False`) profiles are excluded. It is `IsAuthenticated`-only,
+not paginated, and does not honour the list endpoint's filters, search
+or ordering, since `days` already defines the window — mirroring
+`GET /api/v1/sales/reports/performance/`.
+
 ---
 
 ## Content Security

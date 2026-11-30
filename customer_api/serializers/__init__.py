@@ -4,6 +4,8 @@ from .customer_profile import (
     CustomerProfileDetailSerializer,
     CustomerProfileListSerializer,
     CustomerProfileUpdateSerializer,
+    CustomerSignupReportQuerySerializer,
+    CustomerSignupReportSerializer,
 )
 from .customer_address import (
     CustomerAddressListSerializer,
@@ -17,6 +19,8 @@ __all__ = [
     "CustomerProfileDetailSerializer",
     "CustomerProfileListSerializer",
     "CustomerProfileUpdateSerializer",
+    "CustomerSignupReportQuerySerializer",
+    "CustomerSignupReportSerializer",
     "CustomerAddressListSerializer",
     "CustomerAddressDetailSerializer",
     "CustomerAddressCreateUpdateSerializer",
