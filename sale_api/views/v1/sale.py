@@ -30,6 +30,7 @@ from sale_api.serializers import (
     SaleTrackingSerializer,
     SalePerformanceReportQuerySerializer,
     SalePerformanceReportSerializer,
+    RecentOrdersSerializer,
     SalesByCategoryQuerySerializer,
     SalesByCategoryReportSerializer,
 )
@@ -515,6 +516,51 @@ class SaleViewSet(CustomPermissionAccessMixin, viewsets.ModelViewSet):
                 'today_orders': today_orders,
                 'last_order': last_order,
             },
+        })
+        return Response(serializer.data)
+
+    @extend_schema(
+        tags=["Sales"],
+        summary="Recent orders",
+        description="Returns the 5 most recently placed active sales.",
+        request=None,
+        responses={200: RecentOrdersSerializer},
+    )
+    @action(
+        detail=False,
+        methods=['get'],
+        url_path='recent',
+        filter_backends=[],
+        pagination_class=None,
+    )
+    def recent(self, request):
+        sales = (
+            Sale.objects.filter(is_active=True)
+            .select_related('customer__user')
+            .prefetch_related('items__product_variant__product')
+            .order_by('-sale_date', '-id')[:5]
+        )
+
+        data = []
+        for sale in sales:
+            data.append({
+                'invoice_number': sale.invoice_number,
+                'customer_name': sale.customer.user.full_name,
+                'items': [
+                    {
+                        'id': item.product_variant.product_id,
+                        'slug': item.product_variant.product.slug,
+                        'name': item.product_variant.product.name,
+                    }
+                    for item in sale.items.all()
+                ],
+                'status': sale.status,
+                'total': sale.total_amount,
+            })
+
+        serializer = RecentOrdersSerializer({
+            'success': True,
+            'data': data,
         })
         return Response(serializer.data)
 

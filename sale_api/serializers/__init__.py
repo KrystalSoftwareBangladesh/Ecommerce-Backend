@@ -23,6 +23,9 @@ from .sale import (
     SaleTrackingSerializer,
     SalePerformanceReportQuerySerializer,
     SalePerformanceReportSerializer,
+    RecentOrderItemSerializer,
+    RecentOrderSerializer,
+    RecentOrdersSerializer,
     SalesByCategoryQuerySerializer,
     SalesByCategoryReportSerializer,
 )
@@ -50,6 +53,9 @@ __all__ = [
     SaleTrackingSerializer,
     SalePerformanceReportQuerySerializer,
     SalePerformanceReportSerializer,
+    RecentOrderItemSerializer,
+    RecentOrderSerializer,
+    RecentOrdersSerializer,
     SalesByCategoryQuerySerializer,
     SalesByCategoryReportSerializer,
 ]
