@@ -1,6 +1,5 @@
 # blog_api/models/blog_tag.py
 from django.db import models
-from django.utils.text import slugify
 
 from EcommerceBackend.core.models import (
     TimeStampedModel, UserStampedModel, SoftDeleteModel
@@ -53,7 +52,11 @@ class BlogTag(TimeStampedModel, UserStampedModel, SoftDeleteModel):
 
     def _generate_unique_slug(self):
         """Generate a unique slug based on the tag name."""
-        base_slug = slugify(self.name)
+        # Imported here because blog_api.services imports
+        # blog_api.models at module level.
+        from blog_api.services.blog_tag import generate_blog_tag_slug
+
+        base_slug = generate_blog_tag_slug(name=self.name)
         slug = base_slug
         counter = 1
 

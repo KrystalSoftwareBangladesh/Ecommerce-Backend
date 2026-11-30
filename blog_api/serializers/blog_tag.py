@@ -2,7 +2,11 @@
 from rest_framework import serializers
 
 from blog_api.models import BlogTag
-from blog_api.services import create_blog_tag, update_blog_tag
+from blog_api.services import (
+    create_blog_tag,
+    normalize_blog_tag_name,
+    update_blog_tag,
+)
 
 
 class BlogTagSummarySerializer(serializers.ModelSerializer):
@@ -71,6 +75,8 @@ class BlogTagCreateSerializer(serializers.ModelSerializer):
         ]
 
     def validate_name(self, value):
+        value = normalize_blog_tag_name(raw_name=value)
+
         if BlogTag.objects.filter(name__iexact=value).exists():
             raise serializers.ValidationError(
                 'A blog tag with this name already exists.'
@@ -98,6 +104,8 @@ class BlogTagUpdateSerializer(serializers.ModelSerializer):
         ]
 
     def validate_name(self, value):
+        value = normalize_blog_tag_name(raw_name=value)
+
         qs = BlogTag.objects.filter(name__iexact=value)
 
         if self.instance:

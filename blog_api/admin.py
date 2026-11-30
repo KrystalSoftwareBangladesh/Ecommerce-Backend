@@ -1,7 +1,38 @@
 # blog_api/admin.py
+from django import forms
 from django.contrib import admin
 
+from rest_framework.exceptions import (
+    ValidationError as RestValidationError,
+)
+
 from blog_api.models import BlogPost, BlogTag
+from blog_api.services import normalize_blog_tag_name
+
+
+class BlogTagAdminForm(forms.ModelForm):
+    """The admin enforces the same tag name rules as the API."""
+
+    class Meta:
+        model = BlogTag
+        fields = ['name', 'legacy_id', 'is_active']
+
+    def clean_name(self):
+        try:
+            name = normalize_blog_tag_name(
+                raw_name=self.cleaned_data['name'],
+            )
+        except RestValidationError as exc:
+            raise forms.ValidationError(exc.detail)
+
+        qs = BlogTag.objects.filter(name__iexact=name)
+        if self.instance.pk:
+            qs = qs.exclude(pk=self.instance.pk)
+        if qs.exists():
+            raise forms.ValidationError(
+                'A blog tag with this name already exists.'
+            )
+        return name
 
 
 @admin.register(BlogTag)
@@ -20,6 +51,7 @@ class BlogTagAdmin(admin.ModelAdmin):
         'name',
         'slug',
     )
+    form = BlogTagAdminForm
     readonly_fields = (
         'slug',
         'created_by',

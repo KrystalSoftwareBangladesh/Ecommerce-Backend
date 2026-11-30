@@ -495,3 +495,67 @@ class BlogTagCountTests(BlogTagApiTestCase):
             sorted(response.data['results'][0].keys()),
             ['blog_post_count', 'id', 'name'],
         )
+
+
+class BlogTagNameRuleTests(BlogTagApiTestCase):
+    def test_create_normalizes_the_name(self):
+        self.authenticate()
+
+        response = self.client.post(
+            TAGS_URL,
+            {'name': '  seo   tips '},
+            format='json',
+        )
+
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(response.data['name'], 'Seo Tips')
+        self.assertEqual(response.data['slug'], 'seo-tips')
+
+    def test_create_rejects_an_empty_name(self):
+        self.authenticate()
+
+        response = self.client.post(
+            TAGS_URL,
+            {'name': '   '},
+            format='json',
+        )
+
+        self.assertEqual(response.status_code, 400)
+
+    def test_create_rejects_decorative_characters(self):
+        self.authenticate()
+
+        response = self.client.post(
+            TAGS_URL,
+            {'name': 'sale #1'},
+            format='json',
+        )
+
+        self.assertEqual(response.status_code, 400)
+
+    def test_create_rejects_a_duplicate_after_normalization(self):
+        self.authenticate()
+        factories.tag('Seo Tips')
+
+        response = self.client.post(
+            TAGS_URL,
+            {'name': 'seo tips'},
+            format='json',
+        )
+
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(BlogTag.objects.count(), 1)
+
+    def test_update_normalizes_the_name_and_keeps_the_slug(self):
+        self.authenticate()
+        tag = factories.tag('Routine')
+
+        response = self.client.patch(
+            detail_url(tag),
+            {'name': '  advanced   skin care '},
+            format='json',
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data['name'], 'Advanced Skin Care')
+        self.assertEqual(response.data['slug'], 'routine')
