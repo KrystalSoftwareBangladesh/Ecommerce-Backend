@@ -585,6 +585,13 @@ the published set and can never surface a draft or a soft-deleted post.
 - Deleting a tag from the Django admin (single or bulk) goes through
   the same rule as the API: it soft-deletes, and a tag assigned to
   any blog post is refused rather than deleted.
+- `?inappropriate=true` on `GET /api/v1/blog/tags/` lists tags whose
+  *stored* name fails today's character rule (a disallowed character,
+  or no letter or digit) - typically data migrated before the rule
+  existed, since `import_blog_tags` writes legacy names directly and
+  bypasses it. `?inappropriate=false` lists tags whose name still
+  passes. The name is judged exactly as stored, not re-trimmed or
+  re-collapsed first.
 - `GET /api/v1/blog/tags/counts/` is public and lists the tags that
   carry at least one published blog post, each with its
   `blog_post_count`, busiest tag first (ties broken by name).

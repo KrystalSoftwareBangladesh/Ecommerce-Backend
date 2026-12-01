@@ -47,6 +47,30 @@ def normalize_blog_tag_name(*, raw_name):
     return name.title()
 
 
+def is_blog_tag_name_appropriate(*, name):
+    """
+    Whether a tag name, exactly as stored, still passes today's name
+    rule.
+
+    Business Rules
+    --------------
+    - Checks the name as given, without re-trimming or re-collapsing
+      whitespace: a tag created before this rule existed - migrated
+      data in particular, since `import_blog_tags` writes names
+      straight from the legacy export - is judged on what it
+      actually contains today, not on how it would be rewritten.
+    - True only when every character is one this rule allows and the
+      name carries at least one letter or digit; the same two
+      conditions `normalize_blog_tag_name` enforces on input.
+    """
+    name = str(name or '')
+
+    if not TAG_NAME_ALLOWED_RE.match(name):
+        return False
+
+    return any(character.isalnum() for character in name)
+
+
 def generate_blog_tag_slug(*, name):
     """
     Generate a blog tag slug from a tag name.

@@ -9,6 +9,7 @@ from blog_api.services import (
     create_blog_tag,
     delete_blog_post,
     generate_blog_tag_slug,
+    is_blog_tag_name_appropriate,
     normalize_blog_tag_name,
     publish_blog_post,
     unpublish_blog_post,
@@ -192,6 +193,33 @@ class BlogTagRuleTests(TestCase):
     def test_normalize_rejects_a_name_with_no_letters_or_digits(self):
         with self.assertRaises(ValidationError):
             normalize_blog_tag_name(raw_name='...')
+
+    def test_is_appropriate_accepts_a_name_that_passes_the_rule(self):
+        self.assertTrue(
+            is_blog_tag_name_appropriate(name='R&D (Labs) 2.0 +Extra'),
+        )
+
+    def test_is_appropriate_rejects_decorative_characters(self):
+        bad_names = ['sale #1', '@mention', 'wow!', 'a_b', 'café']
+
+        for name in bad_names:
+            with self.subTest(name=name):
+                self.assertFalse(is_blog_tag_name_appropriate(name=name))
+
+    def test_is_appropriate_rejects_a_name_with_no_letters_or_digits(self):
+        self.assertFalse(is_blog_tag_name_appropriate(name='...'))
+
+    def test_is_appropriate_rejects_an_empty_name(self):
+        for name in ['', None]:
+            with self.subTest(name=name):
+                self.assertFalse(is_blog_tag_name_appropriate(name=name))
+
+    def test_is_appropriate_does_not_re_trim_or_collapse_whitespace(self):
+        # Legacy-migrated names are judged as stored, not as they
+        # would be rewritten by `normalize_blog_tag_name`.
+        self.assertTrue(
+            is_blog_tag_name_appropriate(name='  seo   tips  '),
+        )
 
     def test_generate_slug_lowercases_and_hyphenates(self):
         self.assertEqual(
