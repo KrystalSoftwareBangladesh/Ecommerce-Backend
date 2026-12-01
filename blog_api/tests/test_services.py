@@ -5,6 +5,7 @@ from rest_framework.exceptions import ValidationError
 
 from blog_api.models import BlogPostStatus, BlogTag
 from blog_api.services import (
+    add_blog_post_tags,
     create_blog_post,
     create_blog_tag,
     delete_blog_post,
@@ -14,6 +15,7 @@ from blog_api.services import (
     is_blog_tag_name_appropriate,
     normalize_blog_tag_name,
     publish_blog_post,
+    remove_blog_post_tag,
     sanitize_blog_tag_name,
     unpublish_blog_post,
     update_blog_post,
@@ -159,6 +161,82 @@ class BlogPostServiceTests(TestCase):
         publish_blog_post(post=post, user=self.user)
 
         self.assertNotEqual(post.published_at, first_published_at)
+
+    def test_add_tags_attaches_the_given_tags(self):
+        post = factories.post()
+        routine = factories.tag('Routine')
+        tips = factories.tag('Tips')
+
+        updated = add_blog_post_tags(
+            post=post,
+            tag_ids=[routine.id, tips.id],
+            user=self.user,
+        )
+
+        self.assertEqual(
+            set(updated.tags.values_list('name', flat=True)),
+            {'Routine', 'Tips'},
+        )
+        self.assertEqual(updated.updated_by, self.user)
+
+    def test_add_tags_skips_an_already_mapped_tag(self):
+        tag = factories.tag('Routine')
+        post = factories.post(tags=[tag])
+        other = factories.tag('Tips')
+
+        add_blog_post_tags(
+            post=post,
+            tag_ids=[tag.id, other.id],
+            user=self.user,
+        )
+
+        self.assertEqual(post.tags.count(), 2)
+
+    def test_add_tags_rejects_an_unknown_or_inactive_id(self):
+        post = factories.post()
+        inactive = factories.tag('Hidden', is_active=False)
+
+        for bad_id in [999, inactive.id]:
+            with self.subTest(bad_id=bad_id):
+                with self.assertRaises(ValidationError):
+                    add_blog_post_tags(
+                        post=post,
+                        tag_ids=[bad_id],
+                        user=self.user,
+                    )
+
+        self.assertEqual(post.tags.count(), 0)
+
+    def test_remove_tag_detaches_the_tag(self):
+        tag = factories.tag('Routine')
+        post = factories.post(tags=[tag])
+
+        updated = remove_blog_post_tag(
+            post=post,
+            tag_id=tag.id,
+            user=self.user,
+        )
+
+        self.assertEqual(updated.tags.count(), 0)
+        self.assertEqual(updated.updated_by, self.user)
+
+    def test_remove_tag_leaves_other_tags_untouched(self):
+        routine = factories.tag('Routine')
+        tips = factories.tag('Tips')
+        post = factories.post(tags=[routine, tips])
+
+        remove_blog_post_tag(post=post, tag_id=routine.id, user=self.user)
+
+        self.assertEqual(
+            list(post.tags.values_list('name', flat=True)), ['Tips'],
+        )
+
+    def test_remove_tag_rejects_an_unmapped_tag(self):
+        post = factories.post()
+        tag = factories.tag('Routine')
+
+        with self.assertRaises(ValidationError):
+            remove_blog_post_tag(post=post, tag_id=tag.id, user=self.user)
 
 
 class BlogTagRuleTests(TestCase):

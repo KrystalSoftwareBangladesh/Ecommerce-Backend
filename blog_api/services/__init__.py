@@ -11,6 +11,8 @@ from .blog_post import (
     update_blog_post,
     add_blog_post_categories,
     remove_blog_post_category,
+    add_blog_post_tags,
+    remove_blog_post_tag,
 )
 from .blog_tag import (
     create_blog_tag,
@@ -39,6 +41,8 @@ __all__ = [
     'update_blog_post',
     'add_blog_post_categories',
     'remove_blog_post_category',
+    'add_blog_post_tags',
+    'remove_blog_post_tag',
     'create_blog_tag',
     'delete_blog_tag',
     'fix_all_blog_tag_names',
