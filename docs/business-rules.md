@@ -592,6 +592,22 @@ the published set and can never surface a draft or a soft-deleted post.
   bypasses it. `?inappropriate=false` lists tags whose name still
   passes. The name is judged exactly as stored, not re-trimmed or
   re-collapsed first.
+- `POST /api/v1/blog/tags/{id}/fix-name/` rewrites one tag's name to
+  satisfy the character rule by stripping every disallowed character
+  outright - including non-ASCII letters, with no transliteration
+  (`"café"` becomes `"Caf"`, not `"Cafe"`) - then normalizing what's
+  left the same way create/update do. A tag whose name already
+  passes is returned unchanged. It fails with 400, leaving the tag
+  untouched, when nothing usable remains (no letter or digit
+  survives) or the fixed name collides, case-insensitively, with
+  another tag's name; neither case is resolved automatically
+  (no placeholder name, no merge). The slug is never touched.
+- `POST /api/v1/blog/tags/fix-names/` applies the same fix to every
+  currently inappropriate tag in one pass and returns a summary:
+  `fixed` (`id`, `old_name`, `new_name`) and `skipped` (`id`, `name`,
+  `reason`) for a tag that could not be fixed. One tag's failure
+  never rolls back tags already fixed earlier in the same run.
+  Both endpoints require `change_blogtag`, like a normal tag update.
 - `GET /api/v1/blog/tags/counts/` is public and lists the tags that
   carry at least one published blog post, each with its
   `blog_post_count`, busiest tag first (ties broken by name).

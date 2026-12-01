@@ -3,15 +3,18 @@ from django.test import TestCase
 
 from rest_framework.exceptions import ValidationError
 
-from blog_api.models import BlogPostStatus
+from blog_api.models import BlogPostStatus, BlogTag
 from blog_api.services import (
     create_blog_post,
     create_blog_tag,
     delete_blog_post,
+    fix_all_blog_tag_names,
+    fix_blog_tag_name,
     generate_blog_tag_slug,
     is_blog_tag_name_appropriate,
     normalize_blog_tag_name,
     publish_blog_post,
+    sanitize_blog_tag_name,
     unpublish_blog_post,
     update_blog_post,
     update_blog_tag,
@@ -340,3 +343,113 @@ class BlogTagRuleTests(TestCase):
                 validated_data={'slug': 'other'},
                 user=self.user,
             )
+
+    def test_sanitize_strips_disallowed_characters(self):
+        self.assertEqual(
+            sanitize_blog_tag_name(raw_name='sale #1'),
+            'Sale 1',
+        )
+
+    def test_sanitize_strips_non_ascii_letters_without_transliterating(self):
+        self.assertEqual(
+            sanitize_blog_tag_name(raw_name='café'),
+            'Caf',
+        )
+
+    def test_sanitize_keeps_an_already_appropriate_name(self):
+        self.assertEqual(
+            sanitize_blog_tag_name(raw_name='R&D (Labs) 2.0 +Extra'),
+            'R&D (Labs) 2.0 +Extra',
+        )
+
+    def test_sanitize_raises_when_nothing_usable_remains(self):
+        for raw_name in ['...', '@@@', '###']:
+            with self.subTest(raw_name=raw_name):
+                with self.assertRaises(ValidationError):
+                    sanitize_blog_tag_name(raw_name=raw_name)
+
+
+class BlogTagFixNameTests(TestCase):
+    def setUp(self):
+        self.user = factories.user('tag-editor')
+
+    def test_fix_rewrites_a_name_with_disallowed_characters(self):
+        tag = factories.tag('Sale #1', slug='sale')
+
+        fixed = fix_blog_tag_name(tag=tag, user=self.user)
+
+        self.assertEqual(fixed.name, 'Sale 1')
+        self.assertEqual(fixed.slug, 'sale')
+        self.assertEqual(fixed.updated_by, self.user)
+
+    def test_fix_is_a_no_op_on_an_already_appropriate_name(self):
+        tag = factories.tag('Routine')
+        tag.updated_by = None
+        tag.save(update_fields=['updated_by'])
+
+        fixed = fix_blog_tag_name(tag=tag, user=self.user)
+
+        self.assertEqual(fixed.name, 'Routine')
+        self.assertIsNone(fixed.updated_by)
+
+    def test_fix_raises_when_nothing_usable_remains(self):
+        tag = factories.tag('...', slug='ellipsis')
+
+        with self.assertRaises(ValidationError):
+            fix_blog_tag_name(tag=tag, user=self.user)
+
+        tag.refresh_from_db()
+        self.assertEqual(tag.name, '...')
+
+    def test_fix_raises_when_the_fixed_name_collides(self):
+        factories.tag('Sale 1')
+        tag = factories.tag('Sale #1', slug='sale-other')
+
+        with self.assertRaises(ValidationError):
+            fix_blog_tag_name(tag=tag, user=self.user)
+
+        tag.refresh_from_db()
+        self.assertEqual(tag.name, 'Sale #1')
+
+    def test_fix_all_fixes_every_inappropriate_tag(self):
+        factories.tag('Routine')
+        factories.tag('Sale #1', slug='sale')
+        factories.tag('wow!', slug='wow')
+
+        result = fix_all_blog_tag_names(user=self.user)
+
+        fixed_names = {item['new_name'] for item in result['fixed']}
+        self.assertEqual(fixed_names, {'Sale 1', 'Wow'})
+        self.assertEqual(result['skipped'], [])
+        self.assertEqual(
+            set(BlogTag.objects.values_list('name', flat=True)),
+            {'Routine', 'Sale 1', 'Wow'},
+        )
+
+    def test_fix_all_reports_unfixable_tags_as_skipped(self):
+        factories.tag('...', slug='ellipsis')
+        factories.tag('Routine')
+
+        result = fix_all_blog_tag_names(user=self.user)
+
+        self.assertEqual(result['fixed'], [])
+        self.assertEqual(len(result['skipped']), 1)
+        self.assertEqual(result['skipped'][0]['name'], '...')
+
+    def test_fix_all_reports_a_collision_as_skipped(self):
+        factories.tag('Sale 1')
+        factories.tag('Sale #1', slug='sale-other')
+
+        result = fix_all_blog_tag_names(user=self.user)
+
+        self.assertEqual(result['fixed'], [])
+        self.assertEqual(len(result['skipped']), 1)
+        self.assertEqual(result['skipped'][0]['name'], 'Sale #1')
+
+    def test_fix_all_does_not_touch_already_appropriate_tags(self):
+        factories.tag('Routine')
+
+        result = fix_all_blog_tag_names(user=self.user)
+
+        self.assertEqual(result['fixed'], [])
+        self.assertEqual(result['skipped'], [])

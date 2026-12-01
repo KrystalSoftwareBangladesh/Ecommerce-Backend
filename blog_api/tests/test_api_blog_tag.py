@@ -623,3 +623,103 @@ class BlogTagNameRuleTests(BlogTagApiTestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.data['name'], 'Advanced Skin Care')
         self.assertEqual(response.data['slug'], 'routine')
+
+
+def fix_name_url(tag):
+    return f'{TAGS_URL}{tag.id}/fix-name/'
+
+
+FIX_NAMES_URL = f'{TAGS_URL}fix-names/'
+
+
+class BlogTagFixNameApiTests(BlogTagApiTestCase):
+    def test_fix_name_rewrites_an_inappropriate_tag(self):
+        self.authenticate()
+        tag = factories.tag('Sale #1', slug='sale')
+
+        response = self.client.post(fix_name_url(tag))
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data['name'], 'Sale 1')
+        self.assertEqual(response.data['slug'], 'sale')
+
+    def test_fix_name_is_a_no_op_on_an_appropriate_tag(self):
+        self.authenticate()
+        tag = factories.tag('Routine')
+
+        response = self.client.post(fix_name_url(tag))
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data['name'], 'Routine')
+
+    def test_fix_name_rejects_an_unfixable_tag(self):
+        self.authenticate()
+        tag = factories.tag('...', slug='ellipsis')
+
+        response = self.client.post(fix_name_url(tag))
+
+        self.assertEqual(response.status_code, 400)
+        tag.refresh_from_db()
+        self.assertEqual(tag.name, '...')
+
+    def test_fix_name_rejects_a_colliding_tag(self):
+        self.authenticate()
+        factories.tag('Sale 1')
+        tag = factories.tag('Sale #1', slug='sale-other')
+
+        response = self.client.post(fix_name_url(tag))
+
+        self.assertEqual(response.status_code, 400)
+        tag.refresh_from_db()
+        self.assertEqual(tag.name, 'Sale #1')
+
+    def test_fix_name_requires_the_change_permission(self):
+        self.authenticate(self.outsider)
+        tag = factories.tag('Sale #1', slug='sale')
+
+        response = self.client.post(fix_name_url(tag))
+
+        self.assertEqual(response.status_code, 403)
+
+    def test_fix_name_requires_authentication(self):
+        tag = factories.tag('Sale #1', slug='sale')
+
+        response = self.client.post(fix_name_url(tag))
+
+        self.assertEqual(response.status_code, 401)
+
+    def test_fix_names_fixes_every_inappropriate_tag(self):
+        self.authenticate()
+        factories.tag('Routine')
+        factories.tag('Sale #1', slug='sale')
+        factories.tag('wow!', slug='wow')
+
+        response = self.client.post(FIX_NAMES_URL)
+
+        self.assertEqual(response.status_code, 200)
+        fixed_names = {item['new_name'] for item in response.data['fixed']}
+        self.assertEqual(fixed_names, {'Sale 1', 'Wow'})
+        self.assertEqual(response.data['skipped'], [])
+
+    def test_fix_names_reports_unfixable_tags_as_skipped(self):
+        self.authenticate()
+        factories.tag('...', slug='ellipsis')
+
+        response = self.client.post(FIX_NAMES_URL)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data['fixed'], [])
+        self.assertEqual(len(response.data['skipped']), 1)
+        self.assertEqual(response.data['skipped'][0]['name'], '...')
+
+    def test_fix_names_requires_the_change_permission(self):
+        self.authenticate(self.outsider)
+
+        response = self.client.post(FIX_NAMES_URL)
+
+        self.assertEqual(response.status_code, 403)
+
+    def test_fix_names_requires_authentication(self):
+        response = self.client.post(FIX_NAMES_URL)
+
+        self.assertEqual(response.status_code, 401)

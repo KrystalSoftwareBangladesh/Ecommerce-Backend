@@ -9,6 +9,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
 from EcommerceBackend.core.permission import (
+    CustomPermissionAccessMixin,
     ModelPermissionAccess,
     PublicReadPermissionMixin,
 )
@@ -19,17 +20,21 @@ from blog_api.serializers import (
     BlogTagCountSerializer,
     BlogTagCreateSerializer,
     BlogTagDetailSerializer,
+    BlogTagFixNamesResultSerializer,
     BlogTagListSerializer,
     BlogTagUpdateSerializer,
 )
 from blog_api.services import (
     delete_blog_tag,
+    fix_all_blog_tag_names,
+    fix_blog_tag_name,
     get_blog_tags_with_post_counts,
 )
 
 
 @extend_schema(tags=["Blog"])
 class BlogTagViewSet(
+    CustomPermissionAccessMixin,
     PublicReadPermissionMixin,
     viewsets.ModelViewSet,
 ):
@@ -41,6 +46,10 @@ class BlogTagViewSet(
     """
     permission_classes = [IsAuthenticated, ModelPermissionAccess]
     public_actions = ["list", "retrieve", "counts"]
+    custom_permissions = {
+        "fix_name": "change_blogtag",
+        "fix_names": "change_blogtag",
+    }
     queryset = BlogTag.objects.filter(deleted_at__isnull=True)
     filter_backends = [
         DjangoFilterBackend,
@@ -142,3 +151,55 @@ class BlogTagViewSet(
 
         serializer = BlogTagCountSerializer(queryset, many=True)
         return Response(serializer.data)
+
+    @extend_schema(
+        tags=["Blog"],
+        request=None,
+        responses={200: BlogTagDetailSerializer},
+        description=(
+            "Rewrite this tag's name so it satisfies today's name "
+            "rule, stripping any disallowed character. A no-op if "
+            "the name already passes. Fails with 400 if nothing "
+            "usable remains, or if the fixed name is already used "
+            "by another tag."
+        ),
+    )
+    @action(
+        detail=True,
+        methods=["post"],
+        url_path="fix-name",
+        filter_backends=[],
+        pagination_class=None,
+    )
+    def fix_name(self, request, pk=None):
+        tag = self.get_object()
+
+        fixed = fix_blog_tag_name(tag=tag, user=request.user)
+
+        return self._detail_response(fixed, status.HTTP_200_OK)
+
+    @extend_schema(
+        tags=["Blog"],
+        request=None,
+        responses={200: BlogTagFixNamesResultSerializer},
+        description=(
+            "Fix every currently inappropriate tag's name in one "
+            "pass (see `?inappropriate=true` on the list endpoint). "
+            "A tag that cannot be fixed - nothing usable remains, or "
+            "the fixed name collides with another tag - is reported "
+            "under `skipped` rather than aborting the run."
+        ),
+    )
+    @action(
+        detail=False,
+        methods=["post"],
+        url_path="fix-names",
+        filter_backends=[],
+        pagination_class=None,
+    )
+    def fix_names(self, request):
+        result = fix_all_blog_tag_names(user=request.user)
+
+        return Response(
+            BlogTagFixNamesResultSerializer(result).data,
+        )
