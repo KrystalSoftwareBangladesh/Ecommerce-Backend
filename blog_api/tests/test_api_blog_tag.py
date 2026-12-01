@@ -723,3 +723,70 @@ class BlogTagFixNameApiTests(BlogTagApiTestCase):
         response = self.client.post(FIX_NAMES_URL)
 
         self.assertEqual(response.status_code, 401)
+
+    def test_fix_names_scoped_by_ids_touches_only_those_tags(self):
+        self.authenticate()
+        bad = factories.tag('Sale #1', slug='sale')
+        other_bad = factories.tag('wow!', slug='wow')
+
+        response = self.client.post(f'{FIX_NAMES_URL}?ids={bad.id}')
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            [item['id'] for item in response.data['fixed']], [bad.id],
+        )
+        other_bad.refresh_from_db()
+        self.assertEqual(other_bad.name, 'wow!')
+
+    def test_fix_names_scoped_by_comma_separated_ids(self):
+        self.authenticate()
+        first = factories.tag('Sale #1', slug='sale')
+        second = factories.tag('wow!', slug='wow')
+
+        response = self.client.post(
+            f'{FIX_NAMES_URL}?ids={first.id},{second.id}',
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            {item['id'] for item in response.data['fixed']},
+            {first.id, second.id},
+        )
+
+    def test_fix_names_scoped_by_slugs(self):
+        self.authenticate()
+        bad = factories.tag('Sale #1', slug='sale')
+        other_bad = factories.tag('wow!', slug='wow')
+
+        response = self.client.post(f'{FIX_NAMES_URL}?slugs=sale')
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            [item['id'] for item in response.data['fixed']], [bad.id],
+        )
+        other_bad.refresh_from_db()
+        self.assertEqual(other_bad.name, 'wow!')
+
+    def test_fix_names_reports_unmatched_ids_and_slugs(self):
+        self.authenticate()
+        tag = factories.tag('Sale #1', slug='sale')
+
+        response = self.client.post(
+            f'{FIX_NAMES_URL}?ids={tag.id},999&slugs=ghost-slug',
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            response.data['not_found'],
+            [
+                {'identifier': '999', 'type': 'id'},
+                {'identifier': 'ghost-slug', 'type': 'slug'},
+            ],
+        )
+
+    def test_fix_names_rejects_an_invalid_id(self):
+        self.authenticate()
+
+        response = self.client.post(f'{FIX_NAMES_URL}?ids=not-a-number')
+
+        self.assertEqual(response.status_code, 400)

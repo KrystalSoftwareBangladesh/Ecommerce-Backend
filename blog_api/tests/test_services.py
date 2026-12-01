@@ -453,3 +453,87 @@ class BlogTagFixNameTests(TestCase):
 
         self.assertEqual(result['fixed'], [])
         self.assertEqual(result['skipped'], [])
+        self.assertEqual(result['not_found'], [])
+
+    def test_fix_all_scoped_by_id_touches_only_that_tag(self):
+        bad = factories.tag('Sale #1', slug='sale')
+        other_bad = factories.tag('wow!', slug='wow')
+
+        result = fix_all_blog_tag_names(user=self.user, ids=[bad.id])
+
+        self.assertEqual(
+            [item['id'] for item in result['fixed']], [bad.id],
+        )
+        other_bad.refresh_from_db()
+        self.assertEqual(other_bad.name, 'wow!')
+
+    def test_fix_all_scoped_by_slug_touches_only_that_tag(self):
+        bad = factories.tag('Sale #1', slug='sale')
+        other_bad = factories.tag('wow!', slug='wow')
+
+        result = fix_all_blog_tag_names(user=self.user, slugs=['sale'])
+
+        self.assertEqual(
+            [item['id'] for item in result['fixed']], [bad.id],
+        )
+        other_bad.refresh_from_db()
+        self.assertEqual(other_bad.name, 'wow!')
+
+    def test_fix_all_scoped_combines_ids_and_slugs(self):
+        by_id = factories.tag('Sale #1', slug='sale')
+        by_slug = factories.tag('wow!', slug='wow')
+        untouched = factories.tag('yikes!', slug='yikes')
+
+        result = fix_all_blog_tag_names(
+            user=self.user,
+            ids=[by_id.id],
+            slugs=['wow'],
+        )
+
+        self.assertEqual(
+            {item['id'] for item in result['fixed']},
+            {by_id.id, by_slug.id},
+        )
+        untouched.refresh_from_db()
+        self.assertEqual(untouched.name, 'yikes!')
+
+    def test_fix_all_scoped_does_not_process_a_tag_twice(self):
+        tag = factories.tag('Sale #1', slug='sale')
+
+        result = fix_all_blog_tag_names(
+            user=self.user,
+            ids=[tag.id],
+            slugs=['sale'],
+        )
+
+        self.assertEqual(len(result['fixed']), 1)
+
+    def test_fix_all_scoped_reports_unmatched_ids_and_slugs(self):
+        tag = factories.tag('Sale #1', slug='sale')
+
+        result = fix_all_blog_tag_names(
+            user=self.user,
+            ids=[tag.id, 999],
+            slugs=['ghost-slug'],
+        )
+
+        self.assertEqual(len(result['fixed']), 1)
+        self.assertEqual(
+            result['not_found'],
+            [
+                {'identifier': '999', 'type': 'id'},
+                {'identifier': 'ghost-slug', 'type': 'slug'},
+            ],
+        )
+
+    def test_fix_all_scoped_ignores_a_soft_deleted_tag(self):
+        tag = factories.tag('Sale #1', slug='sale')
+        tag.soft_delete()
+
+        result = fix_all_blog_tag_names(user=self.user, ids=[tag.id])
+
+        self.assertEqual(result['fixed'], [])
+        self.assertEqual(
+            result['not_found'],
+            [{'identifier': str(tag.id), 'type': 'id'}],
+        )

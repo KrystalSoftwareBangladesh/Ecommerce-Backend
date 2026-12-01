@@ -607,7 +607,12 @@ the published set and can never surface a draft or a soft-deleted post.
   `fixed` (`id`, `old_name`, `new_name`) and `skipped` (`id`, `name`,
   `reason`) for a tag that could not be fixed. One tag's failure
   never rolls back tags already fixed earlier in the same run.
-  Both endpoints require `change_blogtag`, like a normal tag update.
+  `?ids=` and/or `?slugs=` (each comma-separated, repeatable)
+  restrict the run to the tags they name instead of every tag; an id
+  or slug matching no non-deleted tag is reported under `not_found`
+  (`identifier`, `type`), and a tag matched by both an id and a slug
+  is only fixed once. Both fix endpoints require `change_blogtag`,
+  like a normal tag update.
 - `GET /api/v1/blog/tags/counts/` is public and lists the tags that
   carry at least one published blog post, each with its
   `blog_post_count`, busiest tag first (ties broken by name).

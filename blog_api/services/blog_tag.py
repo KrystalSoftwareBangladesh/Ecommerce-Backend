@@ -140,19 +140,47 @@ def fix_blog_tag_name(*, tag, user):
     return tag
 
 
-def fix_all_blog_tag_names(*, user):
+def fix_all_blog_tag_names(*, user, ids=None, slugs=None):
     """
-    Fix every currently inappropriate tag's name in one pass.
+    Fix inappropriate tag names in one pass.
 
     Business Rules
     --------------
-    - Covers every non-deleted tag, active or not, the same set the
-      authenticated tag endpoints already operate on.
-    - Each tag is fixed independently (see `fix_blog_tag_name`); one
-      tag that cannot be fixed is reported as skipped rather than
-      aborting the tags already fixed before it.
+    - With neither `ids` nor `slugs`, every non-deleted tag, active
+      or not, is a candidate - the same set the authenticated tag
+      endpoints already operate on.
+    - With either, only the tags they identify are candidates. An id
+      or slug matching no non-deleted tag is reported under
+      `not_found` rather than silently ignored; matching both an id
+      and a slug counts as the one tag, not two.
+    - Each candidate tag is fixed independently (see
+      `fix_blog_tag_name`); a tag already appropriate is left alone,
+      and one that cannot be fixed is reported under `skipped`
+      rather than aborting the tags already fixed before it.
     """
     candidates = BlogTag.objects.filter(deleted_at__isnull=True)
+    not_found = []
+
+    if ids is not None or slugs is not None:
+        ids = ids or []
+        slugs = slugs or []
+
+        scoped = candidates.filter(Q(id__in=ids) | Q(slug__in=slugs))
+
+        found_ids = set(scoped.values_list('id', flat=True))
+        found_slugs = set(scoped.values_list('slug', flat=True))
+
+        not_found = [
+            {'identifier': str(tag_id), 'type': 'id'}
+            for tag_id in ids
+            if tag_id not in found_ids
+        ] + [
+            {'identifier': slug, 'type': 'slug'}
+            for slug in slugs
+            if slug not in found_slugs
+        ]
+
+        candidates = scoped
 
     fixed = []
     skipped = []
@@ -181,7 +209,7 @@ def fix_all_blog_tag_names(*, user):
             'new_name': tag.name,
         })
 
-    return {'fixed': fixed, 'skipped': skipped}
+    return {'fixed': fixed, 'skipped': skipped, 'not_found': not_found}
 
 
 def generate_blog_tag_slug(*, name):

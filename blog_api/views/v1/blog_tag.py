@@ -1,7 +1,9 @@
 # blog_api/views/v1/blog_tag.py
 from django_filters.rest_framework import DjangoFilterBackend
 
-from drf_spectacular.utils import extend_schema
+from drf_spectacular.utils import (
+    extend_schema, OpenApiParameter, OpenApiTypes,
+)
 
 from rest_framework import filters, status, viewsets
 from rest_framework.decorators import action
@@ -30,6 +32,38 @@ from blog_api.services import (
     fix_blog_tag_name,
     get_blog_tags_with_post_counts,
 )
+
+
+def _parse_csv_values(raw_values):
+    """
+    Flatten repeated and/or comma-separated query values into an
+    ordered list of non-empty, deduplicated strings.
+    """
+    values = [
+        value.strip()
+        for item in raw_values
+        for value in item.split(',')
+        if value.strip()
+    ]
+    return list(dict.fromkeys(values))
+
+
+def _parse_tag_ids(raw_values):
+    """Return (ids, error_message) parsed from `ids` query values."""
+    values = _parse_csv_values(raw_values)
+
+    if not values:
+        return None, None
+
+    try:
+        ids = [int(value) for value in values]
+
+        if any(tag_id <= 0 for tag_id in ids):
+            raise ValueError
+    except ValueError:
+        return None, 'Provide valid positive tag IDs.'
+
+    return ids, None
 
 
 @extend_schema(tags=["Blog"])
@@ -180,14 +214,40 @@ class BlogTagViewSet(
 
     @extend_schema(
         tags=["Blog"],
+        parameters=[
+            OpenApiParameter(
+                name="ids",
+                type=OpenApiTypes.STR,
+                location=OpenApiParameter.QUERY,
+                required=False,
+                description=(
+                    "Comma-separated tag IDs (repeatable). Limits the "
+                    "run to these tags instead of every tag."
+                ),
+            ),
+            OpenApiParameter(
+                name="slugs",
+                type=OpenApiTypes.STR,
+                location=OpenApiParameter.QUERY,
+                required=False,
+                description=(
+                    "Comma-separated tag slugs (repeatable), combined "
+                    "with `ids` when both are given."
+                ),
+            ),
+        ],
         request=None,
         responses={200: BlogTagFixNamesResultSerializer},
         description=(
-            "Fix every currently inappropriate tag's name in one "
-            "pass (see `?inappropriate=true` on the list endpoint). "
-            "A tag that cannot be fixed - nothing usable remains, or "
-            "the fixed name collides with another tag - is reported "
-            "under `skipped` rather than aborting the run."
+            "Fix tag names in one pass. With neither `ids` nor "
+            "`slugs`, every currently inappropriate tag is fixed "
+            "(see `?inappropriate=true` on the list endpoint); with "
+            "either, only the tags they identify are touched. A tag "
+            "that cannot be fixed - nothing usable remains, or the "
+            "fixed name collides with another tag - is reported "
+            "under `skipped`, and an id or slug matching no tag is "
+            "reported under `not_found`; neither aborts the rest of "
+            "the run."
         ),
     )
     @action(
@@ -198,7 +258,23 @@ class BlogTagViewSet(
         pagination_class=None,
     )
     def fix_names(self, request):
-        result = fix_all_blog_tag_names(user=request.user)
+        ids, error = _parse_tag_ids(request.query_params.getlist('ids'))
+
+        if error:
+            return Response(
+                {'ids': [error]},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        slugs = _parse_csv_values(
+            request.query_params.getlist('slugs'),
+        ) or None
+
+        result = fix_all_blog_tag_names(
+            user=request.user,
+            ids=ids,
+            slugs=slugs,
+        )
 
         return Response(
             BlogTagFixNamesResultSerializer(result).data,

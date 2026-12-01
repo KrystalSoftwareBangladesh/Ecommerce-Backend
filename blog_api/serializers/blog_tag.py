@@ -46,11 +46,22 @@ class BlogTagSkippedNameSerializer(serializers.Serializer):
     reason = serializers.CharField(read_only=True)
 
 
+class BlogTagNameNotFoundSerializer(serializers.Serializer):
+    """One id or slug a scoped name-fix run could not match to a tag."""
+
+    identifier = serializers.CharField(read_only=True)
+    type = serializers.ChoiceField(
+        choices=['id', 'slug'],
+        read_only=True,
+    )
+
+
 class BlogTagFixNamesResultSerializer(serializers.Serializer):
     """Summary of a bulk tag name-fix run."""
 
     fixed = BlogTagFixedNameSerializer(many=True, read_only=True)
     skipped = BlogTagSkippedNameSerializer(many=True, read_only=True)
+    not_found = BlogTagNameNotFoundSerializer(many=True, read_only=True)
 
 
 class BlogTagListSerializer(serializers.ModelSerializer):
