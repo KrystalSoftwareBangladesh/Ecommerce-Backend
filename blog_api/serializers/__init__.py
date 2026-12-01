@@ -7,6 +7,7 @@ from .blog_post import (
     BlogPostUpdateSerializer,
     BlogPostCategoryAddSerializer,
     BlogPostMostViewedSerializer,
+    BlogPostTagAddSerializer,
 )
 from .blog_tag import (
     BlogTagCountSerializer,
@@ -27,6 +28,7 @@ __all__ = [
     'BlogPostUpdateSerializer',
     'BlogPostCategoryAddSerializer',
     'BlogPostMostViewedSerializer',
+    'BlogPostTagAddSerializer',
     'BlogTagCountSerializer',
     'BlogTagCreateSerializer',
     'BlogTagDetailSerializer',

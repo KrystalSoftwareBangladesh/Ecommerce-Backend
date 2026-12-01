@@ -178,6 +178,14 @@ class BlogPostCategoryAddSerializer(serializers.Serializer):
     )
 
 
+class BlogPostTagAddSerializer(serializers.Serializer):
+    tag_ids = serializers.ListField(
+        child=serializers.IntegerField(min_value=1),
+        allow_empty=False,
+        help_text="List of tag IDs to add to the blog post.",
+    )
+
+
 class BlogCategoryCountSerializer(serializers.Serializer):
     """A blog category with the number of blog posts on it."""
 

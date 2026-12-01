@@ -527,6 +527,23 @@ the published set and can never surface a draft or a soft-deleted post.
   `GET /api/v1/blog/posts/{id}/tags/` and the blog tag endpoints.
 - Deleting a post or a tag is a soft delete.
 
+### Managing a post's tags
+
+- `POST /api/v1/blog/posts/{id}/tags/add/` takes `tag_ids` (a
+  non-empty list) and attaches those tags to the post. Every id must
+  name an existing, active tag or the whole call is rejected with
+  400 and nothing is attached; a tag already on the post is skipped
+  rather than erroring. Mirrors
+  `POST /api/v1/blog/posts/{id}/categories/` for categories.
+- `DELETE /api/v1/blog/posts/{id}/tags/{tag_id}/` detaches one tag
+  from the post. The tag must currently be mapped to the post, or
+  the call is rejected with 400. Mirrors
+  `DELETE /api/v1/blog/posts/{id}/categories/{category_id}/` for
+  categories.
+- Both require `change_blogpost`, like a normal post update, and
+  leave every other tag or category association on the post
+  unchanged.
+
 ### View count
 
 - Every successful read of the post detail

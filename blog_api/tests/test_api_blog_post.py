@@ -882,3 +882,156 @@ class BlogPostTagsEndpointTests(BlogPostApiTestCase):
         response = self.client.get(self.tags_url(post))
 
         self.assertEqual(response.status_code, 404)
+
+
+class BlogPostTagManagementTests(BlogPostApiTestCase):
+    def add_tags_url(self, post):
+        return f'{POSTS_URL}{post.id}/tags/add/'
+
+    def remove_tag_url(self, post, tag):
+        return f'{POSTS_URL}{post.id}/tags/{tag.id}/'
+
+    def test_add_tags_attaches_the_given_tags(self):
+        self.authenticate()
+        post = factories.post()
+        routine = factories.tag('Routine')
+        tips = factories.tag('Tips')
+
+        response = self.client.post(
+            self.add_tags_url(post),
+            {'tag_ids': [routine.id, tips.id]},
+            format='json',
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            set(post.tags.values_list('name', flat=True)),
+            {'Routine', 'Tips'},
+        )
+
+    def test_add_tags_skips_an_already_mapped_tag(self):
+        self.authenticate()
+        tag = factories.tag('Routine')
+        post = factories.post(tags=[tag])
+        other = factories.tag('Tips')
+
+        response = self.client.post(
+            self.add_tags_url(post),
+            {'tag_ids': [tag.id, other.id]},
+            format='json',
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(post.tags.count(), 2)
+
+    def test_add_tags_rejects_a_nonexistent_tag_id(self):
+        self.authenticate()
+        post = factories.post()
+
+        response = self.client.post(
+            self.add_tags_url(post),
+            {'tag_ids': [999]},
+            format='json',
+        )
+
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(post.tags.count(), 0)
+
+    def test_add_tags_rejects_an_inactive_tag(self):
+        self.authenticate()
+        post = factories.post()
+        inactive = factories.tag('Hidden', is_active=False)
+
+        response = self.client.post(
+            self.add_tags_url(post),
+            {'tag_ids': [inactive.id]},
+            format='json',
+        )
+
+        self.assertEqual(response.status_code, 400)
+
+    def test_add_tags_rejects_an_empty_list(self):
+        self.authenticate()
+        post = factories.post()
+
+        response = self.client.post(
+            self.add_tags_url(post),
+            {'tag_ids': []},
+            format='json',
+        )
+
+        self.assertEqual(response.status_code, 400)
+
+    def test_add_tags_requires_authentication(self):
+        post = factories.post()
+        tag = factories.tag('Routine')
+
+        response = self.client.post(
+            self.add_tags_url(post),
+            {'tag_ids': [tag.id]},
+            format='json',
+        )
+
+        self.assertEqual(response.status_code, 401)
+
+    def test_add_tags_requires_the_change_permission(self):
+        self.authenticate(self.outsider)
+        post = factories.post()
+        tag = factories.tag('Routine')
+
+        response = self.client.post(
+            self.add_tags_url(post),
+            {'tag_ids': [tag.id]},
+            format='json',
+        )
+
+        self.assertEqual(response.status_code, 403)
+
+    def test_remove_tag_detaches_the_tag(self):
+        self.authenticate()
+        tag = factories.tag('Routine')
+        post = factories.post(tags=[tag])
+
+        response = self.client.delete(self.remove_tag_url(post, tag))
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(post.tags.count(), 0)
+
+    def test_remove_tag_leaves_other_tags_untouched(self):
+        self.authenticate()
+        routine = factories.tag('Routine')
+        tips = factories.tag('Tips')
+        post = factories.post(tags=[routine, tips])
+
+        response = self.client.delete(self.remove_tag_url(post, routine))
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            list(post.tags.values_list('name', flat=True)), ['Tips'],
+        )
+
+    def test_remove_tag_rejects_an_unmapped_tag(self):
+        self.authenticate()
+        post = factories.post()
+        tag = factories.tag('Routine')
+
+        response = self.client.delete(self.remove_tag_url(post, tag))
+
+        self.assertEqual(response.status_code, 400)
+
+    def test_remove_tag_requires_authentication(self):
+        tag = factories.tag('Routine')
+        post = factories.post(tags=[tag])
+
+        response = self.client.delete(self.remove_tag_url(post, tag))
+
+        self.assertEqual(response.status_code, 401)
+
+    def test_remove_tag_requires_the_change_permission(self):
+        self.authenticate(self.outsider)
+        tag = factories.tag('Routine')
+        post = factories.post(tags=[tag])
+
+        response = self.client.delete(self.remove_tag_url(post, tag))
+
+        self.assertEqual(response.status_code, 403)
