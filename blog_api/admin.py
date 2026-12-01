@@ -1,13 +1,18 @@
 # blog_api/admin.py
 from django import forms
-from django.contrib import admin
+from django.contrib import admin, messages
+from django.http import HttpResponseRedirect
+from django.urls import reverse
 
 from rest_framework.exceptions import (
     ValidationError as RestValidationError,
 )
 
 from blog_api.models import BlogPost, BlogTag
-from blog_api.services import normalize_blog_tag_name
+from blog_api.services import (
+    delete_blog_tag,
+    normalize_blog_tag_name,
+)
 
 
 class BlogTagAdminForm(forms.ModelForm):
@@ -15,7 +20,7 @@ class BlogTagAdminForm(forms.ModelForm):
 
     class Meta:
         model = BlogTag
-        fields = ['name', 'legacy_id', 'is_active']
+        fields = ['name', 'is_active']
 
     def clean_name(self):
         try:
@@ -54,6 +59,7 @@ class BlogTagAdmin(admin.ModelAdmin):
     form = BlogTagAdminForm
     readonly_fields = (
         'slug',
+        'legacy_id',
         'created_by',
         'updated_by',
         'created_at',
@@ -67,6 +73,48 @@ class BlogTagAdmin(admin.ModelAdmin):
         obj.updated_by = request.user
 
         super().save_model(request, obj, form, change)
+
+    def delete_view(self, request, object_id, extra_context=None):
+        if request.method == 'POST':
+            tag = self.get_object(request, object_id)
+
+            if tag is not None and tag.posts.exists():
+                self.message_user(
+                    request,
+                    'This tag is assigned to one or more blog posts '
+                    'and cannot be deleted.',
+                    level=messages.ERROR,
+                )
+                opts = self.model._meta
+                return HttpResponseRedirect(
+                    reverse(
+                        f'admin:{opts.app_label}_{opts.model_name}_change',
+                        args=[object_id],
+                    )
+                )
+
+        return super().delete_view(request, object_id, extra_context)
+
+    def delete_model(self, request, obj):
+        delete_blog_tag(tag=obj, user=request.user)
+
+    def delete_queryset(self, request, queryset):
+        blocked = []
+
+        for tag in queryset:
+            if tag.posts.exists():
+                blocked.append(tag.name)
+                continue
+
+            delete_blog_tag(tag=tag, user=request.user)
+
+        if blocked:
+            self.message_user(
+                request,
+                'Not deleted (assigned to blog posts): '
+                + ', '.join(blocked),
+                level=messages.WARNING,
+            )
 
 
 @admin.register(BlogPost)

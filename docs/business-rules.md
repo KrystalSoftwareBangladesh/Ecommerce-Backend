@@ -576,11 +576,15 @@ the published set and can never surface a draft or a soft-deleted post.
   directly to the update endpoint is honoured if it is well-formed
   (lowercase letters, digits and single hyphens, neither leading nor
   trailing) and not already taken; anything else is rejected.
-- `legacy_id` is migration-owned and is not accepted by the API.
+- `legacy_id` is migration-owned and is not accepted by the API or the
+  Django admin; it is read-only everywhere.
 - The Django admin enforces these same name rules: names are
   normalised on the way in and a duplicate name (case-insensitively,
   the tag's own name excepted) is rejected. The slug is read-only
   there, so it keeps the value generated at creation.
+- Deleting a tag from the Django admin (single or bulk) goes through
+  the same rule as the API: it soft-deletes, and a tag assigned to
+  any blog post is refused rather than deleted.
 - `GET /api/v1/blog/tags/counts/` is public and lists the tags that
   carry at least one published blog post, each with its
   `blog_post_count`, busiest tag first (ties broken by name).
