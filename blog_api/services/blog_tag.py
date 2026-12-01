@@ -11,6 +11,7 @@ from blog_api.models import BlogPostStatus, BlogTag
 
 
 TAG_NAME_ALLOWED_RE = re.compile(r'\A[A-Za-z0-9 ()&.+-]+\Z')
+TAG_NAME_DISALLOWED_CHAR_RE = re.compile(r'[^A-Za-z0-9 ()&.+-]')
 TAG_SLUG_ALLOWED_RE = re.compile(r'\A[a-z0-9]+(?:-[a-z0-9]+)*\Z')
 
 
@@ -69,6 +70,146 @@ def is_blog_tag_name_appropriate(*, name):
         return False
 
     return any(character.isalnum() for character in name)
+
+
+def sanitize_blog_tag_name(*, raw_name):
+    """
+    Repair a tag name so it satisfies today's name rule.
+
+    Business Rules
+    --------------
+    - Every character outside the allowed set (see
+      `TAG_NAME_ALLOWED_RE`) is removed outright, including
+      non-ASCII letters; there is no transliteration ("café" becomes
+      "Caf", not "Cafe").
+    - What remains is trimmed, inner-whitespace-collapsed and
+      title-cased exactly like `normalize_blog_tag_name`, which also
+      means it raises the same `ValidationError` when nothing usable
+      is left (no letter or digit survives) - callers treat that as
+      the name being unfixable, not as a cue to invent a placeholder.
+    """
+    stripped = TAG_NAME_DISALLOWED_CHAR_RE.sub(
+        '', str(raw_name or ''),
+    )
+
+    return normalize_blog_tag_name(raw_name=stripped)
+
+
+@transaction.atomic
+def fix_blog_tag_name(*, tag, user):
+    """
+    Rewrite one tag's name so it satisfies today's name rule.
+
+    Business Rules
+    --------------
+    - A tag whose name already passes `is_blog_tag_name_appropriate`
+      is returned unchanged; fixing is a no-op, not an error.
+    - The new name comes from `sanitize_blog_tag_name`. A tag that
+      cannot be sanitized into anything usable raises
+      `ValidationError` and is left untouched.
+    - A sanitized name identical, case-insensitively, to another
+      tag's name also raises `ValidationError` and is left untouched
+      - fixing one tag never merges it into another.
+    - The slug is never touched: fixing the name, like renaming,
+      never moves it.
+    """
+    if is_blog_tag_name_appropriate(name=tag.name):
+        return tag
+
+    try:
+        fixed_name = sanitize_blog_tag_name(raw_name=tag.name)
+    except ValidationError:
+        raise ValidationError(
+            f'Tag {tag.id} ("{tag.name}") could not be fixed: no '
+            'letter or digit remains once disallowed characters are '
+            'removed.'
+        )
+
+    if BlogTag.objects.filter(
+        name__iexact=fixed_name,
+    ).exclude(pk=tag.pk).exists():
+        raise ValidationError(
+            f'Tag {tag.id} ("{tag.name}") could not be fixed: '
+            f'"{fixed_name}" is already used by another tag.'
+        )
+
+    tag.name = fixed_name
+    tag.updated_by = user
+    tag.save(update_fields=['name', 'updated_by', 'updated_at'])
+
+    return tag
+
+
+def fix_all_blog_tag_names(*, user, ids=None, slugs=None):
+    """
+    Fix inappropriate tag names in one pass.
+
+    Business Rules
+    --------------
+    - With neither `ids` nor `slugs`, every non-deleted tag, active
+      or not, is a candidate - the same set the authenticated tag
+      endpoints already operate on.
+    - With either, only the tags they identify are candidates. An id
+      or slug matching no non-deleted tag is reported under
+      `not_found` rather than silently ignored; matching both an id
+      and a slug counts as the one tag, not two.
+    - Each candidate tag is fixed independently (see
+      `fix_blog_tag_name`); a tag already appropriate is left alone,
+      and one that cannot be fixed is reported under `skipped`
+      rather than aborting the tags already fixed before it.
+    """
+    candidates = BlogTag.objects.filter(deleted_at__isnull=True)
+    not_found = []
+
+    if ids is not None or slugs is not None:
+        ids = ids or []
+        slugs = slugs or []
+
+        scoped = candidates.filter(Q(id__in=ids) | Q(slug__in=slugs))
+
+        found_ids = set(scoped.values_list('id', flat=True))
+        found_slugs = set(scoped.values_list('slug', flat=True))
+
+        not_found = [
+            {'identifier': str(tag_id), 'type': 'id'}
+            for tag_id in ids
+            if tag_id not in found_ids
+        ] + [
+            {'identifier': slug, 'type': 'slug'}
+            for slug in slugs
+            if slug not in found_slugs
+        ]
+
+        candidates = scoped
+
+    fixed = []
+    skipped = []
+
+    for tag in candidates:
+        if is_blog_tag_name_appropriate(name=tag.name):
+            continue
+
+        original_name = tag.name
+
+        try:
+            fix_blog_tag_name(tag=tag, user=user)
+        except ValidationError as exc:
+            detail = exc.detail
+            reason = detail[0] if isinstance(detail, list) else detail
+            skipped.append({
+                'id': tag.id,
+                'name': original_name,
+                'reason': str(reason),
+            })
+            continue
+
+        fixed.append({
+            'id': tag.id,
+            'old_name': original_name,
+            'new_name': tag.name,
+        })
+
+    return {'fixed': fixed, 'skipped': skipped, 'not_found': not_found}
 
 
 def generate_blog_tag_slug(*, name):
