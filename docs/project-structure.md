@@ -74,7 +74,7 @@ Ecommerce-Backend/
 │   └── tests/                       # package, not a flat tests.py
 │       ├── factories.py
 │       ├── {test_models.py,test_services.py}
-│       └── {test_api_blog_post.py,test_api_blog_tag.py}
+│       └── {test_admin_blog_tag.py,test_api_blog_post.py,test_api_blog_tag.py}
 │
 ├── email_api/                        # email log, verification, order notifications
 │   ├── models/{email_log.py,email_verification.py,order_notification_recipient.py}

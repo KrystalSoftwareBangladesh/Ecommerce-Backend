@@ -15,8 +15,12 @@ from .blog_post import (
 from .blog_tag import (
     create_blog_tag,
     delete_blog_tag,
+    generate_blog_tag_slug,
     get_blog_tags_with_post_counts,
+    is_blog_tag_name_appropriate,
+    normalize_blog_tag_name,
     update_blog_tag,
+    validate_blog_tag_slug,
 )
 
 
@@ -34,6 +38,10 @@ __all__ = [
     'remove_blog_post_category',
     'create_blog_tag',
     'delete_blog_tag',
+    'generate_blog_tag_slug',
     'get_blog_tags_with_post_counts',
+    'is_blog_tag_name_appropriate',
+    'normalize_blog_tag_name',
     'update_blog_tag',
+    'validate_blog_tag_slug',
 ]

@@ -564,9 +564,34 @@ the published set and can never surface a draft or a soft-deleted post.
 ### Blog tags
 
 - A tag name is unique, case-insensitively, across tags.
+- A tag name is trimmed, inner whitespace collapsed and title-cased on
+  the way in ("  seo   tips " becomes "Seo Tips"), so the uniqueness
+  check runs against the stored form.
+- A tag name may contain only letters, digits, spaces, parentheses,
+  ampersands, dots, plus signs and hyphens. Decorative characters
+  ("#", "@", "!", "_") and non-ASCII letters are rejected, and a name
+  must contain at least one letter or digit ("..." is rejected).
 - The slug is generated from the name on creation and immutable
-  afterwards; renaming a tag does not move its slug.
-- `legacy_id` is migration-owned and is not accepted by the API.
+  afterwards; renaming a tag does not move its slug. A slug given
+  directly to the update endpoint is honoured if it is well-formed
+  (lowercase letters, digits and single hyphens, neither leading nor
+  trailing) and not already taken; anything else is rejected.
+- `legacy_id` is migration-owned and is not accepted by the API or the
+  Django admin; it is read-only everywhere.
+- The Django admin enforces these same name rules: names are
+  normalised on the way in and a duplicate name (case-insensitively,
+  the tag's own name excepted) is rejected. The slug is read-only
+  there, so it keeps the value generated at creation.
+- Deleting a tag from the Django admin (single or bulk) goes through
+  the same rule as the API: it soft-deletes, and a tag assigned to
+  any blog post is refused rather than deleted.
+- `?inappropriate=true` on `GET /api/v1/blog/tags/` lists tags whose
+  *stored* name fails today's character rule (a disallowed character,
+  or no letter or digit) - typically data migrated before the rule
+  existed, since `import_blog_tags` writes legacy names directly and
+  bypasses it. `?inappropriate=false` lists tags whose name still
+  passes. The name is judged exactly as stored, not re-trimmed or
+  re-collapsed first.
 - `GET /api/v1/blog/tags/counts/` is public and lists the tags that
   carry at least one published blog post, each with its
   `blog_post_count`, busiest tag first (ties broken by name).

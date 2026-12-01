@@ -386,6 +386,70 @@ class BlogTagFilterTests(BlogTagApiTestCase):
 
         self.assertEqual(len(small), len(large))
 
+    def test_inappropriate_true_returns_only_tags_failing_the_rule(self):
+        factories.tag('Routine')
+        factories.tag('Sale #1')
+
+        response = self.client.get(
+            TAGS_URL,
+            {'inappropriate': 'true'},
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            [item['name'] for item in response.data['results']],
+            ['Sale #1'],
+        )
+
+    def test_inappropriate_false_returns_only_tags_passing_the_rule(self):
+        factories.tag('Routine')
+        factories.tag('Sale #1')
+
+        response = self.client.get(
+            TAGS_URL,
+            {'inappropriate': 'false'},
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            [item['name'] for item in response.data['results']],
+            ['Routine'],
+        )
+
+    def test_inappropriate_catches_a_name_with_no_letters_or_digits(self):
+        # A custom slug is supplied because the name alone cannot
+        # produce one; see `generate_blog_tag_slug`.
+        factories.tag('...', slug='ellipsis')
+
+        response = self.client.get(
+            TAGS_URL,
+            {'inappropriate': 'true'},
+        )
+
+        self.assertEqual(response.data['count'], 1)
+
+    def test_inappropriate_filter_does_not_add_queries_per_tag(self):
+        factories.tag('Routine')
+        factories.tag('Sale #1')
+
+        with CaptureQueriesContext(connection) as small:
+            self.client.get(
+                TAGS_URL,
+                {'inappropriate': 'true'},
+            )
+
+        for index in range(4):
+            factories.tag(f'Routine {index}')
+            factories.tag(f'Bad #{index}')
+
+        with CaptureQueriesContext(connection) as large:
+            self.client.get(
+                TAGS_URL,
+                {'inappropriate': 'true'},
+            )
+
+        self.assertEqual(len(small), len(large))
+
 
 class BlogTagCountTests(BlogTagApiTestCase):
     url = f'{TAGS_URL}counts/'
@@ -495,3 +559,67 @@ class BlogTagCountTests(BlogTagApiTestCase):
             sorted(response.data['results'][0].keys()),
             ['blog_post_count', 'id', 'name'],
         )
+
+
+class BlogTagNameRuleTests(BlogTagApiTestCase):
+    def test_create_normalizes_the_name(self):
+        self.authenticate()
+
+        response = self.client.post(
+            TAGS_URL,
+            {'name': '  seo   tips '},
+            format='json',
+        )
+
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(response.data['name'], 'Seo Tips')
+        self.assertEqual(response.data['slug'], 'seo-tips')
+
+    def test_create_rejects_an_empty_name(self):
+        self.authenticate()
+
+        response = self.client.post(
+            TAGS_URL,
+            {'name': '   '},
+            format='json',
+        )
+
+        self.assertEqual(response.status_code, 400)
+
+    def test_create_rejects_decorative_characters(self):
+        self.authenticate()
+
+        response = self.client.post(
+            TAGS_URL,
+            {'name': 'sale #1'},
+            format='json',
+        )
+
+        self.assertEqual(response.status_code, 400)
+
+    def test_create_rejects_a_duplicate_after_normalization(self):
+        self.authenticate()
+        factories.tag('Seo Tips')
+
+        response = self.client.post(
+            TAGS_URL,
+            {'name': 'seo tips'},
+            format='json',
+        )
+
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(BlogTag.objects.count(), 1)
+
+    def test_update_normalizes_the_name_and_keeps_the_slug(self):
+        self.authenticate()
+        tag = factories.tag('Routine')
+
+        response = self.client.patch(
+            detail_url(tag),
+            {'name': '  advanced   skin care '},
+            format='json',
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data['name'], 'Advanced Skin Care')
+        self.assertEqual(response.data['slug'], 'routine')

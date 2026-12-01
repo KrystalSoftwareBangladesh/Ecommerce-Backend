@@ -3,6 +3,7 @@ import django_filters
 from django.db.models import Exists, OuterRef
 
 from blog_api.models import BlogPost, BlogTag
+from blog_api.services import is_blog_tag_name_appropriate
 
 
 class BlogPostFilter(django_filters.FilterSet):
@@ -71,6 +72,16 @@ class BlogTagFilter(django_filters.FilterSet):
             'if false, only tags with at least one.'
         ),
     )
+    inappropriate = django_filters.BooleanFilter(
+        method='filter_inappropriate',
+        help_text=(
+            'If true, only tags whose stored name fails today\'s '
+            'name rule (disallowed characters, or no letter or '
+            'digit) - typically data migrated before the rule '
+            'existed; if false, only tags whose name still passes '
+            'it.'
+        ),
+    )
 
     class Meta:
         model = BlogTag
@@ -87,3 +98,14 @@ class BlogTagFilter(django_filters.FilterSet):
         elif value is False:
             return queryset.filter(Exists(condition))
         return queryset
+
+    def filter_inappropriate(self, queryset, name, value):
+        if value is None:
+            return queryset
+
+        ids = [
+            tag_id
+            for tag_id, tag_name in queryset.values_list('id', 'name')
+            if is_blog_tag_name_appropriate(name=tag_name) != value
+        ]
+        return queryset.filter(id__in=ids)
