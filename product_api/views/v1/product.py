@@ -12,6 +12,7 @@ from drf_spectacular.utils import (
 
 from rest_framework import viewsets, filters, status
 from rest_framework.decorators import action
+from rest_framework.exceptions import NotFound
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
@@ -425,13 +426,17 @@ class ProductViewSet(PublicReadPermissionMixin, viewsets.ModelViewSet):
     @extend_schema(
         summary="Product categories",
         description=(
-            "Returns the categories assigned to a product, looked up "
-            "by `product_id` or `slug`. Exactly one query parameter "
-            "is required; passing both or neither returns 400, and "
-            "an unknown product returns 404. Response shape: "
-            "`{success: true, data: {product_id, product_slug, "
-            "categories: [{id, name, slug}]}}`; `categories` is "
-            "empty when the product has no assigned categories."
+            "Returns the categories assigned to the requested "
+            "products, looked up by `product_ids` or `slugs`. "
+            "Exactly one query parameter is required; each accepts "
+            "repeated (?product_ids=1&product_ids=2) or "
+            "comma-separated (?product_ids=1,2) values, "
+            "de-duplicated while keeping request order. Passing "
+            "both or neither returns 400; if any requested product "
+            "is unknown the request returns 404. Response shape: "
+            "`{success: true, data: [{product_id, product_slug, "
+            "categories: [{id, name, slug}]}]}`; `categories` is "
+            "empty when a product has no assigned categories."
         ),
         parameters=[ProductCategoriesQuerySerializer],
         request=None,
@@ -451,20 +456,37 @@ class ProductViewSet(PublicReadPermissionMixin, viewsets.ModelViewSet):
         query_serializer.is_valid(raise_exception=True)
 
         validated = query_serializer.validated_data
-        if validated.get('product_id') is not None:
-            lookup = {'pk': validated['product_id']}
+        if validated.get('product_ids') is not None:
+            keys = validated['product_ids']
+            lookup = {'pk__in': keys}
+            key_attr = 'pk'
         else:
-            lookup = {'slug': validated['slug']}
+            keys = validated['slugs']
+            lookup = {'slug__in': keys}
+            key_attr = 'slug'
 
-        product = get_object_or_404(Product, is_active=True, **lookup)
+        products = Product.objects.filter(
+            is_active=True, **lookup
+        ).prefetch_related('categories')
 
+        found = {
+            getattr(product, key_attr): product
+            for product in products
+        }
+        if len(found) != len(keys):
+            raise NotFound('Product not found.')
+
+        data = [
+            {
+                'product_id': found[key].pk,
+                'product_slug': found[key].slug,
+                'categories': found[key].categories.all(),
+            }
+            for key in keys
+        ]
         serializer = ProductCategoriesReportSerializer({
             'success': True,
-            'data': {
-                'product_id': product.pk,
-                'product_slug': product.slug,
-                'categories': product.categories.all(),
-            },
+            'data': data,
         })
         return Response(serializer.data)
 

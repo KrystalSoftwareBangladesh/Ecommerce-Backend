@@ -339,15 +339,43 @@ class TopSellingProductsReportSerializer(serializers.Serializer):
 
 
 class ProductCategoriesQuerySerializer(serializers.Serializer):
-    product_id = serializers.IntegerField(required=False, min_value=1)
-    slug = serializers.CharField(required=False)
+    product_ids = serializers.ListField(
+        child=serializers.IntegerField(min_value=1),
+        required=False,
+    )
+    slugs = serializers.ListField(
+        child=serializers.CharField(),
+        required=False,
+    )
+
+    def to_internal_value(self, data):
+        # Accept repeated (?product_ids=1&product_ids=2) and
+        # comma-separated (?product_ids=1,2) query values, keeping
+        # order and dropping duplicates.
+        normalized = {}
+        for field_name in ('product_ids', 'slugs'):
+            if hasattr(data, 'getlist'):
+                raw_values = data.getlist(field_name)
+            else:
+                raw_values = data.get(field_name, [])
+                if isinstance(raw_values, str):
+                    raw_values = [raw_values]
+            values = [
+                item.strip()
+                for value in raw_values
+                for item in value.split(',')
+                if item.strip()
+            ]
+            if values:
+                normalized[field_name] = list(dict.fromkeys(values))
+        return super().to_internal_value(normalized)
 
     def validate(self, attrs):
-        has_id = attrs.get('product_id') is not None
-        has_slug = bool(attrs.get('slug'))
-        if has_id == has_slug:
+        has_ids = bool(attrs.get('product_ids'))
+        has_slugs = bool(attrs.get('slugs'))
+        if has_ids == has_slugs:
             raise serializers.ValidationError(
-                'Provide exactly one of product_id or slug.'
+                'Provide exactly one of product_ids or slugs.'
             )
         return attrs
 
@@ -360,4 +388,4 @@ class ProductCategoriesDataSerializer(serializers.Serializer):
 
 class ProductCategoriesReportSerializer(serializers.Serializer):
     success = serializers.BooleanField()
-    data = ProductCategoriesDataSerializer()
+    data = ProductCategoriesDataSerializer(many=True)
