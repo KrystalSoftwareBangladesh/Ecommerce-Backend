@@ -1293,3 +1293,109 @@ class ProductImageBulkOptimizeAsyncApiTests(TestCase):
             status_response.status_code,
             status.HTTP_401_UNAUTHORIZED,
         )
+
+
+class ProductCategoriesActionTests(TestCase):
+    def setUp(self):
+        self.client = APIClient()
+        self.user = get_user_model().objects.create_superuser(
+            email='product-categories@example.com',
+            password='pass-1234',
+        )
+        self.client.force_authenticate(user=self.user)
+        self.gadget = Category.objects.create(
+            name='Gadget',
+            slug='gadget',
+        )
+        self.kids = Category.objects.create(
+            name='Kids',
+            slug='kids',
+        )
+        self.product = Product.objects.create(
+            name='Kindle Paperwhite Kids',
+            slug='kindle-paperwhite-kids',
+            current_selling_price=120,
+            is_active=True,
+        )
+        self.product.categories.add(self.gadget, self.kids)
+        self.uncategorized = Product.objects.create(
+            name='No Category Product',
+            slug='no-category-product',
+            current_selling_price=20,
+            is_active=True,
+        )
+
+    def test_categories_by_product_id(self):
+        response = self.client.get(
+            f'/api/v1/products/categories/?product_id={self.product.pk}'
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertTrue(response.data['success'])
+        data = response.data['data']
+        self.assertEqual(data['product_id'], self.product.pk)
+        self.assertEqual(data['product_slug'], 'kindle-paperwhite-kids')
+        self.assertCountEqual(
+            data['categories'],
+            [
+                {'id': self.gadget.pk, 'name': 'Gadget', 'slug': 'gadget'},
+                {'id': self.kids.pk, 'name': 'Kids', 'slug': 'kids'},
+            ],
+        )
+
+    def test_categories_by_slug(self):
+        response = self.client.get(
+            '/api/v1/products/categories/'
+            '?slug=kindle-paperwhite-kids'
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertTrue(response.data['success'])
+        data = response.data['data']
+        self.assertEqual(data['product_id'], self.product.pk)
+        self.assertEqual(data['product_slug'], 'kindle-paperwhite-kids')
+        self.assertCountEqual(
+            data['categories'],
+            [
+                {'id': self.gadget.pk, 'name': 'Gadget', 'slug': 'gadget'},
+                {'id': self.kids.pk, 'name': 'Kids', 'slug': 'kids'},
+            ],
+        )
+
+    def test_categories_requires_a_parameter(self):
+        response = self.client.get('/api/v1/products/categories/')
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_categories_rejects_both_parameters(self):
+        response = self.client.get(
+            '/api/v1/products/categories/'
+            f'?product_id={self.product.pk}&slug=kindle-paperwhite-kids'
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_categories_unknown_product_id_returns_404(self):
+        response = self.client.get(
+            '/api/v1/products/categories/?product_id=999999'
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
+
+    def test_categories_unknown_slug_returns_404(self):
+        response = self.client.get(
+            '/api/v1/products/categories/?slug=no-such-product'
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
+
+    def test_categories_empty_when_product_has_none(self):
+        response = self.client.get(
+            f'/api/v1/products/categories/?product_id={self.uncategorized.pk}'
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        data = response.data['data']
+        self.assertEqual(data['product_id'], self.uncategorized.pk)
+        self.assertEqual(data['product_slug'], 'no-category-product')
+        self.assertEqual(data['categories'], [])

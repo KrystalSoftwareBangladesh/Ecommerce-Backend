@@ -336,3 +336,28 @@ class TopSellingProductsReportSerializer(serializers.Serializer):
     success = serializers.BooleanField()
     # data = serializers.DictField()
     data = TopSellingProductsDataSerializer()
+
+
+class ProductCategoriesQuerySerializer(serializers.Serializer):
+    product_id = serializers.IntegerField(required=False, min_value=1)
+    slug = serializers.CharField(required=False)
+
+    def validate(self, attrs):
+        has_id = attrs.get('product_id') is not None
+        has_slug = bool(attrs.get('slug'))
+        if has_id == has_slug:
+            raise serializers.ValidationError(
+                'Provide exactly one of product_id or slug.'
+            )
+        return attrs
+
+
+class ProductCategoriesDataSerializer(serializers.Serializer):
+    product_id = serializers.IntegerField()
+    product_slug = serializers.CharField()
+    categories = CategorySummarySerializer(many=True)
+
+
+class ProductCategoriesReportSerializer(serializers.Serializer):
+    success = serializers.BooleanField()
+    data = ProductCategoriesDataSerializer()
