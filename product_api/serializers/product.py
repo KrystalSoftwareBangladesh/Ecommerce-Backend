@@ -336,3 +336,60 @@ class TopSellingProductsReportSerializer(serializers.Serializer):
     success = serializers.BooleanField()
     # data = serializers.DictField()
     data = TopSellingProductsDataSerializer()
+
+
+class ProductCategoriesQuerySerializer(serializers.Serializer):
+    product_ids = serializers.ListField(
+        child=serializers.IntegerField(min_value=1),
+        required=False,
+    )
+    slugs = serializers.ListField(
+        child=serializers.CharField(),
+        required=False,
+    )
+
+    def to_internal_value(self, data):
+        # Each parameter accepts one comma-separated list
+        # (?product_ids=1,2); repeated parameters are rejected.
+        normalized = {}
+        for field_name in ('product_ids', 'slugs'):
+            if hasattr(data, 'getlist'):
+                raw_values = data.getlist(field_name)
+            else:
+                value = data.get(field_name)
+                raw_values = [] if value is None else [value]
+            if len(raw_values) > 1:
+                raise serializers.ValidationError({
+                    field_name: (
+                        'Provide a single comma-separated value.'
+                    ),
+                })
+            raw = raw_values[0] if raw_values else ''
+            values = [
+                item.strip()
+                for item in raw.split(',')
+                if item.strip()
+            ]
+            if values:
+                normalized[field_name] = list(dict.fromkeys(values))
+        return super().to_internal_value(normalized)
+
+    def validate(self, attrs):
+        has_ids = bool(attrs.get('product_ids'))
+        has_slugs = bool(attrs.get('slugs'))
+        if has_ids == has_slugs:
+            raise serializers.ValidationError(
+                'Provide exactly one of product_ids or slugs.'
+            )
+        return attrs
+
+
+class ProductCategoriesDataSerializer(serializers.Serializer):
+    product_id = serializers.IntegerField()
+    product_slug = serializers.CharField()
+    categories = CategorySummarySerializer(many=True)
+
+
+class ProductCategoriesReportSerializer(serializers.Serializer):
+    success = serializers.BooleanField()
+    data = ProductCategoriesDataSerializer(many=True)
