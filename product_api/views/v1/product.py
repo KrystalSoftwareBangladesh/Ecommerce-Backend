@@ -42,6 +42,8 @@ from product_api.serializers import (
     ProductImageListSerializer,
     TopSellingProductsReportSerializer,
     TopSellingProductsQuerySerializer,
+    ProductCategoriesQuerySerializer,
+    ProductCategoriesReportSerializer,
 )
 from review_api.serializers import (
     ReviewListSerializer,
@@ -129,7 +131,7 @@ class ProductViewSet(PublicReadPermissionMixin, viewsets.ModelViewSet):
     permission_classes = [IsAuthenticated]
     public_actions = PublicReadPermissionMixin.public_actions + [
         "product_variants", "product_images", "product_reviews",
-        "product_review_summary",
+        "product_review_summary", "categories",
     ]
     filter_backends = [
         DjangoFilterBackend,
@@ -417,6 +419,52 @@ class ProductViewSet(PublicReadPermissionMixin, viewsets.ModelViewSet):
         serializer = TopSellingProductsReportSerializer({
             'success': True,
             'data': data,
+        })
+        return Response(serializer.data)
+
+    @extend_schema(
+        summary="Product categories",
+        description=(
+            "Returns the categories assigned to a product, looked up "
+            "by `product_id` or `slug`. Exactly one query parameter "
+            "is required; passing both or neither returns 400, and "
+            "an unknown product returns 404. Response shape: "
+            "`{success: true, data: {product_id, product_slug, "
+            "categories: [{id, name, slug}]}}`; `categories` is "
+            "empty when the product has no assigned categories."
+        ),
+        parameters=[ProductCategoriesQuerySerializer],
+        request=None,
+        responses={200: ProductCategoriesReportSerializer},
+    )
+    @action(
+        detail=False,
+        methods=['get'],
+        url_path='categories',
+        filter_backends=[],
+        pagination_class=None,
+    )
+    def categories(self, request):
+        query_serializer = ProductCategoriesQuerySerializer(
+            data=request.query_params
+        )
+        query_serializer.is_valid(raise_exception=True)
+
+        validated = query_serializer.validated_data
+        if validated.get('product_id') is not None:
+            lookup = {'pk': validated['product_id']}
+        else:
+            lookup = {'slug': validated['slug']}
+
+        product = get_object_or_404(Product, is_active=True, **lookup)
+
+        serializer = ProductCategoriesReportSerializer({
+            'success': True,
+            'data': {
+                'product_id': product.pk,
+                'product_slug': product.slug,
+                'categories': product.categories.all(),
+            },
         })
         return Response(serializer.data)
 
