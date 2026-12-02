@@ -107,3 +107,30 @@ class CustomerProfileDetailSerializer(serializers.ModelSerializer):
             "last_name", "phone", "facebook_profile_url", "customer_type",
             "notes", "is_active", "created_at", "updated_at",
         ]
+
+
+class CustomerSignupReportQuerySerializer(serializers.Serializer):
+    days = serializers.IntegerField(
+        required=False, default=90, min_value=1, max_value=365
+    )
+
+
+class CustomerSignupPeriodSerializer(serializers.Serializer):
+    days = serializers.IntegerField()
+    start_date = serializers.DateField()
+    end_date = serializers.DateField()
+
+
+class CustomerSignupDailyTrendSerializer(serializers.Serializer):
+    date = serializers.DateField()
+    count = serializers.IntegerField()
+
+
+class CustomerSignupReportDataSerializer(serializers.Serializer):
+    period = CustomerSignupPeriodSerializer()
+    daily_trend = CustomerSignupDailyTrendSerializer(many=True)
+
+
+class CustomerSignupReportSerializer(serializers.Serializer):
+    success = serializers.BooleanField(default=True)
+    data = CustomerSignupReportDataSerializer()

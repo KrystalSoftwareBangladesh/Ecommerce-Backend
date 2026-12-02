@@ -1,3 +1,4 @@
+import uuid
 from datetime import date, timedelta
 from decimal import Decimal
 
@@ -11,7 +12,7 @@ from rest_framework.test import APITestCase
 from account_api.models import AccountType, ChartOfAccount
 from category_api.models import Category
 from customer_api.models import CustomerProfile
-from product_api.models import Product, ProductVariant
+from product_api.models import Brand, Product, ProductVariant
 from inventory_api.models import InventoryMovement, MovementType, ReferenceType
 from sale_api.models import PaymentMethod, Sale, SaleItem, SaleStatus
 from sale_api.services import create_sale, update_sale_status
@@ -1788,7 +1789,6 @@ class SalePerformanceReportApiTests(APITestCase):
 
         self.assertEqual(response.status_code, 400)
 
-
     def test_overview_delivered_order_amount_counts_delivered_only(self):
         self._create_sale(
             self.today, Decimal('300.00'),
@@ -2262,3 +2262,296 @@ class SaleSalesByCategoryApiTests(APITestCase):
             ).status_code,
             400,
         )
+
+
+class SaleSalesByBrandApiTests(APITestCase):
+    def setUp(self):
+        self.staff_user = User.objects.create_user(
+            username='staff-by-brand',
+            email='staff-by-brand@example.com',
+            password='test-pass-123',
+            role='STAFF'
+        )
+        self.customer_user = User.objects.create_user(
+            username='customer-by-brand',
+            email='customer-by-brand@example.com',
+            password='test-pass-123',
+            role='CUSTOMER'
+        )
+        self.customer = CustomerProfile.objects.create(
+            user=self.customer_user
+        )
+        self.today = timezone.now().date()
+        self.client.force_authenticate(user=self.staff_user)
+
+    def _create_brand(self, name):
+        return Brand.objects.create(
+            name=name,
+            created_by=self.staff_user,
+            updated_by=self.staff_user,
+        )
+
+    def _create_variant(self, sku, name, brand=None):
+        product = Product.objects.create(
+            name=name,
+            slug=sku.lower(),
+            current_selling_price=Decimal('100.00'),
+            brand=brand,
+        )
+        return ProductVariant.objects.create(
+            product=product,
+            sku=sku,
+        )
+
+    def _create_sale(
+        self, variant, line_total,
+        sale_status=SaleStatus.DELIVERED, sale_date=None,
+        is_active=True, quantity=1,
+    ):
+        sale = Sale.objects.create(
+            invoice_number=f"INV-{uuid.uuid4()}",
+            customer=self.customer,
+            sale_date=sale_date or self.today,
+            status=sale_status,
+            is_active=is_active,
+            total_amount=line_total,
+            created_by=self.staff_user,
+            updated_by=self.staff_user,
+        )
+        SaleItem.objects.create(
+            sale=sale,
+            product_variant=variant,
+            quantity=quantity,
+            unit_price=Decimal('100.00'),
+            line_total=line_total,
+        )
+        return sale
+
+    def test_groups_by_brand_with_units(self):
+        brand_a = self._create_brand('Brand A')
+        brand_b = self._create_brand('Brand B')
+        variant_a = self._create_variant('SKU-A', 'Laptop', brand_a)
+        variant_b = self._create_variant('SKU-B', 'Mouse', brand_b)
+
+        self._create_sale(variant_a, Decimal('200.00'), quantity=2)
+        self._create_sale(variant_b, Decimal('100.00'))
+
+        response = self.client.get(
+            '/api/v1/sales/reports/by-brand/?days=30'
+        )
+        self.assertEqual(response.status_code, 200)
+        data = response.data['data']
+        self.assertEqual(data['total_sales'], '300.00')
+        self.assertEqual(data['period']['days'], 30)
+        rows = data['brands']
+        self.assertEqual(len(rows), 2)
+        self.assertEqual(
+            (rows[0]['name'], rows[0]['slug']),
+            ('Brand A', 'brand-a'),
+        )
+        self.assertEqual(rows[0]['id'], brand_a.id)
+        self.assertEqual(rows[0]['sales_amount'], '200.00')
+        self.assertEqual(rows[0]['units_sold'], 2)
+        self.assertEqual(
+            (rows[1]['name'], rows[1]['slug']),
+            ('Brand B', 'brand-b'),
+        )
+        self.assertEqual(rows[1]['id'], brand_b.id)
+        self.assertEqual(rows[1]['sales_amount'], '100.00')
+        self.assertEqual(rows[1]['units_sold'], 1)
+
+    def test_excludes_cancelled_returned_and_inactive(self):
+        brand_a = self._create_brand('Brand A')
+        brand_b = self._create_brand('Brand B')
+        variant_a = self._create_variant('SKU-A', 'Laptop', brand_a)
+        variant_b = self._create_variant('SKU-B', 'Mouse', brand_b)
+
+        self._create_sale(variant_a, Decimal('200.00'))
+        self._create_sale(
+            variant_b, Decimal('50.00'),
+            sale_status=SaleStatus.CANCELLED,
+        )
+        self._create_sale(
+            variant_b, Decimal('60.00'),
+            sale_status=SaleStatus.RETURNED,
+        )
+        self._create_sale(
+            variant_b, Decimal('70.00'), is_active=False,
+        )
+        self._create_sale(
+            variant_b, Decimal('100.00'),
+            sale_status=SaleStatus.CONFIRMED,
+        )
+
+        response = self.client.get(
+            '/api/v1/sales/reports/by-brand/?days=30'
+        )
+        data = response.data['data']
+        self.assertEqual(data['total_sales'], '300.00')
+        rows = data['brands']
+        self.assertEqual(len(rows), 2)
+        self.assertEqual(
+            (rows[0]['name'], rows[0]['sales_amount']),
+            ('Brand A', '200.00'),
+        )
+        self.assertEqual(
+            (rows[1]['name'], rows[1]['sales_amount']),
+            ('Brand B', '100.00'),
+        )
+
+    def test_unbranded_products_reported_as_unbranded(self):
+        variant = self._create_variant('SKU-C', 'Cable')
+        self._create_sale(variant, Decimal('40.00'))
+
+        response = self.client.get(
+            '/api/v1/sales/reports/by-brand/?days=30'
+        )
+        rows = response.data['data']['brands']
+        self.assertEqual(len(rows), 1)
+        self.assertIsNone(rows[0]['id'])
+        self.assertEqual(rows[0]['name'], 'Unbranded')
+        self.assertIsNone(rows[0]['slug'])
+        self.assertEqual(rows[0]['sales_amount'], '40.00')
+        self.assertEqual(rows[0]['units_sold'], 1)
+
+    def test_respects_days_window(self):
+        brand_a = self._create_brand('Brand A')
+        variant_a = self._create_variant('SKU-A', 'Laptop', brand_a)
+        self._create_sale(
+            variant_a, Decimal('150.00'),
+            sale_date=self.today - timedelta(days=100),
+        )
+        self._create_sale(
+            variant_a, Decimal('50.00'),
+            sale_date=self.today - timedelta(days=10),
+        )
+        self._create_sale(
+            variant_a, Decimal('25.00'),
+            sale_date=self.today - timedelta(days=3),
+        )
+
+        response = self.client.get(
+            '/api/v1/sales/reports/by-brand/?days=5'
+        )
+        self.assertEqual(
+            response.data['data']['total_sales'], '25.00'
+        )
+
+        response = self.client.get(
+            '/api/v1/sales/reports/by-brand/?days=30'
+        )
+        self.assertEqual(
+            response.data['data']['total_sales'], '75.00'
+        )
+
+    def test_days_validation(self):
+        self.assertEqual(
+            self.client.get(
+                '/api/v1/sales/reports/by-brand/?days=0'
+            ).status_code,
+            400,
+        )
+        self.assertEqual(
+            self.client.get(
+                '/api/v1/sales/reports/by-brand/?days=366'
+            ).status_code,
+            400,
+        )
+
+
+class RecentOrdersApiTests(APITestCase):
+    def setUp(self):
+        self.staff_user = User.objects.create_user(
+            username='staff-recent',
+            email='staff-recent@example.com',
+            password='test-pass-123',
+            role='STAFF'
+        )
+        self.customer_user = User.objects.create_user(
+            username='customer-recent',
+            email='customer-recent@example.com',
+            password='test-pass-123',
+            first_name='Jane',
+            last_name='Doe',
+            role='CUSTOMER'
+        )
+        self.customer = CustomerProfile.objects.create(
+            user=self.customer_user
+        )
+        self.product = Product.objects.create(
+            name='Demo Product',
+            current_selling_price=Decimal('655.00'),
+        )
+        self.variant = ProductVariant.objects.create(
+            product=self.product,
+            sku='SKU-RECENT-001',
+        )
+        self.client.force_authenticate(user=self.staff_user)
+
+    def _create_sale(self, sale_date, sale_status=SaleStatus.PENDING,
+                      total_amount=Decimal('100.00'), is_active=True):
+        sale = Sale.objects.create(
+            customer=self.customer,
+            sale_date=sale_date,
+            invoice_number=f'INV-{sale_date.isoformat()}-{total_amount}',
+            status=sale_status,
+            subtotal_amount=total_amount,
+            total_amount=total_amount,
+            is_active=is_active,
+            created_by=self.staff_user,
+            updated_by=self.staff_user,
+        )
+        SaleItem.objects.create(
+            sale=sale,
+            product_variant=self.variant,
+            quantity=1,
+            unit_price=total_amount,
+            line_total=total_amount,
+        )
+        return sale
+
+    def test_returns_at_most_five_most_recent_sales(self):
+        today = date(2026, 11, 1)
+        for day_offset in range(7):
+            self._create_sale(today - timedelta(days=day_offset))
+
+        response = self.client.get('/api/v1/sales/recent/')
+
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(response.data['success'])
+        data = response.data['data']
+        self.assertEqual(len(data), 5)
+        expected_invoices = [
+            f'INV-{(today - timedelta(days=day_offset)).isoformat()}-100.00'
+            for day_offset in range(5)
+        ]
+        self.assertEqual(
+            [order['invoice_number'] for order in data],
+            expected_invoices,
+        )
+
+    def test_order_fields_match_sale_customer_and_items(self):
+        sale = self._create_sale(
+            date(2026, 11, 1), total_amount=Decimal('250.00')
+        )
+
+        response = self.client.get('/api/v1/sales/recent/')
+
+        self.assertEqual(response.status_code, 200)
+        order = response.data['data'][0]
+        self.assertEqual(order['invoice_number'], sale.invoice_number)
+        self.assertEqual(order['customer_name'], 'Jane Doe')
+        self.assertEqual(order['status'], SaleStatus.PENDING)
+        self.assertEqual(order['total'], '250.00')
+        self.assertEqual(order['items'], [{
+            'id': self.product.id,
+            'slug': self.product.slug,
+            'name': self.product.name,
+        }])
+
+    def test_excludes_inactive_sales(self):
+        self._create_sale(date(2026, 11, 1), is_active=False)
+
+        response = self.client.get('/api/v1/sales/recent/')
+
+        self.assertEqual(response.data['data'], [])

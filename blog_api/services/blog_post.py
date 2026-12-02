@@ -5,7 +5,7 @@ from django.utils import timezone
 
 from rest_framework.exceptions import ValidationError
 
-from blog_api.models import BlogPost, BlogPostStatus
+from blog_api.models import BlogPost, BlogPostStatus, BlogTag
 from category_api.models import Category
 
 
@@ -297,3 +297,107 @@ def get_most_viewed_blog_posts():
         is_active=True,
         deleted_at__isnull=True,
     ).order_by('-view_count', '-id')
+
+
+def get_blog_post_tags(*, post):
+    """
+    The tags attached to a blog post.
+
+    Business Rules
+    --------------
+    - Inactive and soft-deleted tags are not returned.
+    - Tags are ordered by name.
+    """
+    return post.tags.filter(
+        is_active=True,
+        deleted_at__isnull=True,
+    ).order_by('name')
+
+
+@transaction.atomic
+def add_blog_post_tags(*, post, tag_ids, user):
+    """
+    Add tags to a blog post.
+
+    Business Rules
+    --------------
+    - All tags must exist and be active.
+    - Soft-deleted tags cannot be added.
+    - Already mapped tags are skipped.
+    - Existing tag associations remain unchanged.
+    - The operation is atomic.
+    """
+
+    tags = BlogTag.objects.filter(
+        id__in=tag_ids,
+        is_active=True,
+        deleted_at__isnull=True,
+    )
+
+    tags_by_id = {
+        tag.id: tag
+        for tag in tags
+    }
+
+    missing_tag_ids = sorted(
+        set(tag_ids) - set(tags_by_id)
+    )
+
+    if missing_tag_ids:
+        raise ValidationError({
+            "tag_ids": (
+                f"These tag IDs do not exist or are inactive: "
+                f"{missing_tag_ids}"
+            )
+        })
+
+    existing_tag_ids = set(
+        post.tags.filter(
+            id__in=tag_ids
+        ).values_list('id', flat=True)
+    )
+
+    tags_to_add = [
+        tag
+        for tag in tags
+        if tag.id not in existing_tag_ids
+    ]
+
+    if tags_to_add:
+        post.tags.add(*tags_to_add)
+
+        post.updated_by = user
+        post.save(update_fields=['updated_by', 'updated_at'])
+
+    return post
+
+
+@transaction.atomic
+def remove_blog_post_tag(*, post, tag_id, user):
+    """
+    Remove one tag from a blog post.
+
+    Business Rules
+    --------------
+    - The tag must be mapped to the blog post.
+    - Only one tag is removed per operation.
+    - Other tag associations remain unchanged.
+    """
+
+    tag = post.tags.filter(
+        id=tag_id,
+    ).first()
+
+    if not tag:
+        raise ValidationError({
+            "tag_id": (
+                "This tag is not associated with the blog post."
+            )
+        })
+
+    post.tags.remove(tag)
+
+    post.updated_by = user
+    post.save(update_fields=['updated_by', 'updated_at'])
+
+    return post

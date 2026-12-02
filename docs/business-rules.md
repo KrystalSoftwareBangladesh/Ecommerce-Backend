@@ -135,6 +135,13 @@ recent active sale's ID, customer name and email, `sale_date`,
 `created_at` and `total_amount`, or `null` when there are no sales;
 selected by `sale_date` then `id`, newest first).
 
+`GET /api/v1/sales/recent/` returns the 5 most recently placed active
+sales (`sale_date` then `id`, newest first), each with `invoice_number`,
+`customer_name`, `items` (`id`, `slug`, `name` of the product behind
+each sale item — a product with more than one ordered variant appears
+once per item), `status` and `total`. It is not paginated and does not
+honour list filters.
+
 Available stock is active inventory movements minus active, unexpired
 storefront reservations. POS confirmation and storefront reservation both
 lock the product variant rows (in primary-key order) before checking it, so
@@ -150,6 +157,14 @@ categories is counted in each of them), and products without a category
 are reported as "Uncategorized"; each row also reports `units_sold`,
 the sum of its sale item quantities. Rows are ordered by sales amount
 descending. It is not paginated and does not honour the list filters.
+
+`GET /api/v1/sales/reports/by-brand/` is the brand counterpart of
+`by-category`, for the same reporting period (`days`, default `90`,
+max `365`) and the same exclusions. A product belongs to one brand, so
+each sale item is counted once; products without a brand are reported
+as "Unbranded". Each row reports `id`, `name`, `slug`, `sales_amount`
+and `units_sold`, ordered by sales amount descending. It is not
+paginated and does not honour the list filters.
 
 ### Storefront orders
 
@@ -249,6 +264,17 @@ Any authenticated user is eligible; role is not checked.
 An existing inactive profile is never reactivated or replaced: creation
 fails with `400`. Listing addresses (`GET /api/v1/customer-addresses/`)
 never provisions a profile — a user without one gets an empty list.
+
+### Customer signup report
+
+`GET /api/v1/customers/reports/new-customers/` returns a day-by-day
+count of `CustomerProfile` records created within a reporting period
+ending today (`days`, default `90`, max `365`), zero-filled for dates
+with no signups and grouped by `created_at` date. Soft-deleted
+(`is_active=False`) profiles are excluded. It is `IsAuthenticated`-only,
+not paginated, and does not honour the list endpoint's filters, search
+or ordering, since `days` already defines the window — mirroring
+`GET /api/v1/sales/reports/performance/`.
 
 ---
 
@@ -496,7 +522,27 @@ the published set and can never surface a draft or a soft-deleted post.
   SEO record.
 - Categories reuse the shared `Category` tree; a post may have several
   categories and several tags.
+- Tags are written on create/update but are not included in blog post
+  read responses (list or detail) — a post's tags are served by
+  `GET /api/v1/blog/posts/{id}/tags/` and the blog tag endpoints.
 - Deleting a post or a tag is a soft delete.
+
+### Managing a post's tags
+
+- `POST /api/v1/blog/posts/{id}/tags/add/` takes `tag_ids` (a
+  non-empty list) and attaches those tags to the post. Every id must
+  name an existing, active tag or the whole call is rejected with
+  400 and nothing is attached; a tag already on the post is skipped
+  rather than erroring. Mirrors
+  `POST /api/v1/blog/posts/{id}/categories/` for categories.
+- `DELETE /api/v1/blog/posts/{id}/tags/{tag_id}/` detaches one tag
+  from the post. The tag must currently be mapped to the post, or
+  the call is rejected with 400. Mirrors
+  `DELETE /api/v1/blog/posts/{id}/categories/{category_id}/` for
+  categories.
+- Both require `change_blogpost`, like a normal post update, and
+  leave every other tag or category association on the post
+  unchanged.
 
 ### View count
 
@@ -535,9 +581,55 @@ the published set and can never surface a draft or a soft-deleted post.
 ### Blog tags
 
 - A tag name is unique, case-insensitively, across tags.
+- A tag name is trimmed, inner whitespace collapsed and title-cased on
+  the way in ("  seo   tips " becomes "Seo Tips"), so the uniqueness
+  check runs against the stored form.
+- A tag name may contain only letters, digits, spaces, parentheses,
+  ampersands, dots, plus signs and hyphens. Decorative characters
+  ("#", "@", "!", "_") and non-ASCII letters are rejected, and a name
+  must contain at least one letter or digit ("..." is rejected).
 - The slug is generated from the name on creation and immutable
-  afterwards; renaming a tag does not move its slug.
-- `legacy_id` is migration-owned and is not accepted by the API.
+  afterwards; renaming a tag does not move its slug. A slug given
+  directly to the update endpoint is honoured if it is well-formed
+  (lowercase letters, digits and single hyphens, neither leading nor
+  trailing) and not already taken; anything else is rejected.
+- `legacy_id` is migration-owned and is not accepted by the API or the
+  Django admin; it is read-only everywhere.
+- The Django admin enforces these same name rules: names are
+  normalised on the way in and a duplicate name (case-insensitively,
+  the tag's own name excepted) is rejected. The slug is read-only
+  there, so it keeps the value generated at creation.
+- Deleting a tag from the Django admin (single or bulk) goes through
+  the same rule as the API: it soft-deletes, and a tag assigned to
+  any blog post is refused rather than deleted.
+- `?inappropriate=true` on `GET /api/v1/blog/tags/` lists tags whose
+  *stored* name fails today's character rule (a disallowed character,
+  or no letter or digit) - typically data migrated before the rule
+  existed, since `import_blog_tags` writes legacy names directly and
+  bypasses it. `?inappropriate=false` lists tags whose name still
+  passes. The name is judged exactly as stored, not re-trimmed or
+  re-collapsed first.
+- `POST /api/v1/blog/tags/{id}/fix-name/` rewrites one tag's name to
+  satisfy the character rule by stripping every disallowed character
+  outright - including non-ASCII letters, with no transliteration
+  (`"café"` becomes `"Caf"`, not `"Cafe"`) - then normalizing what's
+  left the same way create/update do. A tag whose name already
+  passes is returned unchanged. It fails with 400, leaving the tag
+  untouched, when nothing usable remains (no letter or digit
+  survives) or the fixed name collides, case-insensitively, with
+  another tag's name; neither case is resolved automatically
+  (no placeholder name, no merge). The slug is never touched.
+- `POST /api/v1/blog/tags/fix-names/` applies the same fix to every
+  currently inappropriate tag in one pass and returns a summary:
+  `fixed` (`id`, `old_name`, `new_name`) and `skipped` (`id`, `name`,
+  `reason`) for a tag that could not be fixed. One tag's failure
+  never rolls back tags already fixed earlier in the same run.
+  `?ids=` and/or `?slugs=` (each comma-separated, repeatable)
+  restrict the run to the tags they name instead of every tag; an id
+  or slug matching no non-deleted tag is reported under `not_found`
+  (`identifier`, `type`), and a tag matched by both an id and a slug
+  is only fixed once. Both fix endpoints require `change_blogtag`,
+  like a normal tag update.
 - `GET /api/v1/blog/tags/counts/` is public and lists the tags that
   carry at least one published blog post, each with its
   `blog_post_count`, busiest tag first (ties broken by name).
@@ -545,8 +637,12 @@ the published set and can never surface a draft or a soft-deleted post.
   same for every caller. Tags without any such post are omitted. A post
   on several tags counts on each of them.
 - Each entry is minimal: `id`, `name`, `blog_post_count`.
-
-## Sitemap
+- `GET /api/v1/blog/posts/{id}/tags/` is public and lists the tags
+  attached to one blog post (identified by id or slug). It applies the
+  same public visibility gate as the post detail read: a caller without
+  `view_blogpost` reaches published posts only. Inactive and
+  soft-deleted tags are omitted. Each entry is minimal: `id`, `name`,
+  `slug`, ordered by name. The response is a plain, unpaginated list.
 
 `GET /api/v1/seo/sitemap-urls/` (`meta_api`) is public, read-only and
 unpaginated. It returns `products`, `categories`, `brands` and `blogs`,

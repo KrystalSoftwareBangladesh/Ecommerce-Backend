@@ -30,12 +30,16 @@ from sale_api.serializers import (
     SaleTrackingSerializer,
     SalePerformanceReportQuerySerializer,
     SalePerformanceReportSerializer,
+    RecentOrdersSerializer,
     SalesByCategoryQuerySerializer,
     SalesByCategoryReportSerializer,
+    SalesByBrandQuerySerializer,
+    SalesByBrandReportSerializer,
 )
 from sale_api.services import (
     create_sale, update_sale, update_sale_status,
-    get_sales_by_category, mark_cod_payment_collected,
+    get_sales_by_brand, get_sales_by_category,
+    mark_cod_payment_collected,
 )
 from EcommerceBackend.core.permission import CustomPermissionAccessMixin
 
@@ -520,6 +524,51 @@ class SaleViewSet(CustomPermissionAccessMixin, viewsets.ModelViewSet):
 
     @extend_schema(
         tags=["Sales"],
+        summary="Recent orders",
+        description="Returns the 5 most recently placed active sales.",
+        request=None,
+        responses={200: RecentOrdersSerializer},
+    )
+    @action(
+        detail=False,
+        methods=['get'],
+        url_path='recent',
+        filter_backends=[],
+        pagination_class=None,
+    )
+    def recent(self, request):
+        sales = (
+            Sale.objects.filter(is_active=True)
+            .select_related('customer__user')
+            .prefetch_related('items__product_variant__product')
+            .order_by('-sale_date', '-id')[:5]
+        )
+
+        data = []
+        for sale in sales:
+            data.append({
+                'invoice_number': sale.invoice_number,
+                'customer_name': sale.customer.user.full_name,
+                'items': [
+                    {
+                        'id': item.product_variant.product_id,
+                        'slug': item.product_variant.product.slug,
+                        'name': item.product_variant.product.name,
+                    }
+                    for item in sale.items.all()
+                ],
+                'status': sale.status,
+                'total': sale.total_amount,
+            })
+
+        serializer = RecentOrdersSerializer({
+            'success': True,
+            'data': data,
+        })
+        return Response(serializer.data)
+
+    @extend_schema(
+        tags=["Sales"],
         summary="Sales by product category",
         description=(
             "Sales amount grouped by top-level product category "
@@ -559,6 +608,52 @@ class SaleViewSet(CustomPermissionAccessMixin, viewsets.ModelViewSet):
             **query_serializer.validated_data
         )
         serializer = SalesByCategoryReportSerializer({
+            'success': True,
+            'data': data,
+        })
+        return Response(serializer.data)
+
+    @extend_schema(
+        tags=["Sales"],
+        summary="Sales by product brand",
+        description=(
+            "Sales amount grouped by product brand for a "
+            "reporting period ending today. CANCELLED and "
+            "RETURNED sales are excluded. A product belongs to "
+            "one brand; products without a brand are reported "
+            "as \"Unbranded\". Each row also reports its sold "
+            "unit count."
+        ),
+        parameters=[
+            OpenApiParameter(
+                name="days",
+                type=int,
+                required=False,
+                description=(
+                    "Reporting period length in days. "
+                    "Default 90, maximum 365."
+                ),
+            ),
+        ],
+        request=None,
+        responses={200: SalesByBrandReportSerializer},
+    )
+    @action(
+        detail=False,
+        methods=['get'],
+        url_path='reports/by-brand',
+        filter_backends=[],
+        pagination_class=None,
+    )
+    def sales_by_brand(self, request):
+        query_serializer = SalesByBrandQuerySerializer(
+            data=request.query_params
+        )
+        query_serializer.is_valid(raise_exception=True)
+        data = get_sales_by_brand(
+            **query_serializer.validated_data
+        )
+        serializer = SalesByBrandReportSerializer({
             'success': True,
             'data': data,
         })

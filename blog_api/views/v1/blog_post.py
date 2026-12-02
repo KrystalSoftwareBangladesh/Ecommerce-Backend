@@ -31,16 +31,21 @@ from blog_api.serializers import (
     BlogPostUpdateSerializer,
     BlogPostCategoryAddSerializer,
     BlogPostMostViewedSerializer,
+    BlogPostTagAddSerializer,
+    BlogTagSummarySerializer,
 )
 from blog_api.services import (
     delete_blog_post,
     get_blog_categories_with_post_counts,
+    get_blog_post_tags,
     get_most_viewed_blog_posts,
     publish_blog_post,
     record_blog_post_view,
     unpublish_blog_post,
     add_blog_post_categories,
     remove_blog_post_category,
+    add_blog_post_tags,
+    remove_blog_post_tag,
 )
 
 
@@ -73,12 +78,20 @@ class BlogPostViewSet(
     without being allowed to put them live.
     """
     permission_classes = [IsAuthenticated, ModelPermissionAccess]
-    public_actions = ["list", "retrieve", "categories", "most_viewed"]
+    public_actions = [
+        "list",
+        "retrieve",
+        "categories",
+        "most_viewed",
+        "tags",
+    ]
     custom_permissions = {
         "publish": "publish_blog_post",
         "unpublish": "unpublish_blog_post",
         "add_categories": "change_blogpost",
         "remove_category": "change_blogpost",
+        "add_tags": "change_blogpost",
+        "remove_tag": "change_blogpost",
     }
     parser_classes = [
         JSONParser,
@@ -143,7 +156,7 @@ class BlogPostViewSet(
                 status=BlogPostStatus.PUBLISHED,
             )
 
-        queryset = queryset.prefetch_related('categories', 'tags')
+        queryset = queryset.prefetch_related('categories')
 
         if self.action == 'list':
             return queryset
@@ -333,6 +346,104 @@ class BlogPostViewSet(
         return self._detail_response(
             updated_post,
             status.HTTP_200_OK,
+        )
+
+    @extend_schema(
+        tags=["Blog"],
+        parameters=[BLOG_POST_LOOKUP_PARAMETER],
+        request=BlogPostTagAddSerializer,
+        responses={200: BlogPostDetailSerializer},
+        description="Add multiple tags to a blog post.",
+    )
+    @action(
+        detail=True,
+        methods=["post"],
+        url_path="tags/add",
+        filter_backends=[],
+        pagination_class=None,
+    )
+    def add_tags(self, request, id=None):
+        post = self.get_object()
+
+        serializer = BlogPostTagAddSerializer(
+            data=request.data
+        )
+        serializer.is_valid(raise_exception=True)
+
+        updated_post = add_blog_post_tags(
+            post=post,
+            tag_ids=serializer.validated_data["tag_ids"],
+            user=request.user,
+        )
+
+        return self._detail_response(
+            updated_post,
+            status.HTTP_200_OK,
+        )
+
+    @extend_schema(
+        tags=["Blog"],
+        parameters=[
+            BLOG_POST_LOOKUP_PARAMETER,
+            OpenApiParameter(
+                name="tag_id",
+                type=OpenApiTypes.INT,
+                location=OpenApiParameter.PATH,
+                description="Tag ID to remove",
+            ),
+        ],
+        request=None,
+        responses={200: BlogPostDetailSerializer},
+        description="Remove one tag from a blog post.",
+    )
+    @action(
+        detail=True,
+        methods=["delete"],
+        url_path=r"tags/(?P<tag_id>[0-9]+)",
+        filter_backends=[],
+        pagination_class=None,
+    )
+    def remove_tag(self, request, id=None, tag_id=None):
+        post = self.get_object()
+
+        updated_post = remove_blog_post_tag(
+            post=post,
+            tag_id=int(tag_id),
+            user=request.user,
+        )
+
+        return self._detail_response(
+            updated_post,
+            status.HTTP_200_OK,
+        )
+
+    @extend_schema(
+        tags=["Blog"],
+        parameters=[BLOG_POST_LOOKUP_PARAMETER],
+        request=None,
+        responses={200: BlogTagSummarySerializer(many=True)},
+        description=(
+            "The tags attached to a blog post, identified by ID or "
+            "slug. Public and limited to published posts, like the "
+            "detail read. Inactive and deleted tags are omitted. "
+            "Returns a plain, unpaginated list of `id`, `name`, "
+            "`slug`, ordered by name."
+        ),
+    )
+    @action(
+        detail=True,
+        methods=["get"],
+        url_path="tags",
+        filter_backends=[],
+        pagination_class=None,
+    )
+    def tags(self, request, id=None):
+        post = self.get_object()
+
+        tags = get_blog_post_tags(post=post)
+
+        return Response(
+            BlogTagSummarySerializer(tags, many=True).data,
         )
 
     @extend_schema(

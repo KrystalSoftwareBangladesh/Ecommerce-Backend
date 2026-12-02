@@ -1,8 +1,16 @@
+from datetime import timedelta
+
+from django.db.models import Count
+from django.db.models.functions import TruncDate
+from django.utils import timezone
+
 from rest_framework import viewsets, filters
+from rest_framework.decorators import action
 from rest_framework.permissions import IsAuthenticated
+from rest_framework.response import Response
 from django_filters.rest_framework import DjangoFilterBackend
 
-from drf_spectacular.utils import extend_schema
+from drf_spectacular.utils import extend_schema, OpenApiParameter
 
 from customer_api.models import CustomerProfile
 from customer_api.serializers import (
@@ -10,6 +18,8 @@ from customer_api.serializers import (
     CustomerProfileUpdateSerializer,
     CustomerProfileListSerializer,
     CustomerProfileDetailSerializer,
+    CustomerSignupReportQuerySerializer,
+    CustomerSignupReportSerializer,
 )
 
 
@@ -66,3 +76,78 @@ class CustomerViewSet(viewsets.ModelViewSet):
     def perform_destroy(self, instance):
         instance.is_active = False
         instance.save()
+
+    @extend_schema(
+        tags=["Customers"],
+        summary="New customer signups report",
+        description=(
+            "Day-by-day count of customers created within a reporting "
+            "period ending today, zero-filled for days with no "
+            "signups. Soft-deleted (`is_active=False`) profiles are "
+            "excluded."
+        ),
+        parameters=[
+            OpenApiParameter(
+                name="days",
+                type=int,
+                required=False,
+                description=(
+                    "Reporting period length in days. Default 90, "
+                    "maximum 365."
+                ),
+            ),
+        ],
+        request=None,
+        responses={200: CustomerSignupReportSerializer},
+    )
+    @action(
+        detail=False,
+        methods=["get"],
+        url_path="reports/new-customers",
+        filter_backends=[],
+        pagination_class=None,
+        permission_classes=[IsAuthenticated],
+    )
+    def new_customers_report(self, request):
+        query_serializer = CustomerSignupReportQuerySerializer(
+            data=request.query_params
+        )
+        query_serializer.is_valid(raise_exception=True)
+        days = query_serializer.validated_data["days"]
+
+        end_date = timezone.now().date()
+        start_date = end_date - timedelta(days=days - 1)
+
+        daily_rows = (
+            CustomerProfile.objects.filter(
+                is_active=True,
+                created_at__date__gte=start_date,
+                created_at__date__lte=end_date,
+            )
+            .annotate(day=TruncDate("created_at"))
+            .order_by()
+            .values("day")
+            .annotate(count=Count("id"))
+        )
+        daily_map = {row["day"]: row["count"] for row in daily_rows}
+        daily_trend = []
+        cursor = start_date
+        while cursor <= end_date:
+            daily_trend.append({
+                "date": cursor,
+                "count": daily_map.get(cursor, 0),
+            })
+            cursor += timedelta(days=1)
+
+        serializer = CustomerSignupReportSerializer({
+            "success": True,
+            "data": {
+                "period": {
+                    "days": days,
+                    "start_date": start_date,
+                    "end_date": end_date,
+                },
+                "daily_trend": daily_trend,
+            },
+        })
+        return Response(serializer.data)
