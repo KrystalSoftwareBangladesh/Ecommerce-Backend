@@ -1360,12 +1360,7 @@ class ProductCategoriesActionTests(TestCase):
             f'&product_ids={self.uncategorized.pk}'
         )
 
-        self.assertEqual(response.status_code, status.HTTP_200_OK)
-        data = response.data['data']
-        self.assertEqual(
-            [entry['product_id'] for entry in data],
-            [self.product.pk, self.uncategorized.pk],
-        )
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
 
     def test_categories_by_product_ids_deduplicates(self):
         response = self.client.get(

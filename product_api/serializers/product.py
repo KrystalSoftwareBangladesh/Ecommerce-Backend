@@ -349,21 +349,25 @@ class ProductCategoriesQuerySerializer(serializers.Serializer):
     )
 
     def to_internal_value(self, data):
-        # Accept repeated (?product_ids=1&product_ids=2) and
-        # comma-separated (?product_ids=1,2) query values, keeping
-        # order and dropping duplicates.
+        # Each parameter accepts one comma-separated list
+        # (?product_ids=1,2); repeated parameters are rejected.
         normalized = {}
         for field_name in ('product_ids', 'slugs'):
             if hasattr(data, 'getlist'):
                 raw_values = data.getlist(field_name)
             else:
-                raw_values = data.get(field_name, [])
-                if isinstance(raw_values, str):
-                    raw_values = [raw_values]
+                value = data.get(field_name)
+                raw_values = [] if value is None else [value]
+            if len(raw_values) > 1:
+                raise serializers.ValidationError({
+                    field_name: (
+                        'Provide a single comma-separated value.'
+                    ),
+                })
+            raw = raw_values[0] if raw_values else ''
             values = [
                 item.strip()
-                for value in raw_values
-                for item in value.split(',')
+                for item in raw.split(',')
                 if item.strip()
             ]
             if values:
