@@ -9,6 +9,7 @@ from .product import (
     get_or_create_default_variant,
     soft_delete_product,
     get_top_selling_products,
+    get_storefront_product_queryset,
 )
 from .product_image import (
     get_product_image_summary,
@@ -43,6 +44,7 @@ __all__ = [
     'get_or_create_default_variant',
     'soft_delete_product',
     'get_top_selling_products',
+    'get_storefront_product_queryset',
     "get_product_image_summary",
     'get_product_image_dimensions',
     'is_product_image_high_resolution',

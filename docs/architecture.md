@@ -42,6 +42,18 @@ The CMS lives in `cms_api` (Wagtail 7.4 LTS, issue #463); CMS pages are
 headless — the API serves them and the Wagtail admin is mounted at
 `/cms-admin/`. See [cms-architecture.md](cms-architecture.md).
 
+`system_builder_api` (issue #604) is a thin configuration/navigation layer
+on top of the existing catalog: `Builder` → `BuilderStep` →
+`BuilderStepCategory` (a step maps to one or more existing `category_api`
+categories, optionally including their descendants). It owns no product
+data and performs no compatibility validation or cart integration in this
+first iteration — the public `.../steps/{step}/products/` endpoint resolves
+a step's mapped categories to the existing, storefront-visible, purchasable
+product list (reusing `product_api.services.get_storefront_product_queryset`
+and `category_api.services.get_category_descendant_ids`) and the frontend
+adds a chosen product straight to the existing cart itself. See
+[business-rules.md](business-rules.md#system-builder).
+
 Responsibilities are listed in [domain-model.md](domain-model.md).
 
 `meta_api` is the only app with no models — it exposes choice/enum lookups

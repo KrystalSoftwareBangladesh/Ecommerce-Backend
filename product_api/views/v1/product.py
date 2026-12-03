@@ -1,7 +1,6 @@
 # product_api/views/v1/product.py
 from django.db.models import (
-    Prefetch, Sum, Value, IntegerField, Q, Avg, Count, Exists, OuterRef,
-    BooleanField
+    Sum, Value, IntegerField, Q, Avg, Count,
 )
 from django.db.models.functions import Coalesce
 from django.shortcuts import get_object_or_404
@@ -20,17 +19,16 @@ from django_filters.rest_framework import DjangoFilterBackend
 import django_filters
 
 from EcommerceBackend.core.permission import PublicReadPermissionMixin
-from EcommerceBackend.core.choices import ModerationStatus, CartStatus
+from EcommerceBackend.core.choices import ModerationStatus
 from product_api.models import (
     Product, ProductVariant, ProductImage,
 )
 from review_api.models import Review
-from wishlist_api.models import Wishlist
-from cart_api.models import CartItem
 from product_api.services import (
     increment_product_view_count,
     soft_delete_product,
     get_top_selling_products,
+    get_storefront_product_queryset,
 )
 from product_api.serializers import (
     ProductListSerializer,
@@ -159,65 +157,7 @@ class ProductViewSet(PublicReadPermissionMixin, viewsets.ModelViewSet):
         return obj
 
     def get_queryset(self):
-        default_image_qs = ProductImage.objects.filter(
-            is_default=True, is_active=True, deleted_at__isnull=True,
-        ).only('id', 'image', 'alt_text', 'display_order', 'is_default',
-               'created_at')
-
-        queryset = (
-            Product.objects.filter(is_active=True)
-            .select_related("origin", "brand")
-            .prefetch_related(
-                "categories",
-                Prefetch(
-                    "images",
-                    queryset=default_image_qs,
-                    to_attr="_default_images",
-                ),
-            )
-            .annotate(
-                average_rating=Avg(
-                    "reviews__rating",
-                    filter=Q(
-                        reviews__is_active=True,
-                        reviews__status=ModerationStatus.APPROVED,
-                    ),
-                ),
-                total_reviews=Count(
-                    "reviews",
-                    filter=Q(
-                        reviews__is_active=True,
-                        reviews__status=ModerationStatus.APPROVED,
-                    ),
-                    distinct=True,
-                ),
-            )
-        )
-        if self.request.user.is_authenticated:
-            queryset = queryset.annotate(
-                wishlist=Exists(
-                    Wishlist.objects.filter(
-                        product=OuterRef("pk"),
-                        created_by=self.request.user,
-                        is_active=True,
-                    )
-                ),
-                in_cart=Exists(
-                    CartItem.objects.filter(
-                        product=OuterRef("pk"),
-                        cart__created_by=self.request.user,
-                        cart__status=CartStatus.ACTIVE,
-                        cart__is_active=True,
-                        is_active=True,
-                    )
-                ),
-            )
-        else:
-            queryset = queryset.annotate(
-                wishlist=Value(False, output_field=BooleanField()),
-                in_cart=Value(False, output_field=BooleanField()),
-            )
-        return queryset
+        return get_storefront_product_queryset(user=self.request.user)
 
     def get_serializer_class(self):
         if self.action == 'list':
