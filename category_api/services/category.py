@@ -482,8 +482,17 @@ def delete_category(*, category: Category) -> None:
         deleted_at__isnull=True,
     ).exists()
 
+    # Imported locally to avoid a circular import: system_builder_api's
+    # models import category_api.models.Category at module load time.
+    from system_builder_api.models import BuilderStepCategory
+    has_builder_step_mappings = BuilderStepCategory.objects.filter(
+        category=category,
+        is_active=True,
+        deleted_at__isnull=True,
+    ).exists()
+
     if (has_products or has_blog_posts or has_subcategories
-            or has_suppliers):
+            or has_suppliers or has_builder_step_mappings):
         errors = {}
 
         if has_products:
@@ -508,6 +517,12 @@ def delete_category(*, category: Category) -> None:
             errors["suppliers"] = (
                 "Cannot delete this category because it is "
                 "associated with one or more active suppliers."
+            )
+
+        if has_builder_step_mappings:
+            errors["builder_steps"] = (
+                "Cannot delete this category because it is "
+                "mapped to one or more active builder steps."
             )
 
         raise ValidationError(errors)

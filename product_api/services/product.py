@@ -1,10 +1,13 @@
 # product_api/services/product.py
 from django.core.exceptions import ValidationError
 from django.db import transaction
-from django.db.models import F, Sum, Count
+from django.db.models import (
+    F, Sum, Count, Prefetch, Avg, Q, Exists, OuterRef, Value, BooleanField,
+)
 from django.utils import timezone
 from datetime import timedelta
 
+from EcommerceBackend.core.choices import ModerationStatus, CartStatus
 from product_api.models import ProductImage, Product, ProductVariant
 
 from .product_image import set_product_image_resolution
@@ -12,6 +15,80 @@ from sale_api.models import SaleItem, SaleStatus
 
 
 DEFAULT_VARIANT_SKU_PREFIX = 'P-'
+
+
+def get_storefront_product_queryset(*, user):
+    """
+    Return the base, storefront-visible Product queryset with the
+    annotations and prefetches ``ProductListSerializer`` /
+    ``ProductDetailSerializer`` rely on (default image, origin/brand,
+    rating summary, and - for an authenticated user - wishlist/cart
+    membership). Shared by ``ProductViewSet`` and any other consumer
+    that needs the same storefront product listing (e.g. System
+    Builder's per-step eligible product list).
+    """
+    default_image_qs = ProductImage.objects.filter(
+        is_default=True, is_active=True, deleted_at__isnull=True,
+    ).only('id', 'image', 'alt_text', 'display_order', 'is_default',
+           'created_at')
+
+    queryset = (
+        Product.objects.filter(is_active=True)
+        .select_related("origin", "brand")
+        .prefetch_related(
+            "categories",
+            Prefetch(
+                "images",
+                queryset=default_image_qs,
+                to_attr="_default_images",
+            ),
+        )
+        .annotate(
+            average_rating=Avg(
+                "reviews__rating",
+                filter=Q(
+                    reviews__is_active=True,
+                    reviews__status=ModerationStatus.APPROVED,
+                ),
+            ),
+            total_reviews=Count(
+                "reviews",
+                filter=Q(
+                    reviews__is_active=True,
+                    reviews__status=ModerationStatus.APPROVED,
+                ),
+                distinct=True,
+            ),
+        )
+    )
+    if user is not None and user.is_authenticated:
+        from wishlist_api.models import Wishlist
+        from cart_api.models import CartItem
+
+        queryset = queryset.annotate(
+            wishlist=Exists(
+                Wishlist.objects.filter(
+                    product=OuterRef("pk"),
+                    created_by=user,
+                    is_active=True,
+                )
+            ),
+            in_cart=Exists(
+                CartItem.objects.filter(
+                    product=OuterRef("pk"),
+                    cart__created_by=user,
+                    cart__status=CartStatus.ACTIVE,
+                    cart__is_active=True,
+                    is_active=True,
+                )
+            ),
+        )
+    else:
+        queryset = queryset.annotate(
+            wishlist=Value(False, output_field=BooleanField()),
+            in_cart=Value(False, output_field=BooleanField()),
+        )
+    return queryset
 
 
 def _get_next_display_order(product):
