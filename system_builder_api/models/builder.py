@@ -1,4 +1,5 @@
 # system_builder_api/models/builder.py
+from django.core.exceptions import ValidationError
 from django.db import models
 from django.db.models import Max
 from django.utils.text import slugify
@@ -128,6 +129,17 @@ class BuilderStep(TimeStampedModel, UserStampedModel, SoftDeleteModel):
 
     def __str__(self):
         return f"{self.builder.name} - {self.name}"
+
+    def clean(self):
+        super().clean()
+        if (
+            self.group_id
+            and self.builder_id
+            and self.group.builder_id != self.builder_id
+        ):
+            raise ValidationError({
+                'group': 'The group must belong to the same builder.'
+            })
 
     def save(self, *args, **kwargs):
         if not self.pk and not self.slug:
