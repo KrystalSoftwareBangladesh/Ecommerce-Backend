@@ -21,6 +21,7 @@ class BuilderStepCategoryListSerializer(serializers.ModelSerializer):
             "category",
             "include_descendants",
             "display_order",
+            "is_active",
         ]
 
 
@@ -173,6 +174,7 @@ class BuilderStepCategoryUpdateSerializer(serializers.ModelSerializer):
             "category",
             "include_descendants",
             "display_order",
+            "is_active",
         ]
         read_only_fields = ["id"]
 
