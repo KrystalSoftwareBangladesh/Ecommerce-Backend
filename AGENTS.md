@@ -63,6 +63,33 @@ Details: [docs/architecture.md](docs/architecture.md) ·
 - Branches are named `<issue-number>-<kebab-slug>`; commits read
   `done:` / `fixed:` / `updt:` + `issue#NNN - description`; PRs target `dev`.
 
+## Task workflow
+
+**Mandatory for every task** (approved 2026-12-05). Each task given to an
+agent runs end to end through GitHub:
+
+1. **Issue** — create a GitHub issue in this repository first
+   (`gh issue create`): problem or goal, cause if known, scope. Use an
+   existing label (`bug`, `enhancement`, `improvement`, `documentation`, …).
+2. **Branch** — branch from an up-to-date `dev`:
+   `<issue-number>-<kebab-slug>`.
+3. **Commit step by step** — one logical step per commit (e.g. code, then
+   tests, then docs), each in the repository's message format
+   (`done:` / `fixed:` / `updt:` + `issue#NNN - description`).
+4. **Pull request** — when the work is complete and checked (`flake8`,
+   relevant tests), push the branch and open a PR into `dev` with
+   `Closes #NNN`, a summary and a test plan.
+
+Rules:
+
+- **Self-contained.** Issues, commits and PRs describe only this
+  repository's work. Do not reference or link another repository's issues
+  or pull requests.
+- **No mentions.** Never `@mention` people in issues, commits or PRs.
+- **No change, no issue.** If a task needs no change in this repository,
+  do not open an issue, branch or PR here; say so in the summary instead.
+- Never merge the PR yourself.
+
 ## Agent behaviour rules
 
 These are approved project rules, not suggestions.
@@ -163,6 +190,7 @@ Documentation is part of development:
 - [ ] `flake8` clean
 - [ ] Documentation updated (see above)
 - [ ] Pre-existing problems found along the way reported, not silently fixed
+- [ ] Issue created, work committed step by step, PR opened into `dev` (see [Task workflow](#task-workflow))
 
 ## Decisions log
 
@@ -210,3 +238,4 @@ Approved project decisions. Append new entries here.
 | 2026-12-03 | System Builder, iteration 1 (`system_builder_api`, issue #604): both PC Builder and CC Builder are in scope, built as a config/navigation layer only — `Builder` → `BuilderStep` → `BuilderStepCategory` (mapping onto existing `category_api` categories, with `include_descendants`). No cart integration, no bulk/atomic add-to-cart, no guest-cart work and no compatibility/build-validation engine in this iteration: the frontend resolves product id + quantity per step itself and adds to the existing, unmodified cart API directly. A step's eligible-product list additionally requires a positive price and at most one active variant, mirroring checkout's own `_resolve_variant()` ceiling, so nothing listed is a dead-end product page. Builders are seeded via admin/API, never a data migration (this is a shared, multi-storefront codebase). `category_api.delete_category()` was extended to also block deleting a category still mapped to an active builder step. Structured per-product compatibility attributes (CPU socket, PSU wattage, etc.) do not exist yet (`Product.specifications` is free text) and are deferred to a later issue, as is any compatibility rule engine. See [docs/business-rules.md](docs/business-rules.md#system-builder). |
 | 2026-12-05 | `POST /api/v1/system-builder/builder-step-categories/` (issue #604 follow-up) accepts `categories` (a list of category ids, sharing one `builder_step`/`include_descendants`) as an alternative to the single-mapping `category`, so the admin can attach several categories to a step in one request; exactly one of the two must be given, a `categories` request rejects the whole batch (no partial creation) on a duplicate id or an already-mapped category, and it does not accept `display_order` — mappings are appended in the submitted order and reordered afterwards via the existing `reorder` action. The response is a single object for `category`, a JSON array for `categories`. The frontend's `/admin/system-builder/step-categories` create form was updated to a multi-select to match. See [docs/business-rules.md](docs/business-rules.md#system-builder). |
 | 2026-12-05 | Builder and builder-step slugs are always lowercase (issue #607): the create/update serializers lowercase any submitted slug via `EcommerceBackend.core.serializers.fields.LowercaseSlugField` instead of rejecting uppercase, and a case-variant of an existing slug is a duplicate (400). Existing rows are not migrated; lookups stay exact. See [docs/business-rules.md](docs/business-rules.md#system-builder). |
+| 2026-12-05 | Every task follows the [Task workflow](#task-workflow): GitHub issue → `<issue-number>-<kebab-slug>` branch from `dev` → step-by-step commits → PR into `dev` closing the issue. Issues, commits and PRs are self-contained to this repository (no links to another repository's issues/PRs) and never `@mention` people. A task needing no change here gets no issue or PR here. |
