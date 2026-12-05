@@ -991,6 +991,21 @@ navigation/configuration layer, not a new product or order system:
   must be at least 1 (enforced by both a serializer check and a DB
   `CheckConstraint`), and a required step's `minimum_quantity` must be at
   least 1.
+- **Steps can be grouped** (issue #613). A `BuilderStepGroup` is an
+  ordered heading of one builder (`name`, `display_order`, e.g. "Core
+  Components", "Peripherals & Others"); a group name is unique per builder
+  among active groups, case-insensitively, and `display_order` is appended
+  when omitted. A step's `group` is optional and must belong to the step's
+  own builder (serializer and `BuilderStep.clean()`); a step without a
+  group is "ungrouped". Steps keep their own builder-wide `display_order`
+  (and `reorder` action) — grouping does not renumber them. Deleting a
+  group never blocks and never deletes steps: it soft-deletes the group and
+  moves its steps to "no group". Admins manage groups through
+  `/api/v1/system-builder/builder-step-groups/` (`*_builderstepgroup`
+  permissions); the storefront reads a builder's active, ordered groups
+  from the public `GET /api/v1/system-builder/builders/{slug}/step-groups/`
+  and treats a step whose group is not in that list (inactive) as
+  ungrouped.
 - A `BuilderStepCategory` maps a step to one existing category, with
   `include_descendants` (default `True`) controlling whether products in
   that category's subcategories are pulled in too — e.g. a single "RAM"
