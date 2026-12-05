@@ -433,3 +433,103 @@ class BuilderApiPermissionTests(APITestCase):
             ).order_by('id').values_list('display_order', flat=True),
         )
         self.assertEqual(sorted(orders), [1, 2, 3])
+
+
+class BuilderSlugLowercaseTests(APITestCase):
+    """Issue #607: slugs are matched case-sensitively in URLs, so the API
+    lowercases every submitted builder/step slug."""
+
+    def setUp(self):
+        self.user = User.objects.create_user(
+            username='slug-staff',
+            email='slug-staff@example.com',
+            password='test-pass-123',
+            role='STAFF',
+        )
+        self.user = _grant(self.user, Builder, 'add_builder')
+        self.user = _grant(self.user, Builder, 'change_builder')
+        self.user = _grant(self.user, BuilderStep, 'add_builderstep')
+        self.user = _grant(self.user, BuilderStep, 'change_builderstep')
+        self.client.force_authenticate(user=self.user)
+        self.builder = Builder.objects.create(name='PC Builder')
+
+    def _create_step(self, slug):
+        return self.client.post(
+            '/api/v1/system-builder/builder-steps/',
+            {'builder': self.builder.id, 'name': 'Processor', 'slug': slug},
+            format='json',
+        )
+
+    def test_create_step_lowercases_slug(self):
+        response = self._create_step('Computer-Processor')
+
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(response.data['slug'], 'computer-processor')
+        self.assertTrue(
+            BuilderStep.objects.filter(slug='computer-processor').exists()
+        )
+
+    def test_create_step_rejects_case_variant_duplicate(self):
+        BuilderStep.objects.create(
+            builder=self.builder, name='CPU', slug='processor',
+        )
+
+        response = self._create_step('Processor')
+
+        self.assertEqual(response.status_code, 400)
+        self.assertIn('slug', response.data['errors'])
+        self.assertEqual(
+            BuilderStep.objects.filter(builder=self.builder).count(), 1,
+        )
+
+    def test_create_step_still_rejects_invalid_slug(self):
+        response = self._create_step('Computer Processor')
+
+        self.assertEqual(response.status_code, 400)
+        self.assertIn('slug', response.data['errors'])
+
+    def test_update_step_lowercases_slug(self):
+        step = BuilderStep.objects.create(builder=self.builder, name='CPU')
+
+        response = self.client.patch(
+            f'/api/v1/system-builder/builder-steps/{step.id}/',
+            {'slug': 'Processor'},
+            format='json',
+        )
+
+        self.assertEqual(response.status_code, 200)
+        step.refresh_from_db()
+        self.assertEqual(step.slug, 'processor')
+
+    def test_create_builder_lowercases_slug(self):
+        response = self.client.post(
+            '/api/v1/system-builder/builders/',
+            {'name': 'CC Builder', 'slug': 'CC-Builder'},
+            format='json',
+        )
+
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(response.data['slug'], 'cc-builder')
+
+    def test_create_builder_rejects_case_variant_duplicate(self):
+        response = self.client.post(
+            '/api/v1/system-builder/builders/',
+            {'name': 'Gaming Builder', 'slug': 'PC-Builder'},
+            format='json',
+        )
+
+        self.assertEqual(response.status_code, 400)
+        self.assertIn('slug', response.data['errors'])
+
+    def test_update_builder_lowercases_slug(self):
+        builder = Builder.objects.create(name='CC Builder')
+
+        response = self.client.patch(
+            f'/api/v1/system-builder/builders/{builder.slug}/',
+            {'slug': 'CC-Kit'},
+            format='json',
+        )
+
+        self.assertEqual(response.status_code, 200)
+        builder.refresh_from_db()
+        self.assertEqual(builder.slug, 'cc-kit')

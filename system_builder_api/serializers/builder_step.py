@@ -1,6 +1,7 @@
 # system_builder_api/serializers/builder_step.py
 from rest_framework import serializers
 
+from EcommerceBackend.core.serializers.fields import LowercaseSlugField
 from system_builder_api.models import Builder, BuilderStep
 
 
@@ -102,7 +103,8 @@ class BuilderStepDetailSerializer(serializers.ModelSerializer):
 
 
 class BuilderStepCreateSerializer(serializers.ModelSerializer):
-    slug = serializers.SlugField(
+    slug = LowercaseSlugField(
+        max_length=100,
         required=False,
         allow_blank=True,
         default=None,
@@ -140,6 +142,12 @@ class BuilderStepCreateSerializer(serializers.ModelSerializer):
 
 
 class BuilderStepUpdateSerializer(serializers.ModelSerializer):
+    slug = LowercaseSlugField(
+        max_length=100,
+        required=False,
+        allow_blank=True,
+    )
+
     class Meta:
         model = BuilderStep
         fields = [

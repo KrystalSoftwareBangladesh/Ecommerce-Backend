@@ -61,7 +61,7 @@ Ecommerce-Backend/
 │       ├── models.py
 │       ├── pagination.py
 │       ├── permission.py
-│       └── serializers/fields.py    # AbsoluteImageField, AbsoluteFileField
+│       └── serializers/fields.py    # AbsoluteImageField, AbsoluteFileField, LowercaseSlugField
 │
 ├── blog_api/
 │   ├── models/{choices.py,blog_post.py,blog_tag.py}
