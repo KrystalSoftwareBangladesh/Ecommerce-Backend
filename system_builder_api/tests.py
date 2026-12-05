@@ -8,7 +8,12 @@ from rest_framework.test import APITestCase
 from category_api.models import Category
 from category_api.services import delete_category
 from product_api.models import Product, ProductVariant
-from system_builder_api.models import Builder, BuilderStep, BuilderStepCategory
+from system_builder_api.models import (
+    Builder,
+    BuilderStep,
+    BuilderStepCategory,
+    BuilderStepGroup,
+)
 from system_builder_api.services import (
     delete_builder,
     delete_builder_step,
@@ -611,3 +616,134 @@ class BuilderStepCategoryActiveToggleTests(APITestCase):
         results = response.data['results']
         self.assertEqual([item['id'] for item in results], [self.mapping.id])
         self.assertFalse(results[0]['is_active'])
+
+
+class BuilderStepGroupTests(APITestCase):
+    """Issue #613: a builder's steps can be organised into ordered groups."""
+
+    GROUPS_URL = '/api/v1/system-builder/builder-step-groups/'
+    STEPS_URL = '/api/v1/system-builder/builder-steps/'
+
+    def setUp(self):
+        self.user = User.objects.create_user(
+            username='group-staff',
+            email='group-staff@example.com',
+            password='test-pass-123',
+            role='STAFF',
+        )
+        for codename in (
+            'view_builderstepgroup', 'add_builderstepgroup',
+            'change_builderstepgroup', 'delete_builderstepgroup',
+        ):
+            self.user = _grant(self.user, BuilderStepGroup, codename)
+        self.user = _grant(self.user, BuilderStep, 'add_builderstep')
+        self.user = _grant(self.user, BuilderStep, 'change_builderstep')
+        self.client.force_authenticate(user=self.user)
+        self.builder = Builder.objects.create(name='PC Builder')
+        self.other_builder = Builder.objects.create(name='CC Builder')
+
+    def _create_group(self, name, builder=None):
+        return self.client.post(
+            self.GROUPS_URL,
+            {'builder': (builder or self.builder).id, 'name': name},
+            format='json',
+        )
+
+    def test_create_appends_display_order_and_rejects_duplicate_name(self):
+        first = self._create_group('Core Components')
+        second = self._create_group('Peripherals & Others')
+        self.assertEqual(first.status_code, 201, first.data)
+        self.assertEqual(first.data['display_order'], 1)
+        self.assertEqual(second.data['display_order'], 2)
+
+        duplicate = self._create_group('  core components ')
+        self.assertEqual(duplicate.status_code, 400)
+        self.assertIn('name', duplicate.data['errors'])
+
+        # The same name is fine on another builder.
+        other = self._create_group('Core Components', self.other_builder)
+        self.assertEqual(other.status_code, 201, other.data)
+
+    def test_step_group_must_belong_to_the_same_builder(self):
+        group = BuilderStepGroup.objects.create(
+            builder=self.builder, name='Core Components',
+        )
+        foreign = BuilderStepGroup.objects.create(
+            builder=self.other_builder, name='Core Components',
+        )
+
+        created = self.client.post(
+            self.STEPS_URL,
+            {'builder': self.builder.id, 'name': 'Processor',
+             'group': group.id},
+            format='json',
+        )
+        self.assertEqual(created.status_code, 201, created.data)
+        self.assertEqual(created.data['group'], group.id)
+
+        rejected = self.client.post(
+            self.STEPS_URL,
+            {'builder': self.builder.id, 'name': 'Monitor',
+             'group': foreign.id},
+            format='json',
+        )
+        self.assertEqual(rejected.status_code, 400)
+        self.assertIn('group', rejected.data['errors'])
+
+        step_url = f"{self.STEPS_URL}{created.data['id']}/"
+        moved = self.client.patch(
+            step_url, {'group': foreign.id}, format='json',
+        )
+        self.assertEqual(moved.status_code, 400)
+        cleared = self.client.patch(step_url, {'group': None}, format='json')
+        self.assertEqual(cleared.status_code, 200, cleared.data)
+        self.assertIsNone(cleared.data['group'])
+
+    def test_delete_group_ungroups_its_steps(self):
+        group = BuilderStepGroup.objects.create(
+            builder=self.builder, name='Core Components',
+        )
+        step = BuilderStep.objects.create(
+            builder=self.builder, name='Processor', group=group,
+        )
+
+        response = self.client.delete(f'{self.GROUPS_URL}{group.id}/')
+        self.assertEqual(response.status_code, 204)
+
+        group.refresh_from_db()
+        step.refresh_from_db()
+        self.assertIsNotNone(group.deleted_at)
+        self.assertIsNone(step.group)
+        self.assertIsNone(step.deleted_at)
+
+    def test_public_step_groups_lists_active_groups_in_order(self):
+        BuilderStepGroup.objects.create(
+            builder=self.builder, name='Peripherals', display_order=2,
+        )
+        BuilderStepGroup.objects.create(
+            builder=self.builder, name='Core', display_order=1,
+        )
+        BuilderStepGroup.objects.create(
+            builder=self.builder, name='Hidden', display_order=3,
+            is_active=False,
+        )
+        self.client.force_authenticate(user=None)
+
+        response = self.client.get(
+            f'/api/v1/system-builder/builders/{self.builder.slug}'
+            '/step-groups/'
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            [g['name'] for g in response.data], ['Core', 'Peripherals'],
+        )
+
+    def test_group_api_requires_model_permission(self):
+        plain = User.objects.create_user(
+            username='no-perm',
+            email='no-perm@example.com',
+            password='test-pass-123',
+            role='STAFF',
+        )
+        self.client.force_authenticate(user=plain)
+        self.assertEqual(self.client.get(self.GROUPS_URL).status_code, 403)

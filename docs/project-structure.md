@@ -331,15 +331,21 @@ Ecommerce-Backend/
 │   └── tests.py
 │
 ├── system_builder_api/                # PC/CC builder config + navigation (issue#604)
-│   ├── models/builder.py              # Builder, BuilderStep, BuilderStepCategory
-│   ├── serializers/{builder.py,builder_step.py,builder_step_category.py}
-│   ├── services/{builder.py,builder_step.py,builder_step_category.py,
+│   ├── models/builder.py              # Builder, BuilderStepGroup, BuilderStep,
+│   │                                 # BuilderStepCategory
+│   ├── serializers/{builder.py,builder_step.py,builder_step_group.py,
+│   │        builder_step_category.py}
+│   ├── services/{builder.py,builder_step.py,builder_step_group.py,
+│   │        builder_step_category.py,
 │   │        product_listing.py}       # get_step_eligible_products
-│   ├── views/v1/{builder.py,builder_step.py,builder_step_category.py,
+│   ├── views/v1/{builder.py,builder_step.py,builder_step_group.py,
+│   │        builder_step_category.py,
 │   │        product_listing.py}       # BuilderStepProductListView (APIView)
 │   ├── urls/{__init__.py,v1.py}       # /api/v1/system-builder/builders,
-│   │                                 # builder-steps, builder-step-categories,
-│   │                                 # builders/{slug}/steps/{step_slug}/products
+│   │                                 # builder-steps, builder-step-groups,
+│   │                                 # builder-step-categories,
+│   │                                 # builders/{slug}/steps/{step_slug}/products,
+│   │                                 # builders/{slug}/step-groups
 │   ├── admin.py
 │   └── tests.py
 │

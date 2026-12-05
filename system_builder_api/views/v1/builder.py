@@ -20,6 +20,7 @@ from system_builder_api.serializers import (
     BuilderCreateSerializer,
     BuilderUpdateSerializer,
     BuilderStepListSerializer,
+    BuilderStepGroupListSerializer,
 )
 from system_builder_api.services import delete_builder
 
@@ -38,7 +39,9 @@ BUILDER_LOOKUP_PARAMETER = OpenApiParameter(
 )
 class BuilderViewSet(PublicReadPermissionMixin, viewsets.ModelViewSet):
     permission_classes = [IsAuthenticated, ModelPermissionAccess]
-    public_actions = PublicReadPermissionMixin.public_actions + ["steps"]
+    public_actions = PublicReadPermissionMixin.public_actions + [
+        "steps", "step_groups",
+    ]
 
     queryset = Builder.objects.filter(deleted_at__isnull=True)
     lookup_field = "slug"
@@ -62,7 +65,7 @@ class BuilderViewSet(PublicReadPermissionMixin, viewsets.ModelViewSet):
 
     def get_queryset(self):
         qs = super().get_queryset()
-        if self.action == "steps":
+        if self.action in ("steps", "step_groups"):
             return qs.filter(is_active=True)
         if self.action in ("list", "retrieve"):
             user = self.request.user
@@ -113,4 +116,31 @@ class BuilderViewSet(PublicReadPermissionMixin, viewsets.ModelViewSet):
         ).order_by("display_order", "name", "id")
 
         serializer = BuilderStepListSerializer(steps, many=True)
+        return Response(serializer.data)
+
+    @extend_schema(
+        tags=["System Builder"],
+        parameters=[BUILDER_LOOKUP_PARAMETER],
+        responses={200: BuilderStepGroupListSerializer(many=True)},
+        description=(
+            "Return the active, ordered step groups of a builder. Steps "
+            "reference their group by id; a step without one is ungrouped."
+        ),
+    )
+    @action(
+        detail=True,
+        methods=["get"],
+        url_path="step-groups",
+        pagination_class=None,
+        filter_backends=[],
+    )
+    def step_groups(self, request, slug=None):
+        builder = self.get_object()
+
+        groups = builder.step_groups.filter(
+            is_active=True,
+            deleted_at__isnull=True,
+        ).order_by("display_order", "name", "id")
+
+        serializer = BuilderStepGroupListSerializer(groups, many=True)
         return Response(serializer.data)

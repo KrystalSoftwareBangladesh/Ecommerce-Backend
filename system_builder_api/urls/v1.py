@@ -17,6 +17,11 @@ router.register(
     basename='system-builder-builder-steps',
 )
 router.register(
+    r'system-builder/builder-step-groups',
+    v1.BuilderStepGroupViewSet,
+    basename='system-builder-builder-step-groups',
+)
+router.register(
     r'system-builder/builder-step-categories',
     v1.BuilderStepCategoryViewSet,
     basename='system-builder-builder-step-categories',

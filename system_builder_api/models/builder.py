@@ -1,4 +1,5 @@
 # system_builder_api/models/builder.py
+from django.core.exceptions import ValidationError
 from django.db import models
 from django.db.models import Max
 from django.utils.text import slugify
@@ -42,10 +43,58 @@ class Builder(TimeStampedModel, UserStampedModel, SoftDeleteModel):
         return slug
 
 
+class BuilderStepGroup(TimeStampedModel, UserStampedModel, SoftDeleteModel):
+    """
+    An ordered heading a builder's steps are shown under on the
+    storefront (e.g. "Core Components", "Peripherals & Others").
+    """
+    builder = models.ForeignKey(
+        Builder,
+        on_delete=models.CASCADE,
+        related_name='step_groups',
+    )
+    name = models.CharField(max_length=100)
+    display_order = models.PositiveIntegerField(default=0)
+
+    class Meta:
+        ordering = ['builder', 'display_order', 'name']
+        verbose_name = 'Builder Step Group'
+        verbose_name_plural = 'Builder Step Groups'
+        constraints = [
+            models.UniqueConstraint(
+                fields=['builder', 'name'],
+                condition=models.Q(deleted_at__isnull=True),
+                name='unique_active_step_group_name_per_builder',
+            ),
+        ]
+
+    def __str__(self):
+        return f"{self.builder.name} - {self.name}"
+
+    def save(self, *args, **kwargs):
+        if not self.pk and not self.display_order:
+            self.display_order = self._next_display_order()
+        super().save(*args, **kwargs)
+
+    def _next_display_order(self):
+        last_order = BuilderStepGroup.objects.filter(
+            builder=self.builder,
+            deleted_at__isnull=True,
+        ).aggregate(Max('display_order'))['display_order__max']
+        return (last_order or 0) + 1
+
+
 class BuilderStep(TimeStampedModel, UserStampedModel, SoftDeleteModel):
     builder = models.ForeignKey(
         Builder,
         on_delete=models.CASCADE,
+        related_name='steps',
+    )
+    group = models.ForeignKey(
+        BuilderStepGroup,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
         related_name='steps',
     )
     name = models.CharField(max_length=100)
@@ -80,6 +129,17 @@ class BuilderStep(TimeStampedModel, UserStampedModel, SoftDeleteModel):
 
     def __str__(self):
         return f"{self.builder.name} - {self.name}"
+
+    def clean(self):
+        super().clean()
+        if (
+            self.group_id
+            and self.builder_id
+            and self.group.builder_id != self.builder_id
+        ):
+            raise ValidationError({
+                'group': 'The group must belong to the same builder.'
+            })
 
     def save(self, *args, **kwargs):
         if not self.pk and not self.slug:
