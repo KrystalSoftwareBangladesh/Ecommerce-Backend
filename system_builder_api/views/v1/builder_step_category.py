@@ -67,6 +67,37 @@ class BuilderStepCategoryViewSet(
             return BuilderStepCategoryUpdateSerializer
         return BuilderStepCategoryDetailSerializer
 
+    @extend_schema(
+        tags=["System Builder"],
+        request=BuilderStepCategoryCreateSerializer,
+        responses={201: BuilderStepCategoryDetailSerializer},
+        description=(
+            "Create one category mapping for a builder step, or several "
+            "at once. Send `category` (a single category id) for one "
+            "mapping, which returns a single object, or `categories` "
+            "(a list of category ids) to create multiple mappings in "
+            "one call, which returns a JSON array of the created "
+            "objects instead. Exactly one of the two must be given. "
+            "`display_order` is only accepted with `category`; mappings "
+            "created via `categories` are appended in the order given "
+            "and can be reordered afterwards through the `reorder` "
+            "action."
+        ),
+    )
+    def create(self, request, *args, **kwargs):
+        serializer = self.get_serializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        result = serializer.save()
+
+        if isinstance(result, list):
+            data = BuilderStepCategoryDetailSerializer(
+                result, many=True,
+            ).data
+        else:
+            data = BuilderStepCategoryDetailSerializer(result).data
+
+        return Response(data, status=status.HTTP_201_CREATED)
+
     def destroy(self, request, *args, **kwargs):
         mapping = self.get_object()
         mapping.soft_delete()

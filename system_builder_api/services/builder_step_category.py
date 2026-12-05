@@ -6,6 +6,29 @@ from rest_framework.exceptions import ValidationError
 from system_builder_api.models import BuilderStepCategory
 
 
+def create_builder_step_categories(
+    *,
+    builder_step,
+    categories,
+    include_descendants: bool = True,
+) -> list:
+    """
+    Create one ``BuilderStepCategory`` mapping per category, atomically,
+    in the order given. Each mapping gets the next available
+    ``display_order`` for the step via the model's own ``save()``, the
+    same as a sequence of single creates would.
+    """
+    with transaction.atomic():
+        return [
+            BuilderStepCategory.objects.create(
+                builder_step=builder_step,
+                category=category,
+                include_descendants=include_descendants,
+            )
+            for category in categories
+        ]
+
+
 def reorder_builder_step_category(
     *,
     mapping: BuilderStepCategory,

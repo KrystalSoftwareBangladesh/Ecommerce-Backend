@@ -280,6 +280,124 @@ class BuilderApiPermissionTests(APITestCase):
         names = [item['name'] for item in response.data]
         self.assertEqual(names, ['Motherboard', first.name])
 
+    def test_bulk_create_step_categories_returns_list_with_contiguous_order(
+        self,
+    ):
+        self.user = _grant(self.user, BuilderStepCategory, 'add_builderstepcategory')
+        self.client.force_authenticate(user=self.user)
+
+        step = BuilderStep.objects.create(builder=self.builder, name='RAM')
+        cat_a = Category.objects.create(name='DDR4 RAM')
+        cat_b = Category.objects.create(name='DDR5 RAM')
+
+        response = self.client.post(
+            '/api/v1/system-builder/builder-step-categories/',
+            {
+                'builder_step': step.id,
+                'categories': [cat_a.id, cat_b.id],
+            },
+            format='json',
+        )
+
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(len(response.data), 2)
+        self.assertEqual(
+            [item['category']['id'] for item in response.data],
+            [cat_a.id, cat_b.id],
+        )
+        self.assertEqual(
+            [item['display_order'] for item in response.data],
+            [1, 2],
+        )
+
+    def test_bulk_create_step_categories_rejects_duplicate_ids_in_request(
+        self,
+    ):
+        self.user = _grant(self.user, BuilderStepCategory, 'add_builderstepcategory')
+        self.client.force_authenticate(user=self.user)
+
+        step = BuilderStep.objects.create(builder=self.builder, name='RAM')
+        category = Category.objects.create(name='DDR4 RAM')
+
+        response = self.client.post(
+            '/api/v1/system-builder/builder-step-categories/',
+            {
+                'builder_step': step.id,
+                'categories': [category.id, category.id],
+            },
+            format='json',
+        )
+
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(
+            BuilderStepCategory.objects.filter(builder_step=step).count(), 0,
+        )
+
+    def test_bulk_create_step_categories_rejects_already_mapped_category(
+        self,
+    ):
+        self.user = _grant(self.user, BuilderStepCategory, 'add_builderstepcategory')
+        self.client.force_authenticate(user=self.user)
+
+        step = BuilderStep.objects.create(builder=self.builder, name='RAM')
+        mapped = Category.objects.create(name='DDR4 RAM')
+        unmapped = Category.objects.create(name='DDR5 RAM')
+        BuilderStepCategory.objects.create(builder_step=step, category=mapped)
+
+        response = self.client.post(
+            '/api/v1/system-builder/builder-step-categories/',
+            {
+                'builder_step': step.id,
+                'categories': [mapped.id, unmapped.id],
+            },
+            format='json',
+        )
+
+        self.assertEqual(response.status_code, 400)
+        # Reject-the-whole-request: the unmapped category is not created
+        # either, even though it was itself valid.
+        self.assertFalse(
+            BuilderStepCategory.objects.filter(
+                builder_step=step, category=unmapped,
+            ).exists()
+        )
+
+    def test_bulk_create_step_categories_requires_permission(self):
+        self.client.force_authenticate(user=self.user)
+
+        step = BuilderStep.objects.create(builder=self.builder, name='RAM')
+        category = Category.objects.create(name='DDR4 RAM')
+
+        response = self.client.post(
+            '/api/v1/system-builder/builder-step-categories/',
+            {
+                'builder_step': step.id,
+                'categories': [category.id],
+            },
+            format='json',
+        )
+
+        self.assertEqual(response.status_code, 403)
+
+    def test_create_step_category_rejects_both_category_and_categories(self):
+        self.user = _grant(self.user, BuilderStepCategory, 'add_builderstepcategory')
+        self.client.force_authenticate(user=self.user)
+
+        step = BuilderStep.objects.create(builder=self.builder, name='RAM')
+        category = Category.objects.create(name='DDR4 RAM')
+
+        response = self.client.post(
+            '/api/v1/system-builder/builder-step-categories/',
+            {
+                'builder_step': step.id,
+                'category': category.id,
+                'categories': [category.id],
+            },
+            format='json',
+        )
+
+        self.assertEqual(response.status_code, 400)
+
     def test_steps_created_without_order_reorder_contiguously(self):
         self.user = _grant(self.user, BuilderStep, 'add_builderstep')
         self.user = _grant(self.user, BuilderStep, 'change_builderstep')

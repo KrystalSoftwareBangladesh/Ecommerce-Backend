@@ -988,6 +988,16 @@ navigation/configuration layer, not a new product or order system:
   different branches of the tree, and the step's product list is the union
   of both (deduplicated). A category can be mapped to more than one step,
   and a (step, category) pair cannot be mapped twice while both are active.
+  `POST /api/v1/system-builder/builder-step-categories/` creates either one
+  mapping (`category`, a single id) or several at once (`categories`, a
+  list of ids, sharing one `builder_step`/`include_descendants`) — exactly
+  one of the two must be given. A `categories` request is rejected as a
+  whole, with no mapping created, if it repeats an id or names a category
+  already mapped to that step; it does not accept `display_order` (each
+  mapping is appended in the order given, same as a sequence of single
+  creates, and can be reordered afterwards through the `reorder` action).
+  The response is a single object for `category`, a JSON array for
+  `categories`.
 - **Deletion is dependency-guarded, matching `category_api.delete_category`'s
   pattern**: a `Builder` cannot be deleted while it has an active step; a
   `BuilderStep` cannot be deleted while it has an active category mapping.
