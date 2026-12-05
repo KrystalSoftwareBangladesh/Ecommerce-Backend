@@ -2,7 +2,7 @@
 from rest_framework import serializers
 
 from EcommerceBackend.core.serializers.fields import LowercaseSlugField
-from system_builder_api.models import Builder, BuilderStep
+from system_builder_api.models import Builder, BuilderStep, BuilderStepGroup
 
 
 def _validate_quantity_rules(attrs, *, instance=None):
@@ -61,12 +61,28 @@ def _validate_unique_slug(*, builder, slug, instance=None):
         })
 
 
+def _validate_group_builder(*, group, builder):
+    if group is not None and group.builder_id != builder.pk:
+        raise serializers.ValidationError({
+            "group": "The group must belong to the same builder as the step."
+        })
+
+
+def _group_field():
+    return serializers.PrimaryKeyRelatedField(
+        queryset=BuilderStepGroup.objects.filter(deleted_at__isnull=True),
+        required=False,
+        allow_null=True,
+    )
+
+
 class BuilderStepListSerializer(serializers.ModelSerializer):
     class Meta:
         model = BuilderStep
         fields = [
             "id",
             "builder",
+            "group",
             "name",
             "slug",
             "display_order",
@@ -83,6 +99,7 @@ class BuilderStepDetailSerializer(serializers.ModelSerializer):
         fields = [
             "id",
             "builder",
+            "group",
             "name",
             "slug",
             "description",
@@ -112,12 +129,14 @@ class BuilderStepCreateSerializer(serializers.ModelSerializer):
     builder = serializers.PrimaryKeyRelatedField(
         queryset=Builder.objects.filter(deleted_at__isnull=True),
     )
+    group = _group_field()
 
     class Meta:
         model = BuilderStep
         fields = [
             "id",
             "builder",
+            "group",
             "name",
             "slug",
             "description",
@@ -133,6 +152,9 @@ class BuilderStepCreateSerializer(serializers.ModelSerializer):
         _validate_unique_slug(
             builder=attrs["builder"], slug=attrs.get("slug"),
         )
+        _validate_group_builder(
+            group=attrs.get("group"), builder=attrs["builder"],
+        )
         return attrs
 
     def create(self, validated_data):
@@ -147,11 +169,13 @@ class BuilderStepUpdateSerializer(serializers.ModelSerializer):
         required=False,
         allow_blank=True,
     )
+    group = _group_field()
 
     class Meta:
         model = BuilderStep
         fields = [
             "id",
+            "group",
             "name",
             "slug",
             "description",
@@ -170,6 +194,10 @@ class BuilderStepUpdateSerializer(serializers.ModelSerializer):
             slug=attrs.get("slug", self.instance.slug),
             instance=self.instance,
         )
+        if "group" in attrs:
+            _validate_group_builder(
+                group=attrs["group"], builder=self.instance.builder,
+            )
         return attrs
 
 
