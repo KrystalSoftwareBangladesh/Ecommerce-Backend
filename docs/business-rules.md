@@ -975,6 +975,16 @@ navigation/configuration layer, not a new product or order system:
   data migration — a migration-seeded builder would land in every
   deployment on this shared codebase (Zayrah Life, Best Computer Hub,
   bikkhato), which would be store-specific logic in disguise.
+- **Builder and step slugs are always lowercase** (issue #607). They are
+  matched case-sensitively in API URLs and in uniqueness checks, so the
+  create/update serializers lowercase any submitted slug
+  (`EcommerceBackend.core.serializers.fields.LowercaseSlugField`) before
+  validating it: `Processor` is stored as `processor`, and a case-variant
+  of an existing slug (`Processor` when `processor` exists in the same
+  builder) is rejected as a duplicate with a 400. Auto-generated slugs
+  (`slugify(name)`) were already lowercase. Existing rows are not
+  migrated; lookups stay exact, so any existing mixed-case slug keeps
+  resolving under its stored case.
 - A `BuilderStep` belongs to one builder, has its own `display_order`,
   `is_required`, `minimum_quantity` and `maximum_quantity`.
   `minimum_quantity` must not exceed `maximum_quantity`, `maximum_quantity`
