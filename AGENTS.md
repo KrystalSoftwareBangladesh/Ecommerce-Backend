@@ -63,6 +63,33 @@ Details: [docs/architecture.md](docs/architecture.md) ·
 - Branches are named `<issue-number>-<kebab-slug>`; commits read
   `done:` / `fixed:` / `updt:` + `issue#NNN - description`; PRs target `dev`.
 
+## Task workflow
+
+**Mandatory for every task** (approved 2026-12-05). Each task given to an
+agent runs end to end through GitHub:
+
+1. **Issue** — create a GitHub issue in this repository first
+   (`gh issue create`): problem or goal, cause if known, scope. Use an
+   existing label (`bug`, `enhancement`, `improvement`, `documentation`, …).
+2. **Branch** — branch from an up-to-date `dev`:
+   `<issue-number>-<kebab-slug>`.
+3. **Commit step by step** — one logical step per commit (e.g. code, then
+   tests, then docs), each in the repository's message format
+   (`done:` / `fixed:` / `updt:` + `issue#NNN - description`).
+4. **Pull request** — when the work is complete and checked (`flake8`,
+   relevant tests), push the branch and open a PR into `dev` with
+   `Closes #NNN`, a summary and a test plan.
+
+Rules:
+
+- **Self-contained.** Issues, commits and PRs describe only this
+  repository's work. Do not reference or link another repository's issues
+  or pull requests.
+- **No mentions.** Never `@mention` people in issues, commits or PRs.
+- **No change, no issue.** If a task needs no change in this repository,
+  do not open an issue, branch or PR here; say so in the summary instead.
+- Never merge the PR yourself.
+
 ## Agent behaviour rules
 
 These are approved project rules, not suggestions.
