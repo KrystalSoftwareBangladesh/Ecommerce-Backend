@@ -533,3 +533,81 @@ class BuilderSlugLowercaseTests(APITestCase):
         self.assertEqual(response.status_code, 200)
         builder.refresh_from_db()
         self.assertEqual(builder.slug, 'cc-kit')
+
+
+class BuilderStepCategoryActiveToggleTests(APITestCase):
+    """Issue #611: a mapping can be deactivated/reactivated through the
+    API, and an inactive mapping stops contributing eligible products."""
+
+    def setUp(self):
+        self.user = User.objects.create_user(
+            username='mapping-staff',
+            email='mapping-staff@example.com',
+            password='test-pass-123',
+            role='STAFF',
+        )
+        self.user = _grant(
+            self.user, BuilderStepCategory, 'change_builderstepcategory',
+        )
+        self.user = _grant(
+            self.user, BuilderStepCategory, 'view_builderstepcategory',
+        )
+        self.client.force_authenticate(user=self.user)
+
+        self.builder = Builder.objects.create(name='PC Builder')
+        self.step = BuilderStep.objects.create(
+            builder=self.builder, name='RAM',
+        )
+        self.category = Category.objects.create(name='DDR5 RAM')
+        self.mapping = BuilderStepCategory.objects.create(
+            builder_step=self.step, category=self.category,
+        )
+        self.product = Product.objects.create(
+            name='Eligible RAM',
+            current_selling_price=Decimal('100.00'),
+        )
+        self.product.categories.add(self.category)
+
+    def _patch(self, is_active):
+        return self.client.patch(
+            '/api/v1/system-builder/builder-step-categories/'
+            f'{self.mapping.id}/',
+            {'is_active': is_active},
+            format='json',
+        )
+
+    def _eligible_ids(self):
+        from django.contrib.auth.models import AnonymousUser
+
+        return set(
+            get_step_eligible_products(
+                step=self.step, user=AnonymousUser(),
+            ).values_list('id', flat=True)
+        )
+
+    def test_deactivate_and_reactivate_mapping(self):
+        response = self._patch(False)
+        self.assertEqual(response.status_code, 200)
+        self.assertFalse(response.data['is_active'])
+        self.mapping.refresh_from_db()
+        self.assertFalse(self.mapping.is_active)
+        self.assertNotIn(self.product.id, self._eligible_ids())
+
+        response = self._patch(True)
+        self.assertEqual(response.status_code, 200)
+        self.mapping.refresh_from_db()
+        self.assertTrue(self.mapping.is_active)
+        self.assertIn(self.product.id, self._eligible_ids())
+
+    def test_list_returns_is_active_and_filters_inactive(self):
+        self._patch(False)
+
+        response = self.client.get(
+            '/api/v1/system-builder/builder-step-categories/',
+            {'builder_step': self.step.id, 'is_active': 'false'},
+        )
+
+        self.assertEqual(response.status_code, 200)
+        results = response.data['results']
+        self.assertEqual([item['id'] for item in results], [self.mapping.id])
+        self.assertFalse(results[0]['is_active'])
