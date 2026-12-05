@@ -962,6 +962,69 @@ endpoint that lets anyone look up an order by its invoice number.
   `/track-order/?invoice_number={invoice_number}` (built from
   `FRONTEND_BASE_URL`).
 
+## System Builder
+
+`system_builder_api` (issue #604) lets an admin configure two independent,
+named builders (e.g. "PC Builder", "CC Builder") as a sequence of steps,
+each mapped to one or more existing `category_api` categories. It is a
+navigation/configuration layer, not a new product or order system:
+
+- A `Builder` holds no business logic beyond `name`/`slug`/`description`
+  and its `is_active` flag (admin activate/deactivate, via `PATCH`).
+  Builders are seeded by an admin through the API/Django admin, never by a
+  data migration — a migration-seeded builder would land in every
+  deployment on this shared codebase (Zayrah Life, Best Computer Hub,
+  bikkhato), which would be store-specific logic in disguise.
+- A `BuilderStep` belongs to one builder, has its own `display_order`,
+  `is_required`, `minimum_quantity` and `maximum_quantity`.
+  `minimum_quantity` must not exceed `maximum_quantity`, `maximum_quantity`
+  must be at least 1 (enforced by both a serializer check and a DB
+  `CheckConstraint`), and a required step's `minimum_quantity` must be at
+  least 1.
+- A `BuilderStepCategory` maps a step to one existing category, with
+  `include_descendants` (default `True`) controlling whether products in
+  that category's subcategories are pulled in too — e.g. a single "RAM"
+  step can map to both a "DDR4 RAM" and a "DDR5 RAM" category, from
+  different branches of the tree, and the step's product list is the union
+  of both (deduplicated). A category can be mapped to more than one step,
+  and a (step, category) pair cannot be mapped twice while both are active.
+  `POST /api/v1/system-builder/builder-step-categories/` creates either one
+  mapping (`category`, a single id) or several at once (`categories`, a
+  list of ids, sharing one `builder_step`/`include_descendants`) — exactly
+  one of the two must be given. A `categories` request is rejected as a
+  whole, with no mapping created, if it repeats an id or names a category
+  already mapped to that step; it does not accept `display_order` (each
+  mapping is appended in the order given, same as a sequence of single
+  creates, and can be reordered afterwards through the `reorder` action).
+  The response is a single object for `category`, a JSON array for
+  `categories`.
+- **Deletion is dependency-guarded, matching `category_api.delete_category`'s
+  pattern**: a `Builder` cannot be deleted while it has an active step; a
+  `BuilderStep` cannot be deleted while it has an active category mapping.
+  `category_api.delete_category()` itself was extended to also refuse to
+  delete a category that is still mapped to an active builder step, so a
+  category in active use by a builder cannot be silently pulled out from
+  under it through the unrelated category API.
+- **A step's eligible-product list is never a superset of what checkout
+  can actually sell.** `GET
+  /api/v1/system-builder/builders/{slug}/steps/{step}/products/` reuses
+  `product_api.services.get_storefront_product_queryset` (the same
+  annotations/prefetches `ProductViewSet` uses) and additionally requires
+  `current_selling_price > 0` and at most one active `ProductVariant` —
+  the same ceiling `checkout_api`'s `_resolve_variant()` already enforces.
+  A product with two or more active variants is excluded rather than
+  surfaced as a dead-end product page the customer can't actually check
+  out with.
+- **System Builder never touches the cart.** The frontend resolves a
+  customer's selections (product id + quantity per step) entirely on its
+  own and adds each one to the existing cart through the existing,
+  unmodified `cart_api` endpoints. There is no bulk/atomic add-to-cart
+  endpoint, no guest-cart work and no build-validation/pricing endpoint in
+  this iteration — compatibility checking between selected components
+  (e.g. CPU socket, PSU wattage) is explicitly deferred to a later issue,
+  since no structured per-product attribute data exists yet to validate
+  against (`Product.specifications` is free-text, not key/value data).
+
 ## Permissions
 
 Protected endpoints require authentication.
@@ -1041,3 +1104,16 @@ The rule-management endpoints (`keyword-rules`, `domain-rules`,
 model permissions through `ModelPermissionAccess`, so a role can be given
 control of one rule type without the others. Reading scans and findings
 requires authentication only. Nothing in this app is publicly readable.
+
+System Builder (`system_builder_api.Builder`/`BuilderStep`/
+`BuilderStepCategory`): `list`/`retrieve` on builders, the `steps` action,
+and the step product-listing endpoint are all public (`AllowAny`) - a
+guest can fully browse and configure a build with no account. Every write
+action on all three viewsets requires Django model permissions through
+`ModelPermissionAccess` (`add_builder`, `change_builderstep`,
+`delete_builderstepcategory`, etc.), and `reorder` on `BuilderStep`/
+`BuilderStepCategory` is mapped to the model's `change_*` codename rather
+than the `add_*` codename `ModelPermissionAccess` would otherwise infer
+from the action's `POST` method, via each ViewSet's `custom_permissions`.
+`BuilderStepCategoryViewSet` has no public action at all - customers never
+see raw category mappings, only the products a step resolves to.
