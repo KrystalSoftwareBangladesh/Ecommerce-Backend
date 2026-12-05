@@ -998,6 +998,12 @@ navigation/configuration layer, not a new product or order system:
   different branches of the tree, and the step's product list is the union
   of both (deduplicated). A category can be mapped to more than one step,
   and a (step, category) pair cannot be mapped twice while both are active.
+  A mapping can be deactivated and reactivated (`is_active` on `PATCH
+  /api/v1/system-builder/builder-step-categories/{id}/`, returned by the
+  list/detail responses; issue #611) without deleting it: an inactive
+  mapping contributes no products to the step and does not block deleting
+  the step, but it still occupies its (step, category) pair, so the same
+  category cannot be added to that step again until it is deleted.
   `POST /api/v1/system-builder/builder-step-categories/` creates either one
   mapping (`category`, a single id) or several at once (`categories`, a
   list of ids, sharing one `builder_step`/`include_descendants`) — exactly
