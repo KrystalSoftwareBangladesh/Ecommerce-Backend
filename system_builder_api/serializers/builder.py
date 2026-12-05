@@ -1,6 +1,8 @@
 # system_builder_api/serializers/builder.py
 from rest_framework import serializers
+from rest_framework.validators import UniqueValidator
 
+from EcommerceBackend.core.serializers.fields import LowercaseSlugField
 from system_builder_api.models import Builder
 
 
@@ -37,10 +39,12 @@ class BuilderDetailSerializer(serializers.ModelSerializer):
 
 
 class BuilderCreateSerializer(serializers.ModelSerializer):
-    slug = serializers.SlugField(
+    slug = LowercaseSlugField(
+        max_length=100,
         required=False,
         allow_blank=True,
         default=None,
+        validators=[UniqueValidator(queryset=Builder.objects.all())],
     )
 
     class Meta:
@@ -60,6 +64,13 @@ class BuilderCreateSerializer(serializers.ModelSerializer):
 
 
 class BuilderUpdateSerializer(serializers.ModelSerializer):
+    slug = LowercaseSlugField(
+        max_length=100,
+        required=False,
+        allow_blank=True,
+        validators=[UniqueValidator(queryset=Builder.objects.all())],
+    )
+
     class Meta:
         model = Builder
         fields = [
