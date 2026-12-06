@@ -1,6 +1,6 @@
 # Project Structure
 
-Mirrors the actual repository. Last verified 2026-11-24.
+Mirrors the actual repository. Last verified 2026-12-03.
 
 ```text
 Ecommerce-Backend/
@@ -61,7 +61,7 @@ Ecommerce-Backend/
 │       ├── models.py
 │       ├── pagination.py
 │       ├── permission.py
-│       └── serializers/fields.py    # AbsoluteImageField, AbsoluteFileField
+│       └── serializers/fields.py    # AbsoluteImageField, AbsoluteFileField, LowercaseSlugField
 │
 ├── blog_api/
 │   ├── models/{choices.py,blog_post.py,blog_tag.py}
@@ -330,6 +330,25 @@ Ecommerce-Backend/
 │   ├── admin.py
 │   └── tests.py
 │
+├── system_builder_api/                # PC/CC builder config + navigation (issue#604)
+│   ├── models/builder.py              # Builder, BuilderStepGroup, BuilderStep,
+│   │                                 # BuilderStepCategory
+│   ├── serializers/{builder.py,builder_step.py,builder_step_group.py,
+│   │        builder_step_category.py}
+│   ├── services/{builder.py,builder_step.py,builder_step_group.py,
+│   │        builder_step_category.py,
+│   │        product_listing.py}       # get_step_eligible_products
+│   ├── views/v1/{builder.py,builder_step.py,builder_step_group.py,
+│   │        builder_step_category.py,
+│   │        product_listing.py}       # BuilderStepProductListView (APIView)
+│   ├── urls/{__init__.py,v1.py}       # /api/v1/system-builder/builders,
+│   │                                 # builder-steps, builder-step-groups,
+│   │                                 # builder-step-categories,
+│   │                                 # builders/{slug}/steps/{step_slug}/products,
+│   │                                 # builders/{slug}/step-groups
+│   ├── admin.py
+│   └── tests.py
+│
 ├── scripts/                         # WooCommerce export, run outside Django
 │   ├── export_woocommerce_categories.py
 │   ├── export_woocommerce_products.py
@@ -361,6 +380,16 @@ omitted above for brevity.
 - `category_api/serializers/import.py` and `category_api/views/v1/import.py`
   are near-duplicates of the `category_import.py` modules. They are not
   imported by any `__init__.py` and not routed.
+- `product_api.services.get_storefront_product_queryset(user=...)` is the
+  single storefront-visible Product queryset (annotations +
+  prefetches `ProductListSerializer`/`ProductDetailSerializer` rely on).
+  `ProductViewSet.get_queryset()` and
+  `system_builder_api.services.get_step_eligible_products()` both call it;
+  do not rebuild the same annotation set a third time elsewhere.
+- `category_api.services.delete_category()` also blocks deleting a category
+  still mapped to an active `system_builder_api.BuilderStepCategory`
+  (imported locally inside the function to avoid a circular import, since
+  `system_builder_api.models` imports `category_api.models.Category`).
 
 ## Rule
 

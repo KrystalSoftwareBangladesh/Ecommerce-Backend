@@ -30,6 +30,7 @@ repository. Business rules that govern these entities are in
 | `blog_api` | Editorial content: posts with their publication lifecycle, blog tags, SEO metadata | `BlogPost`, `BlogTag` |
 | `email_api` | Transactional email delivery and its log, email verification, internal order notification recipients | `EmailLog`, `EmailVerification`, `OrderNotificationRecipient` |
 | `cms_api` | Wagtail CMS: pages and global sections with draft/publish lifecycle, revisions and rollback (issue #463) | `CmsPage`, `CmsPageSection`, `CmsSection` |
+| `system_builder_api` | PC/CC system builder configuration: named builders, their ordered steps, and each step's mapping onto existing `category_api` categories (issue #604) | `Builder`, `BuilderStepGroup`, `BuilderStep`, `BuilderStepCategory` |
 
 There is **no `Order` model** — a completed customer purchase is a `Sale`.
 There is **no standalone SEO model**: blog SEO fields live on `BlogPost`
@@ -111,6 +112,16 @@ carries the identifier from the system the content was migrated from and is
 never client input. `view_count` on `BlogPost` is a lifetime view counter
 incremented on every post-detail read, kept for future popular-post,
 -category and -tag ranking.
+
+**Note on System Builder:** `Builder 1──* BuilderStep 1──* BuilderStepCategory
+*──> Category` (`PROTECT` - a category in use by an active mapping cannot be
+deleted). A builder also has ordered `BuilderStepGroup`s; `BuilderStep.group`
+is an optional `SET_NULL` FK to a group of the same builder (issue #613).
+`system_builder_api` holds no FK to `Product` anywhere; a step's
+eligible products are resolved at request time from its mapped categories,
+never stored. There is no `ProductAttribute`/compatibility model yet -
+`Product.specifications` remains free text, not structured data (see
+[business-rules.md](business-rules.md#system-builder)).
 
 **Note on scan targets:** `ContentScan` does not use a foreign key to the
 object it scanned. It records `content_type` (a `ScanContentType` choice)
