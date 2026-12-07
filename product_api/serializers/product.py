@@ -8,12 +8,17 @@ from rest_framework import serializers
 from category_api.models import Category
 from origin_api.models import Origin
 from product_api.models import (
-    Product, ProductPriceHistory, ProductVariant, Brand,
+    Product, ProductPriceHistory, ProductVariant, Brand, AttributeValue,
 )
 from category_api.serializers import CategorySummarySerializer
 from product_api.serializers.product_image import ProductDefaultImageSerializer
 from product_api.serializers.brand import BrandSummarySerializer
 from origin_api.serializers import OriginSummarySerializer
+from product_api.serializers.attribute import ProductAttributeSerializer
+from product_api.services.attribute import (
+    get_product_attributes,
+    set_product_attribute_values,
+)
 
 
 class ProductVariantSerializer(serializers.ModelSerializer):
@@ -84,6 +89,7 @@ class ProductDetailSerializer(serializers.ModelSerializer):
     price_histories = ProductPriceHistorySerializer(many=True, read_only=True)
     wishlist = serializers.BooleanField(read_only=True)
     in_cart = serializers.BooleanField(read_only=True)
+    attributes = serializers.SerializerMethodField()
 
     class Meta:
         model = Product
@@ -95,6 +101,10 @@ class ProductDetailSerializer(serializers.ModelSerializer):
             'wishlist',
             'in_cart',
         ]
+
+    @extend_schema_field(ProductAttributeSerializer(many=True))
+    def get_attributes(self, obj):
+        return get_product_attributes(obj)
 
 
 class ProductWriteSerializer(serializers.ModelSerializer):
@@ -120,13 +130,23 @@ class ProductWriteSerializer(serializers.ModelSerializer):
         required=False,
         allow_null=True,
     )
+    attribute_value_ids = serializers.PrimaryKeyRelatedField(
+        queryset=AttributeValue.objects.filter(
+            deleted_at__isnull=True,
+            attribute__deleted_at__isnull=True,
+        ),
+        many=True,
+        required=False,
+        write_only=True,
+        help_text="Replaces the product's attribute values when given.",
+    )
 
     class Meta:
         model = Product
         fields = [
             'id', 'name', 'description', 'short_description',
             'specifications', 'categories', 'origin',
-            'current_selling_price', 'brand',
+            'current_selling_price', 'brand', 'attribute_value_ids',
         ]
         extra_kwargs = {
             'id': {'read_only': True}
@@ -151,6 +171,7 @@ class ProductWriteSerializer(serializers.ModelSerializer):
             representation['variants'] = ProductVariantSerializer(
                 active_variants, many=True
             ).data
+            representation['attributes'] = get_product_attributes(instance)
 
         return representation
 
@@ -198,10 +219,16 @@ class ProductCreateSerializer(ProductWriteSerializer):
     def create(self, validated_data):
         variants_data = validated_data.pop('variants', [])
         categories = validated_data.pop('categories', [])
+        attribute_values = validated_data.pop('attribute_value_ids', None)
         product = Product.objects.create(**validated_data)
 
         if categories:
             product.categories.set(categories)
+
+        if attribute_values:
+            set_product_attribute_values(
+                product=product, attribute_values=attribute_values,
+            )
 
         ProductPriceHistory.objects.create(
             product=product,
@@ -249,10 +276,16 @@ class ProductUpdateSerializer(ProductWriteSerializer):
     def update(self, instance, validated_data):
         old_price = instance.current_selling_price
         categories = validated_data.pop('categories', None)
+        attribute_values = validated_data.pop('attribute_value_ids', None)
         instance = super().update(instance, validated_data)
 
         if categories is not None:
             instance.categories.set(categories)
+
+        if attribute_values is not None:
+            set_product_attribute_values(
+                product=instance, attribute_values=attribute_values,
+            )
 
         new_price = instance.current_selling_price
         if old_price != new_price:

@@ -41,6 +41,18 @@ from .product_image import (
 )
 
 
+from .attribute import (
+    AttributeListSerializer,
+    AttributeDetailSerializer,
+    AttributeCreateUpdateSerializer,
+    AttributeValueListSerializer,
+    AttributeValueDetailSerializer,
+    AttributeValueCreateSerializer,
+    AttributeValueUpdateSerializer,
+    ProductAttributeSerializer,
+    AttributeFacetSerializer,
+)
+
 __all__ = [
     "ProductPriceHistorySerializer",
     "ProductListSerializer",
@@ -76,4 +88,13 @@ __all__ = [
     "ProductImageResolutionRecalcStatusSerializer",
     "BulkProductImageOptimizationRunSerializer",
     "BulkProductImageOptimizationStatusSerializer",
+    "AttributeListSerializer",
+    "AttributeDetailSerializer",
+    "AttributeCreateUpdateSerializer",
+    "AttributeValueListSerializer",
+    "AttributeValueDetailSerializer",
+    "AttributeValueCreateSerializer",
+    "AttributeValueUpdateSerializer",
+    "ProductAttributeSerializer",
+    "AttributeFacetSerializer",
 ]
