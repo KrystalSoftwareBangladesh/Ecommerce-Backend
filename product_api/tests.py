@@ -1,8 +1,11 @@
-from io import BytesIO
+import os
+import tempfile
+from io import BytesIO, StringIO
 from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Permission
+from django.core.management import call_command
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import TestCase
 from PIL import Image as PilImage
@@ -31,6 +34,10 @@ from product_api.services import (
     upload_product_image,
     delete_attribute,
     get_or_create_attribute_value,
+)
+from product_api.services.attribute_import import (
+    extract_short_description_pairs,
+    skip_reason,
 )
 from product_api.tasks import (
     optimize_product_image_task,
@@ -1794,3 +1801,133 @@ class ProductAttributeFilterTests(TestCase):
         )
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
 
+
+
+class ShortDescriptionParserTests(TestCase):
+    def test_extracts_key_value_list_items(self):
+        html = (
+            '<ul><li><strong>RAM:</strong> 8GB&nbsp;DDR4</li>'
+            '<li>No colon here</li>'
+            '<li>Storage: 512GB SSD, Bus: PCIe</li>'
+            '<li>Empty:</li></ul>'
+        )
+        self.assertEqual(
+            extract_short_description_pairs(html),
+            [('RAM', '8GB DDR4'), ('Storage', '512GB SSD, Bus: PCIe')],
+        )
+
+    def test_skip_rules(self):
+        self.assertEqual(skip_reason('Model', 'X1'), 'skipped_key')
+        self.assertEqual(skip_reason('Regular Price', '100'), 'skipped_key')
+        self.assertEqual(skip_reason('Brand', 'Acme'), 'skipped_key')
+        self.assertEqual(skip_reason('Capacity', 'N/A'), 'empty_value')
+        self.assertEqual(skip_reason('21', '9'), 'invalid_key')
+        self.assertEqual(
+            skip_reason('Max Discharge Current for five seconds', '3A'),
+            'long_key',
+        )
+        self.assertEqual(skip_reason('Capacity', 'x' * 256), 'long_value')
+        self.assertIsNone(skip_reason('Capacity', '1TB'))
+
+
+class ImportShortDescriptionAttributesCommandTests(TestCase):
+    def setUp(self):
+        self.laptop = Product.objects.create(
+            name='Laptop', current_selling_price='10.00', slug='laptop',
+            short_description=(
+                '<ul><li>Ram: 8GB</li><li>Model: L1</li>'
+                '<li>Display: IPS</li></ul>'
+            ),
+        )
+        self.other = Product.objects.create(
+            name='Other', current_selling_price='10.00', slug='other',
+            short_description='<ul><li>RAM: 8 gb</li></ul>',
+        )
+        self.plain = Product.objects.create(
+            name='Plain', current_selling_price='10.00', slug='plain',
+            short_description='<p>No bullets</p>',
+        )
+
+    def _run(self, *args):
+        out = StringIO()
+        call_command(
+            'import_short_description_attributes', *args, stdout=out,
+        )
+        return out.getvalue()
+
+    def _value_names(self, product):
+        return sorted(
+            (link.value.attribute.name, link.value.value)
+            for link in ProductAttributeValue.objects.filter(product=product)
+        )
+
+    def test_dry_run_writes_nothing(self):
+        output = self._run('--dry-run')
+        self.assertIn('DRY RUN', output)
+        self.assertIn('Would create attributes: 2', output)
+        self.assertFalse(Attribute.objects.exists())
+        self.assertFalse(ProductAttributeValue.objects.exists())
+
+    def test_imports_spec_only_attributes_and_merges_variants(self):
+        self._run()
+        ram = Attribute.objects.get(slug='ram')
+        self.assertEqual(ram.name, 'RAM')
+        self.assertFalse(ram.is_filterable)
+        self.assertEqual(ram.values.count(), 1)
+        self.assertEqual(
+            self._value_names(self.laptop),
+            [('Display', 'IPS'), ('RAM', '8GB')],
+        )
+        self.assertEqual(self._value_names(self.other), [('RAM', '8GB')])
+        self.assertFalse(Attribute.objects.filter(name='Model').exists())
+        self.laptop.refresh_from_db()
+        self.assertIn('Model: L1', self.laptop.short_description)
+
+    def test_rerun_is_idempotent_and_keeps_existing_values(self):
+        colour = Attribute.objects.create(name='Colour')
+        black, _ = get_or_create_attribute_value(
+            attribute=colour, value='Black',
+        )
+        ProductAttributeValue.objects.create(product=self.laptop, value=black)
+
+        self._run()
+        first = ProductAttributeValue.objects.count()
+        output = self._run()
+
+        self.assertEqual(ProductAttributeValue.objects.count(), first)
+        self.assertIn('Created product links: 0', output)
+        self.assertIn(('Colour', 'Black'), self._value_names(self.laptop))
+
+    def test_existing_attribute_is_reused_by_name(self):
+        existing = Attribute.objects.create(name='ram', is_filterable=True)
+        self._run()
+        self.assertEqual(Attribute.objects.filter(slug='ram').count(), 1)
+        existing.refresh_from_db()
+        self.assertTrue(existing.is_filterable)
+        self.assertEqual(existing.values.count(), 1)
+
+    def test_min_products_and_report(self):
+        report = self._tmp_report()
+        self._run('--min-products', '2', '--report', report)
+        self.assertEqual(
+            list(Attribute.objects.values_list('name', flat=True)), ['RAM'],
+        )
+        with open(report, encoding='utf-8') as fp:
+            content = fp.read()
+        self.assertIn('RAM,yes,2,1', content)
+        self.assertIn('Display,no,1,1', content)
+
+    def test_category_scope(self):
+        category = Category.objects.create(name='Phones', slug='phones')
+        self.other.categories.add(category)
+        self._run('--category', str(category.pk))
+        self.assertFalse(
+            ProductAttributeValue.objects.filter(product=self.laptop).exists()
+        )
+        self.assertEqual(self._value_names(self.other), [('RAM', '8 gb')])
+
+    def _tmp_report(self):
+        handle, path = tempfile.mkstemp(suffix='.csv')
+        os.close(handle)
+        self.addCleanup(os.remove, path)
+        return path
