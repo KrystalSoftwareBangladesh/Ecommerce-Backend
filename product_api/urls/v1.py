@@ -17,6 +17,12 @@ router.register(
     v1.ProductImageViewSet,
     basename='product-image',
 )
+router.register(r'attributes', v1.AttributeViewSet, basename='attribute')
+router.register(
+    r'attribute-values',
+    v1.AttributeValueViewSet,
+    basename='attribute-value',
+)
 # router.register(r'inventory-movements', InventoryMovementViewSet,
 #                 basename='inventory-movement')
 

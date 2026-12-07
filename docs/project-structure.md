@@ -238,10 +238,11 @@ Ecommerce-Backend/
 │   └── admin.py                     # no tests.py
 │
 ├── product_api/
-│   ├── models/{product.py,product_image.py,brand.py}
-│   ├── serializers/{product.py,product_image.py,brand.py}
-│   ├── services/{product.py,brand.py}
-│   ├── views/v1/{product.py,product_image.py,brand.py}
+│   ├── models/{product.py,product_image.py,brand.py,attribute.py}
+│   ├── serializers/{product.py,product_image.py,brand.py,attribute.py}
+│   ├── services/{product.py,brand.py,attribute.py}
+│   ├── views/v1/{product.py,product_image.py,brand.py,attribute.py}
+│   ├── filters.py                   # ProductAttributeFilterBackend (attr_*)
 │   ├── management/commands/{import_products.py,import_product_categories.py}
 │   ├── urls/{__init__.py,v1.py}
 │   ├── tasks.py                     # Celery batch image-resolution recalc

@@ -29,7 +29,10 @@ from product_api.services import (
     soft_delete_product,
     get_top_selling_products,
     get_storefront_product_queryset,
+    get_attribute_facets,
+    parse_attribute_selections,
 )
+from product_api.filters import ProductAttributeFilterBackend
 from product_api.serializers import (
     ProductListSerializer,
     ProductDetailSerializer,
@@ -43,6 +46,7 @@ from product_api.serializers import (
     TopSellingProductsQuerySerializer,
     ProductCategoriesQuerySerializer,
     ProductCategoriesReportSerializer,
+    AttributeFacetSerializer,
 )
 from review_api.serializers import (
     ReviewListSerializer,
@@ -130,11 +134,12 @@ class ProductViewSet(PublicReadPermissionMixin, viewsets.ModelViewSet):
     permission_classes = [IsAuthenticated]
     public_actions = PublicReadPermissionMixin.public_actions + [
         "product_variants", "product_images", "product_reviews",
-        "product_review_summary", "categories",
+        "product_review_summary", "categories", "attribute_facets",
     ]
     filter_backends = [
         DjangoFilterBackend,
         filters.SearchFilter,
+        ProductAttributeFilterBackend,
         ProductOrderingFilter,
     ]
     filterset_class = ProductFilter
@@ -429,6 +434,48 @@ class ProductViewSet(PublicReadPermissionMixin, viewsets.ModelViewSet):
             'data': data,
         })
         return Response(serializer.data)
+
+    @extend_schema(
+        summary="Product attribute facets",
+        description=(
+            "Filterable attributes and their values for the products "
+            "matching the same `categories`, `brands`, `search` and "
+            "`attr_<attribute-slug>=<value-slug>,...` query as the "
+            "product list, with the number of products each value "
+            "matches. Counts are disjunctive: an attribute's own "
+            "selection is ignored when counting that attribute. "
+            "Selected values are always returned (`selected: true`), "
+            "even with a count of 0."
+        ),
+        parameters=[
+            OpenApiParameter(
+                name="attr_<attribute-slug>",
+                type=str,
+                required=False,
+                description=(
+                    "Comma-separated value slugs of one attribute, "
+                    "e.g. attr_ram-type=ddr4,ddr5."
+                ),
+            ),
+        ],
+        responses={200: AttributeFacetSerializer(many=True)},
+    )
+    @action(
+        detail=False,
+        methods=['get'],
+        url_path='attribute-facets',
+        filter_backends=[DjangoFilterBackend, filters.SearchFilter],
+        pagination_class=None,
+    )
+    def attribute_facets(self, request):
+        products = self.filter_queryset(
+            Product.objects.filter(is_active=True)
+        )
+        facets = get_attribute_facets(
+            product_queryset=products,
+            selections=parse_attribute_selections(request.query_params),
+        )
+        return Response(AttributeFacetSerializer(facets, many=True).data)
 
 
 class VariantFilter(django_filters.FilterSet):

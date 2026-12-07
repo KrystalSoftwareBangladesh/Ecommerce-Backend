@@ -30,6 +30,17 @@ from .product_image import (
     soft_delete_product_image,
     bulk_upload_product_images,
 )
+from .attribute import (
+    ATTRIBUTE_QUERY_PREFIX,
+    get_or_create_attribute_value,
+    delete_attribute_value,
+    delete_attribute,
+    set_product_attribute_values,
+    parse_attribute_selections,
+    filter_products_by_attributes,
+    get_attribute_facets,
+    get_product_attributes,
+)
 
 
 __all__ = [
@@ -60,4 +71,13 @@ __all__ = [
     'record_product_image_optimize_result',
     'get_product_image_optimize_run',
     'RECALC_BATCH_SIZE',
+    'ATTRIBUTE_QUERY_PREFIX',
+    'get_or_create_attribute_value',
+    'delete_attribute_value',
+    'delete_attribute',
+    'set_product_attribute_values',
+    'parse_attribute_selections',
+    'filter_products_by_attributes',
+    'get_attribute_facets',
+    'get_product_attributes',
 ]

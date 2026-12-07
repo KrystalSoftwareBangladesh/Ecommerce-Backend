@@ -13,7 +13,7 @@ repository. Business rules that govern these entities are in
 | `user_api` | Accounts, authentication, roles (Django `Group`s), permissions | `User` |
 | `customer_api` | Customer profile attached to a user account, saved billing/shipping addresses | `CustomerProfile`, `CustomerAddress` |
 | `category_api` | Hierarchical product categorisation, storefront menu, bulk import | `Category` |
-| `product_api` | Catalogue: products, variants, price history, brands, images | `Product`, `ProductVariant`, `ProductPriceHistory`, `Brand`, `ProductImage` |
+| `product_api` | Catalogue: products, variants, price history, brands, images, structured attributes | `Product`, `ProductVariant`, `ProductPriceHistory`, `Brand`, `ProductImage`, `Attribute`, `AttributeValue`, `ProductAttributeValue` |
 | `origin_api` | Hierarchical country/region of origin | `Origin` |
 | `supplier_api` | Suppliers and their category coverage | `Supplier` |
 | `inventory_api` | Auditable stock movement ledger | `InventoryMovement` |
@@ -54,6 +54,7 @@ Product   ──> Origin            (FK, nullable)
 Product 1──* ProductVariant     (sku; a product with none gets a default `P-<id>` variant at its first storefront sale)
 Product 1──* ProductImage       (stores width/height resolution, set at write time)
 Product 1──* ProductPriceHistory
+Product 1──* ProductAttributeValue *──1 AttributeValue *──1 Attribute
 
 Brand                            (standalone — no FK to Product; see note)
 
@@ -119,9 +120,18 @@ deleted). A builder also has ordered `BuilderStepGroup`s; `BuilderStep.group`
 is an optional `SET_NULL` FK to a group of the same builder (issue #613).
 `system_builder_api` holds no FK to `Product` anywhere; a step's
 eligible products are resolved at request time from its mapped categories,
-never stored. There is no `ProductAttribute`/compatibility model yet -
-`Product.specifications` remains free text, not structured data (see
+never stored. Products can carry structured attributes
+(`Attribute`/`AttributeValue`, issue #615), but no builder compatibility
+rule uses them yet (see
 [business-rules.md](business-rules.md#system-builder)).
+
+**Note on product attributes:** `Attribute` (e.g. "RAM Type") `1──*`
+`AttributeValue` (e.g. "DDR5"); `ProductAttributeValue` links a product to a
+value (unique per product + value, indexed on value + product for filtering).
+Values are shared by every product that has them, so a storefront filter
+lists each value once. There is no attribute-to-category mapping: a
+category's filters are derived from the attributes its products carry. See
+[business-rules.md](business-rules.md#product-attributes).
 
 **Note on scan targets:** `ContentScan` does not use a foreign key to the
 object it scanned. It records `content_type` (a `ScanContentType` choice)
