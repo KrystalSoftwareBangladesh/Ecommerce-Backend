@@ -91,6 +91,18 @@ def attribute_key(name):
     return normalize_attribute_value(name)
 
 
+def canonical_attribute_key(name):
+    """
+    Key of the attribute a raw key belongs to, after aliases: "Dimension"
+    and "Dimensions" both resolve to the key of "Dimensions", so they share
+    one attribute instead of two attributes with the same name.
+    """
+    norm_key = attribute_key(name)
+    if norm_key in KEY_ALIASES:
+        return attribute_key(KEY_ALIASES[norm_key])
+    return norm_key
+
+
 def extract_short_description_pairs(short_description):
     """
     ``(key, value)`` pairs from the ``<li>Key: Value</li>`` items of
@@ -128,8 +140,10 @@ def skip_reason(key, value):
 
 def choose_attribute_name(norm_key, spellings):
     """Alias name, else the most common spelling (first letter upper)."""
-    if norm_key in KEY_ALIASES:
-        return KEY_ALIASES[norm_key]
+    for spelling in spellings:
+        alias = KEY_ALIASES.get(attribute_key(spelling))
+        if alias is not None:
+            return alias
     name = spellings.most_common(1)[0][0]
     return name[:1].upper() + name[1:]
 
@@ -170,7 +184,7 @@ class ShortDescriptionAttributeImport:
                 self.skipped[reason] += 1
                 self.skipped_keys[reason][key] += 1
                 continue
-            norm_key = attribute_key(key)
+            norm_key = canonical_attribute_key(key)
             marker = (norm_key, normalize_attribute_value(value))
             if marker in seen:
                 continue
@@ -216,6 +230,14 @@ class ShortDescriptionAttributeImport:
         attribute = self._attributes.get(norm_key)
         if attribute is not None:
             return attribute
+        if not self.dry_run:
+            # Backstop for the case-insensitive unique name constraint.
+            attribute = Attribute.objects.filter(
+                name__iexact=name, deleted_at__isnull=True
+            ).first()
+            if attribute is not None:
+                self._attributes[norm_key] = attribute
+                return attribute
         self.stats["attributes_created"] += 1
         if self.dry_run:
             attribute = Attribute(name=name, is_filterable=False)

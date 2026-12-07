@@ -1917,6 +1917,27 @@ class ImportShortDescriptionAttributesCommandTests(TestCase):
         self.assertIn('RAM,yes,2,1', content)
         self.assertIn('Display,no,1,1', content)
 
+    def test_alias_variants_share_one_attribute(self):
+        self.other.short_description = (
+            '<ul><li>Dimension: 10cm</li><li>Colours: Red</li></ul>'
+        )
+        self.other.save()
+        self.plain.short_description = (
+            '<ul><li>Dimensions: 20cm</li><li>Color: Blue</li></ul>'
+        )
+        self.plain.save()
+
+        self._run()
+
+        self.assertEqual(
+            Attribute.objects.filter(name__iexact='dimensions').count(), 1,
+        )
+        self.assertEqual(Attribute.objects.get(name='Color').values.count(), 2)
+        self.assertEqual(
+            self._value_names(self.plain),
+            [('Color', 'Blue'), ('Dimensions', '20cm')],
+        )
+
     def test_category_scope(self):
         category = Category.objects.create(name='Phones', slug='phones')
         self.other.categories.add(category)
