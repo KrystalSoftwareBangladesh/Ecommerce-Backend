@@ -57,6 +57,55 @@ Brand represents a product manufacturer or brand name.
 - Search available by name and description
 - Publicly readable, authenticated create/update/delete
 
+### Product attributes
+
+Structured, filterable product properties (issue #615). Generic for every
+storefront: no attribute or value is seeded.
+
+- An `Attribute` (e.g. "RAM Type") has a `name` (unique among active
+  attributes, case-insensitive), a `slug` generated from the name on create
+  and **never changed** (filter URLs stay stable), an optional `group`
+  (specification section, e.g. "Memory"), `unit`, `is_filterable` and
+  `display_order`.
+- An `AttributeValue` belongs to one attribute. Two values of the same
+  attribute are the same value when they match **ignoring case, spaces,
+  hyphens and underscores** ("16GB" = "16 gb" = "16-GB"); other punctuation
+  counts ("1.5TB" is not "15TB"). The same text under another attribute is a
+  separate value. Its `slug` is generated on create and never changed;
+  `numeric_value` is always derived from the value's leading number
+  ("3200MHz" -> 3200) and used for natural ordering.
+- `POST /api/v1/attribute-values/` is get-or-create: a matching active value
+  is returned with 200 instead of creating a duplicate (201 when created).
+  Renaming a value onto another existing value is rejected (400).
+- Deleting a value, or an attribute, is **blocked (400) while an active
+  product uses it**; links held only by inactive products are removed and
+  the value/attribute is soft-deleted.
+- A product's values are set with `attribute_value_ids` on product
+  create/update, which **replaces** the whole set; omitting the field leaves
+  it unchanged. Product detail returns `attributes`, grouped per attribute in
+  display order.
+- Admin endpoints (`/attributes/`, `/attribute-values/`) are guarded by
+  Django model permissions (`view_`/`add_`/`change_`/`delete_attribute` and
+  `..._attributevalue`).
+
+#### Filtering and facets
+
+- `GET /api/v1/products/?attr_<attribute-slug>=<value-slug>,<value-slug>`:
+  values of one attribute are **OR**, different attributes are **AND**. An
+  unknown attribute or value matches no product.
+- `GET /api/v1/products/attribute-facets/` (public, unpaginated) takes the
+  same `categories`, `brands`, `search` and `attr_*` parameters as the list,
+  so its counts always describe the list's own scope. It returns filterable
+  attributes (`is_filterable=True`) and their values with the number of
+  matching active products.
+- Counts are **disjunctive**: when counting one attribute, that attribute's
+  own selection is ignored and every other selection applies, so an
+  unselected value of a selected attribute still shows what picking it would
+  add. A selected value is always returned (`selected: true`), even with a
+  count of 0, so it can be cleared.
+- A category's filters are derived from its products' attributes; there is no
+  per-category attribute configuration.
+
 ---
 
 ## Authentication
