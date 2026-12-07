@@ -208,6 +208,16 @@ Import and map brand metadata
 ```bash
 python manage.py import_brand_metadata resources/brand_metadata.json
 ```
+Import product attributes from the `Key: Value` bullets of `short_description` (run after products are imported). Preview first; the CSV lists each attribute with its products, values and samples:
+```bash
+python manage.py import_short_description_attributes --dry-run \
+    --report attributes_report.csv
+```
+Then import:
+```bash
+python manage.py import_short_description_attributes
+```
+Safe to re-run: it only adds missing values and never changes `short_description`. Attributes are created as specification-only; turn on the storefront filters you want in the admin. Optional: `--category <id>`, `--limit <n>`, `--min-products <n>` (skip keys used by fewer than N products).
 Export customer addresses
 ```bash
 python scripts/export_woocommerce_customer_addresses.py

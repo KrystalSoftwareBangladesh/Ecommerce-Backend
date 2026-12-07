@@ -240,10 +240,11 @@ Ecommerce-Backend/
 ├── product_api/
 │   ├── models/{product.py,product_image.py,brand.py,attribute.py}
 │   ├── serializers/{product.py,product_image.py,brand.py,attribute.py}
-│   ├── services/{product.py,brand.py,attribute.py}
+│   ├── services/{product.py,brand.py,attribute.py,attribute_import.py}
 │   ├── views/v1/{product.py,product_image.py,brand.py,attribute.py}
 │   ├── filters.py                   # ProductAttributeFilterBackend (attr_*)
-│   ├── management/commands/{import_products.py,import_product_categories.py}
+│   ├── management/commands/{import_products.py,import_product_categories.py,
+│   │                    import_short_description_attributes.py}
 │   ├── urls/{__init__.py,v1.py}
 │   ├── tasks.py                     # Celery batch image-resolution recalc
 │   ├── admin.py

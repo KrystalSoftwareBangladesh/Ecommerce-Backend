@@ -106,6 +106,33 @@ storefront: no attribute or value is seeded.
 - A category's filters are derived from its products' attributes; there is no
   per-category attribute configuration.
 
+#### Importing from `short_description`
+
+`python manage.py import_short_description_attributes` turns the
+`<li>Key: Value</li>` bullets of legacy `short_description` HTML into
+attributes (service `product_api/services/attribute_import.py`).
+
+- **Additive and idempotent**: it adds only values a product does not have,
+  never removes one, and a re-run changes nothing. `short_description` is
+  never modified.
+- Attributes it creates are **specification-only** (`is_filterable=False`);
+  an admin decides later which become storefront filters. An existing
+  attribute with the same name (ignoring case, spaces, hyphens, underscores)
+  is reused and keeps its settings.
+- Key spelling variants merge into one attribute through `KEY_ALIASES`
+  (`Ram` and `RAM` → `RAM`); otherwise the most common spelling is used.
+- Never imported: keys that duplicate a product field or are commerce data
+  owned elsewhere (`Model`, `MPN`, `Brand`, `SKU`, prices, stock), empty or
+  `N/A` values, keys over 40 characters or 5 words, values over 255
+  characters.
+- Values are imported as written; a value holding several facts
+  (`IPS, 75Hz, 5ms`) stays one value. Splitting such values into separate
+  filterable attributes is a later, per-category step.
+- Options: `--dry-run` (write nothing), `--report <csv>` (one row per
+  attribute: imported, products, distinct values, key spellings, samples),
+  `--category <id>`, `--limit <n>`, `--min-products <n>` (skip keys used by
+  fewer than N products; default 1, every key).
+
 ---
 
 ## Authentication
