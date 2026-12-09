@@ -166,8 +166,9 @@ attributes (service `product_api/services/attribute_import.py`).
   requires `approve_review`; `POST .../{id}/reject/` requires
   `reject_review`. A rejected review frees the customer to review again,
   so it cannot be approved while that customer has another non-rejected
-  review of the product (`400`). There is no delete action in the admin
-  panel.
+  review of the product (`400`). There is no update or delete action in
+  the admin panel: `PUT`/`PATCH`/`DELETE` on `/api/v1/reviews/{id}/` are
+  `405`, for every role.
 
 ---
 
@@ -1269,3 +1270,26 @@ than the `add_*` codename `ModelPermissionAccess` would otherwise infer
 from the action's `POST` method, via each ViewSet's `custom_permissions`.
 `BuilderStepCategoryViewSet` has no public action at all - customers never
 see raw category mappings, only the products a step resolves to.
+
+Back-office endpoints that previously fell back to plain `IsAuthenticated`
+(issue #626) now require Django model permissions through
+`ModelPermissionAccess`, the same as the apps above, so a self-registered
+CUSTOMER account - which is authenticated but holds no model permissions -
+cannot reach them:
+
+- `sale_api.Sale`: every `SaleViewSet` action requires the matching
+  `view_sale`/`add_sale`/`change_sale`/`delete_sale`, except
+  `mark_cod_paid` (`collect_sale_payment`, unchanged) and the public
+  `track/{invoice_number}/` lookup.
+- `product_api.Product`: `list`/`retrieve` and the review/variant/category
+  sub-resources stay exactly as they were (public or customer-facing);
+  only `create`/`update`/`partial_update`/`destroy` now require
+  `add_product`/`change_product`/`delete_product`.
+- `product_api.ProductVariant`, `supplier_api.Supplier`,
+  `account_api.ChartOfAccount`, `inventory_api.InventoryMovement`,
+  `shipping_api.ShippingMethod`, `shipping_api.ShippingRate`: fully staff
+  endpoints, every action gated by the matching model permission.
+- `shipping_api.ShippingZone`: `list`/`retrieve`/`create`/`update`/
+  `partial_update`/`destroy` require the matching model permission;
+  `available` (the checkout zone picker) stays `IsAuthenticated` only, as
+  any customer must be able to call it.
