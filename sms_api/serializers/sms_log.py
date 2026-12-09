@@ -1,0 +1,70 @@
+# sms_api/serializers/sms_log.py
+from django.conf import settings
+
+from rest_framework import serializers
+
+from EcommerceBackend.core.serializers.fields import PhoneField
+
+from sms_api.models import SmsLog
+
+
+MAX_TEST_MESSAGE_LENGTH = 480
+
+
+class SmsLogSerializer(serializers.ModelSerializer):
+    status_label = serializers.CharField(
+        source="get_status_display",
+        read_only=True,
+    )
+    created_by_name = serializers.CharField(
+        source="created_by.full_name",
+        read_only=True,
+        default=None,
+    )
+
+    class Meta:
+        model = SmsLog
+        fields = [
+            "id",
+            "sms_type",
+            "status",
+            "status_label",
+            "recipient",
+            "message",
+            "provider",
+            "provider_message_id",
+            "provider_status",
+            "provider_response",
+            "delivery_report",
+            "delivery_checked_at",
+            "error_message",
+            "sent_at",
+            "related_user",
+            "created_by",
+            "created_by_name",
+            "created_at",
+            "updated_at",
+        ]
+        read_only_fields = fields
+
+
+class SendTestSmsSerializer(serializers.Serializer):
+    phone = PhoneField()
+    message = serializers.CharField(
+        required=False,
+        max_length=MAX_TEST_MESSAGE_LENGTH,
+        help_text="Defaults to a short test message.",
+    )
+
+    def validate_message(self, value):
+        value = value.strip()
+        if not value:
+            raise serializers.ValidationError("A message is required.")
+        return value
+
+    def validate(self, attrs):
+        attrs.setdefault(
+            "message",
+            f"Test message from {settings.PROJECT_NAME}.",
+        )
+        return attrs
