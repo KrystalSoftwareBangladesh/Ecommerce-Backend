@@ -1,5 +1,4 @@
 # product_question_api/services/product_question.py
-import re
 import uuid
 
 from django.db import IntegrityError, transaction
@@ -7,6 +6,12 @@ from django.db.models import Q
 from django.utils import timezone
 
 from rest_framework import exceptions
+
+from EcommerceBackend.core.phone import (
+    INVALID_PHONE_MESSAGE,
+    is_valid_phone,
+    normalize_phone as core_normalize_phone,
+)
 
 from customer_api.models import CustomerProfile
 from user_api.models import User
@@ -18,12 +23,6 @@ from product_question_api.models import (
 )
 
 
-PHONE_SEPARATORS = re.compile(r"[\s\-().]")
-PHONE_PATTERN = re.compile(r"^\+?\d{7,15}$")
-INVALID_PHONE_MESSAGE = (
-    "Enter a valid phone number: 7 to 15 digits, optionally starting "
-    "with +."
-)
 CONTACT_REQUIRED_MESSAGE = "Enter an email address or a phone number."
 ANSWER_REQUIRED_MESSAGE = "Answer the question before publishing it."
 
@@ -34,10 +33,10 @@ def normalize_phone(value):
     optional leading `+` kept. Raise `ValidationError` when the result
     is not 7-15 digits. A blank value returns "".
     """
-    phone = PHONE_SEPARATORS.sub("", (value or "").strip())
+    phone = core_normalize_phone(value)
     if not phone:
         return ""
-    if not PHONE_PATTERN.match(phone):
+    if not is_valid_phone(phone):
         raise exceptions.ValidationError({"phone": [INVALID_PHONE_MESSAGE]})
     return phone
 

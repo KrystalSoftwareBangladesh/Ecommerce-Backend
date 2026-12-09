@@ -320,6 +320,31 @@ class AddressValidationTest(
         )
 
 
+class AddressPhoneValidationTest(
+    CheckoutValidateTestBase
+):
+    """A storefront order needs a phone (issue #630)."""
+
+    def test_address_without_phone_is_refused(self):
+        self.address.phone = ""
+        self.address.save()
+        response = self.client.post(
+            self.url, self._payload(), format="json"
+        )
+        self.assertFalse(response.data["is_valid"])
+        self.assertIn(
+            "phone number", response.data["errors"][0]
+        )
+
+    def test_address_with_invalid_phone_is_refused(self):
+        self.address.phone = "call me"
+        self.address.save()
+        response = self.client.post(
+            self.url, self._payload(), format="json"
+        )
+        self.assertFalse(response.data["is_valid"])
+
+
 class ShippingZoneValidationTest(
     CheckoutValidateTestBase
 ):
@@ -1766,6 +1791,45 @@ class StorefrontOrderAPITest(OrderCreationTestBase):
                 "name": self.method.name,
                 "code": self.method.code,
             },
+        )
+
+    def test_confirm_refuses_address_without_phone(self):
+        from sale_api.models import Sale
+
+        self.address.phone = ""
+        self.address.save()
+        response = self.client.post(
+            "/api/v1/checkout/confirm/",
+            {
+                "shipping_address_id": self.address.id,
+                "shipping_method_id": self.method.id,
+                "idempotency_key": "api-confirm-no-phone",
+            },
+            format="json",
+        )
+        self.assertEqual(
+            response.status_code, status.HTTP_400_BAD_REQUEST
+        )
+        self.assertFalse(Sale.objects.exists())
+
+    def test_order_snapshot_keeps_the_normalised_phone(self):
+        from sale_api.models import Sale
+
+        self.address.phone = "+880 1700-000 000"
+        self.address.save()
+        response = self.client.post(
+            "/api/v1/checkout/confirm/",
+            {
+                "shipping_address_id": self.address.id,
+                "shipping_method_id": self.method.id,
+                "idempotency_key": "api-confirm-phone-format",
+            },
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        sale = Sale.objects.get(pk=response.data["id"])
+        self.assertEqual(
+            sale.shipping_address_snapshot["phone"], "+8801700000000"
         )
 
     def test_confirm_retry_returns_same_order(self):

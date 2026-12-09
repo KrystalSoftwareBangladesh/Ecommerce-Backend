@@ -251,6 +251,100 @@ class CustomerAddressAPITestCase(TestCase):
         self.assertEqual(len(resp.data["results"]), 0)
 
 
+class ShippingAddressPhoneTestCase(CustomerAddressAPITestCase):
+    """A shipping address needs a valid phone (issue #630)."""
+
+    def test_shipping_address_requires_phone(self):
+        resp = self._create_address(address_type="SHIPPING", phone="")
+        self.assertEqual(resp.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("phone", resp.data["errors"])
+
+    def test_billing_address_requires_phone(self):
+        resp = self._create_address(address_type="BILLING", phone="")
+        self.assertEqual(resp.status_code, status.HTTP_400_BAD_REQUEST)
+        resp = self.client.post(self.list_url, {
+            "address_type": "BILLING", "first_name": "John",
+            "address_1": "123 Main St", "city": "Dhaka", "country": "BD",
+        }, format="json")
+        self.assertEqual(resp.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_separators_only_phone_is_refused(self):
+        resp = self._create_address(address_type="SHIPPING", phone=" - () ")
+        self.assertEqual(resp.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_invalid_phone_is_rejected(self):
+        resp = self._create_address(address_type="SHIPPING", phone="abc")
+        self.assertEqual(resp.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_phone_is_stored_normalised(self):
+        resp = self._create_address(
+            address_type="SHIPPING", phone="+880 1711-000 000")
+        self.assertEqual(resp.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(resp.data["phone"], "+8801711000000")
+
+    def test_patch_cannot_clear_a_shipping_phone(self):
+        addr_id = self._create_address(address_type="SHIPPING").data["id"]
+        resp = self.client.patch(
+            f"{self.list_url}{addr_id}/", {"phone": ""}, format="json")
+        self.assertEqual(resp.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_patch_without_phone_still_works_on_phoneless_address(self):
+        """Older addresses can be edited, and can get their phone added."""
+        address = CustomerAddress.objects.create(
+            customer=self.profile, address_type="SHIPPING",
+            first_name="Old", city="Dhaka",
+        )
+        url = f"{self.list_url}{address.id}/"
+        city = self.client.patch(url, {"city": "Khulna"}, format="json")
+        phone = self.client.patch(
+            url, {"phone": "01711000000"}, format="json")
+        self.assertEqual(city.status_code, status.HTTP_200_OK)
+        self.assertEqual(phone.status_code, status.HTTP_200_OK)
+        self.assertEqual(phone.data["phone"], "01711000000")
+
+
+class CustomerProfilePhoneTestCase(TestCase):
+    """Staff-created customers need a phone (issue #630)."""
+
+    def setUp(self):
+        self.client = APIClient()
+        self.owner = User.objects.create_superuser(
+            username="owner-phone@example.com",
+            email="owner-phone@example.com",
+            password="TestPass123!",
+        )
+        self.client.force_authenticate(user=self.owner)
+        self.url = "/api/v1/customers/"
+
+    def test_create_requires_phone(self):
+        resp = self.client.post(
+            self.url, {"first_name": "Walk", "customer_type": "POS"},
+            format="json")
+        self.assertEqual(resp.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_create_stores_normalised_phone(self):
+        resp = self.client.post(self.url, {
+            "first_name": "Walk", "phone": "01711-000 000",
+        }, format="json")
+        self.assertEqual(resp.status_code, status.HTTP_201_CREATED)
+        self.assertTrue(
+            CustomerProfile.objects.filter(phone="01711000000").exists())
+
+    def test_update_cannot_clear_phone(self):
+        user = User.objects.create_user(
+            username="walk-phone@example.com",
+            email="walk-phone@example.com",
+        )
+        profile = CustomerProfile.objects.create(
+            user=user, phone="01711000000")
+        resp = self.client.patch(
+            f"{self.url}{profile.id}/", {"phone": ""}, format="json")
+        self.assertEqual(resp.status_code, status.HTTP_400_BAD_REQUEST)
+        resp = self.client.patch(
+            f"{self.url}{profile.id}/", {"notes": "VIP"}, format="json")
+        self.assertEqual(resp.status_code, status.HTTP_200_OK)
+
+
 class CustomerAddressAutoProvisionTestCase(TestCase):
     """Address creation provisions the customer profile."""
 
@@ -288,6 +382,7 @@ class CustomerAddressAutoProvisionTestCase(TestCase):
         profile = CustomerProfile.objects.get(user=self.user)
         self.assertEqual(profile.customer_type, "WEBSITE")
         self.assertTrue(profile.is_active)
+        self.assertEqual(profile.phone, "+8801700000000")
         address = CustomerAddress.objects.get(
             customer=profile
         )

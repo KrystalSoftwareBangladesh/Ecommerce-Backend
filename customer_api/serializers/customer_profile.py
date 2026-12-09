@@ -4,6 +4,8 @@ from rest_framework import serializers
 
 import uuid
 
+from EcommerceBackend.core.serializers.fields import PhoneField
+
 from customer_api.models import CustomerProfile
 
 User = get_user_model()
@@ -17,6 +19,7 @@ class CustomerProfileCreateSerializer(serializers.ModelSerializer):
         required=False, default="", write_only=True)
     email = serializers.EmailField(
         required=False, allow_blank=True, write_only=True)
+    phone = PhoneField()
 
     class Meta:
         model = CustomerProfile
@@ -63,6 +66,8 @@ class CustomerProfileUpdateSerializer(serializers.ModelSerializer):
     middle_name = serializers.CharField(
         source="user.middle_name", required=False)
     last_name = serializers.CharField(source="user.last_name", required=False)
+    # Optional on a partial update, but never cleared.
+    phone = PhoneField(required=False)
 
     class Meta:
         model = CustomerProfile

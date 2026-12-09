@@ -14,15 +14,15 @@ def get_customer_profile(user):
         return None
 
 
-def get_or_create_customer_profile(user):
+def get_or_create_customer_profile(user, phone=""):
     """Return the user's profile, provisioning one if absent.
 
-    An inactive profile raises instead of being reactivated or
-    replaced.
+    A provisioned profile takes `phone` (the new address's phone). An
+    inactive profile raises instead of being reactivated or replaced.
     """
     profile, _ = CustomerProfile.objects.get_or_create(
         user=user,
-        defaults={"customer_type": "WEBSITE"},
+        defaults={"customer_type": "WEBSITE", "phone": phone},
     )
     if not profile.is_active:
         raise ValidationError(
@@ -43,7 +43,9 @@ def list_addresses(*, customer_profile):
 def create_address(*, user, validated_data):
     """Create an address, provisioning the profile if needed."""
     with transaction.atomic():
-        customer_profile = get_or_create_customer_profile(user)
+        customer_profile = get_or_create_customer_profile(
+            user, phone=validated_data.get("phone", ""),
+        )
         address = CustomerAddress.objects.create(
             customer=customer_profile,
             created_by=user,

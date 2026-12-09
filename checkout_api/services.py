@@ -17,6 +17,7 @@ from rest_framework.exceptions import ValidationError
 from checkout_api.exceptions import IdempotencyConflict
 
 from EcommerceBackend.core.choices import CartStatus
+from EcommerceBackend.core.phone import is_valid_phone, normalize_phone
 from email_api.constants import EmailType
 from email_api.services.email import EmailService
 from email_api.services.order_notification import (
@@ -174,6 +175,12 @@ def _validate_products(cart_items):
     return errors
 
 
+MISSING_PHONE_MESSAGE = (
+    "Add a valid phone number to this shipping address before "
+    "placing the order."
+)
+
+
 def _validate_address(user, address_id):
     """
     Validate the shipping address belongs to the
@@ -201,6 +208,12 @@ def _validate_address(user, address_id):
     if address.customer.user != user:
         raise ValidationError(
             "Address does not belong to this customer."
+        )
+
+    # Every storefront order must be reachable by phone.
+    if not is_valid_phone(address.phone):
+        raise ValidationError(
+            MISSING_PHONE_MESSAGE
         )
     return address
 
@@ -501,7 +514,7 @@ def _snapshot_address(address):
         'state': address.state,
         'postcode': address.postcode,
         'country': address.country,
-        'phone': address.phone,
+        'phone': normalize_phone(address.phone),
     }
 
 

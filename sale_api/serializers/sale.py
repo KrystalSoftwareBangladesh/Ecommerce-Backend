@@ -2,6 +2,8 @@
 from rest_framework import serializers
 from drf_spectacular.utils import extend_schema_field
 
+from EcommerceBackend.core.phone import is_valid_phone
+
 from account_api.models import AccountType, ChartOfAccount
 from product_api.models import ProductVariant
 from sale_api.models import (
@@ -13,6 +15,19 @@ from sale_api.models import (
 )
 from customer_api.serializers import CustomerProfileDetailSerializer
 from product_api.serializers import ProductVariantDetailSerializer
+
+
+CUSTOMER_PHONE_REQUIRED_MESSAGE = (
+    "This customer has no valid phone number. Add one to the customer "
+    "before saving the order."
+)
+
+
+def validate_customer_phone(customer):
+    """Every order needs a customer phone (issue #630)."""
+    if customer is not None and not is_valid_phone(customer.phone):
+        raise serializers.ValidationError(CUSTOMER_PHONE_REQUIRED_MESSAGE)
+    return customer
 
 
 class SaleAccountSerializer(serializers.ModelSerializer):
@@ -101,6 +116,9 @@ class SaleCreateSerializer(serializers.ModelSerializer):
             'notes', 'items',
         ]
 
+    def validate_customer(self, value):
+        return validate_customer_phone(value)
+
     def validate(self, data):
         if not data.get('items'):
             raise serializers.ValidationError('At least one item is required.')
@@ -151,6 +169,13 @@ class SaleUpdateSerializer(serializers.ModelSerializer):
             'channel', 'discount_amount', 'tax_amount', 'notes', 'items',
             'status',
         ]
+
+    def validate_customer(self, value):
+        # Only a changed customer is checked, so an older order whose
+        # customer has no phone can still have its status updated.
+        if self.instance is not None and value == self.instance.customer:
+            return value
+        return validate_customer_phone(value)
 
     def validate(self, data):
         items = data.get('items')
