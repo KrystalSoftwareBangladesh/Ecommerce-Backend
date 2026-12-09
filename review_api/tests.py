@@ -405,3 +405,30 @@ class ReviewModerationApiTests(APITestCase):
         response = self.client.get('/api/v1/reviews/')
 
         self.assertEqual(response.data['count'], 0)
+
+    def test_review_has_no_update_or_delete_action(self):
+        """There is no delete action in the admin panel (business rule)."""
+        detail_url = f'/api/v1/reviews/{self.review.id}/'
+
+        moderator = grant(
+            self.moderator,
+            'view_review', 'approve_review', 'reject_review',
+        )
+        self.client.force_authenticate(user=moderator)
+        self.assertEqual(
+            self.client.delete(detail_url).status_code, 405,
+        )
+        self.assertEqual(
+            self.client.patch(
+                detail_url, {'title': 'Edited'}, format='json',
+            ).status_code,
+            405,
+        )
+
+        self.client.force_authenticate(user=self.customer)
+        self.assertEqual(
+            self.client.delete(detail_url).status_code, 405,
+        )
+
+        self.review.refresh_from_db()
+        self.assertEqual(self.review.status, ModerationStatus.PENDING)

@@ -545,6 +545,33 @@ class SaleStatusApiTests(APITestCase):
                 )
                 self.assertEqual(response.status_code, 500)
 
+    def test_customer_cannot_list_or_read_sales(self):
+        self.client.force_authenticate(user=self.customer_user)
+
+        self.assertEqual(self.client.get('/api/v1/sales/').status_code, 403)
+        self.assertEqual(
+            self.client.get(f'/api/v1/sales/{self.sale.id}/').status_code,
+            403,
+        )
+
+    def test_customer_cannot_update_or_delete_a_sale(self):
+        self.client.force_authenticate(user=self.customer_user)
+
+        self.assertEqual(
+            self.client.patch(
+                f'/api/v1/sales/{self.sale.id}/',
+                {'notes': 'tampered'},
+                format='json',
+            ).status_code,
+            403,
+        )
+        self.assertEqual(
+            self.client.delete(f'/api/v1/sales/{self.sale.id}/').status_code,
+            403,
+        )
+        self.sale.refresh_from_db()
+        self.assertTrue(self.sale.is_active)
+
 
 class AccountProvisioningTests(TestCase):
     """Tests for account provisioning functions."""

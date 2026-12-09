@@ -422,3 +422,42 @@ class ChartOfAccountApiTests(APITestCase):
                 'posted business transactions.'
             ),
         )
+
+
+class ChartOfAccountAuthorizationTests(APITestCase):
+    """A plain authenticated customer cannot reach the chart of accounts."""
+
+    def setUp(self):
+        self.customer = User.objects.create_user(
+            username='accounting-customer',
+            email='accounting-customer@example.com',
+            password='test-pass-123',
+            role='CUSTOMER',
+        )
+        self.account = ChartOfAccount.objects.create(
+            name='Petty Cash',
+            account_type=AccountType.ASSET,
+        )
+
+    def test_customer_cannot_list_or_write_accounts(self):
+        self.client.force_authenticate(user=self.customer)
+
+        self.assertEqual(
+            self.client.get('/api/v1/chart-of-accounts/').status_code, 403,
+        )
+        self.assertEqual(
+            self.client.post(
+                '/api/v1/chart-of-accounts/',
+                {'name': 'Rogue Account', 'account_type': AccountType.ASSET},
+                format='json',
+            ).status_code,
+            403,
+        )
+        self.assertEqual(
+            self.client.patch(
+                f'/api/v1/chart-of-accounts/{self.account.id}/',
+                {'name': 'Tampered'},
+                format='json',
+            ).status_code,
+            403,
+        )
