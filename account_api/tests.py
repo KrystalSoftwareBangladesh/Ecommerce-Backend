@@ -1,6 +1,7 @@
 from datetime import date
 from decimal import Decimal
 
+from django.contrib.auth.models import Permission
 from django.test import TestCase
 from rest_framework.test import APITestCase
 
@@ -137,6 +138,10 @@ class ChartOfAccountApiTests(APITestCase):
             role='STAFF',
         )
         self.client.force_authenticate(user=self.user)
+        self.user.user_permissions.add(
+            Permission.objects.get(codename='add_chartofaccount'),
+            Permission.objects.get(codename='change_chartofaccount'),
+        )
         self.asset_root = ChartOfAccount.objects.create(
             name='Current Assets',
             account_type=AccountType.ASSET,

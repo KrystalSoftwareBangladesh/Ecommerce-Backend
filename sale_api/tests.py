@@ -3,6 +3,7 @@ from datetime import date, timedelta
 from decimal import Decimal
 
 from django.conf import settings
+from django.contrib.auth.models import Permission
 from django.db import connection
 from django.test import TestCase
 from django.test.utils import CaptureQueriesContext
@@ -18,6 +19,14 @@ from sale_api.models import PaymentMethod, Sale, SaleItem, SaleStatus
 from sale_api.services import create_sale, update_sale_status
 from transaction_api.models import TransactionStatus, TransactionType
 from user_api.models import User
+
+
+def grant(user, *codenames):
+    user.user_permissions.add(*Permission.objects.filter(
+        content_type__app_label='sale_api',
+        codename__in=codenames,
+    ))
+    return User.objects.get(pk=user.pk)
 
 
 class SaleInvoiceGenerationTests(TestCase):
@@ -333,6 +342,7 @@ class SaleStatusApiTests(APITestCase):
                 }
             ]
         })
+        self.staff_user = grant(self.staff_user, 'view_sale', 'add_sale', 'change_sale', 'delete_sale')
         self.client.force_authenticate(user=self.staff_user)
 
     def test_statuses_endpoint_returns_frontend_contract(self):
@@ -1439,6 +1449,7 @@ class SaleSummaryApiTests(APITestCase):
             SaleStatus.PENDING, Decimal('1000.00'))
         self._create_sale(
             SaleStatus.DELIVERED, Decimal('2500.50'))
+        self.staff_user = grant(self.staff_user, 'view_sale', 'add_sale', 'change_sale', 'delete_sale')
         self.client.force_authenticate(user=self.staff_user)
 
     def _create_sale(self, sale_status, total_amount):
@@ -1570,6 +1581,7 @@ class SalePerformanceReportApiTests(APITestCase):
             user=self.customer_user
         )
         self.today = timezone.now().date()
+        self.staff_user = grant(self.staff_user, 'view_sale', 'add_sale', 'change_sale', 'delete_sale')
         self.client.force_authenticate(user=self.staff_user)
 
     def _create_sale(
@@ -1840,6 +1852,11 @@ class SalePerformanceReportApiTests(APITestCase):
                 sale_status=SaleStatus.DELIVERED,
             )
 
+        # Warm the staff user's permission cache: model-permission checks
+        # query it once per user instance, which the test client reuses
+        # across requests, so an unwarmed first call isn't comparable.
+        self.client.get('/api/v1/sales/reports/performance/')
+
         with CaptureQueriesContext(connection) as small_queries:
             response = self.client.get(
                 '/api/v1/sales/reports/performance/'
@@ -1976,6 +1993,7 @@ class SaleDetailProductSlugTests(APITestCase):
             created_by=self.staff_user,
             updated_by=self.staff_user,
         )
+        self.staff_user = grant(self.staff_user, 'view_sale', 'add_sale', 'change_sale', 'delete_sale')
         self.client.force_authenticate(user=self.staff_user)
 
     def _create_sale_with_items(self, count, sku_prefix, name_prefix):
@@ -2032,6 +2050,11 @@ class SaleDetailProductSlugTests(APITestCase):
         small_sale = self._create_sale_with_items(1, 'SKU-SMALL', 'Small')
         large_sale = self._create_sale_with_items(3, 'SKU-LARGE', 'Large')
 
+        # Warm the staff user's permission cache: model-permission checks
+        # query it once per user instance, which the test client reuses
+        # across requests, so an unwarmed first call isn't comparable.
+        self.client.get(f'/api/v1/sales/{small_sale.id}/')
+
         with CaptureQueriesContext(connection) as small_queries:
             response = self.client.get(f'/api/v1/sales/{small_sale.id}/')
         self.assertEqual(response.status_code, 200)
@@ -2061,6 +2084,7 @@ class SaleSalesByCategoryApiTests(APITestCase):
             user=self.customer_user
         )
         self.today = timezone.now().date()
+        self.staff_user = grant(self.staff_user, 'view_sale', 'add_sale', 'change_sale', 'delete_sale')
         self.client.force_authenticate(user=self.staff_user)
 
     def _create_category(self, name, parent=None):
@@ -2282,6 +2306,7 @@ class SaleSalesByBrandApiTests(APITestCase):
             user=self.customer_user
         )
         self.today = timezone.now().date()
+        self.staff_user = grant(self.staff_user, 'view_sale', 'add_sale', 'change_sale', 'delete_sale')
         self.client.force_authenticate(user=self.staff_user)
 
     def _create_brand(self, name):
@@ -2486,6 +2511,7 @@ class RecentOrdersApiTests(APITestCase):
             product=self.product,
             sku='SKU-RECENT-001',
         )
+        self.staff_user = grant(self.staff_user, 'view_sale', 'add_sale', 'change_sale', 'delete_sale')
         self.client.force_authenticate(user=self.staff_user)
 
     def _create_sale(self, sale_date, sale_status=SaleStatus.PENDING,

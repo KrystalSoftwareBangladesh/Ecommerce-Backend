@@ -54,6 +54,10 @@ class ProductVariantApiTests(TestCase):
             password='secret123'
         )
         self.client.force_authenticate(user=self.user)
+        self.user.user_permissions.add(
+            Permission.objects.get(codename='add_productvariant'),
+            Permission.objects.get(codename='view_productvariant'),
+        )
         self.product = Product.objects.create(
             name='Sample Product',
             current_selling_price='10.00',
@@ -194,6 +198,10 @@ class ProductWriteSerializerTests(TestCase):
             password='secret123',
         )
         self.client.force_authenticate(user=self.user)
+        self.user.user_permissions.add(
+            Permission.objects.get(codename='add_product'),
+            Permission.objects.get(codename='change_product'),
+        )
 
     def _create_product(self, name='Widget', price='10.00'):
         return Product.objects.create(
@@ -1634,6 +1642,9 @@ class ProductAttributeFilterTests(TestCase):
         self.client = APIClient()
         self.user = get_user_model().objects.create_user(
             email='pa@example.com', username='pa', password='secret123',
+        )
+        self.user.user_permissions.add(
+            Permission.objects.get(codename='change_product'),
         )
         self.ram = Category.objects.create(name='RAM')
         self.other = Category.objects.create(name='Monitor')
