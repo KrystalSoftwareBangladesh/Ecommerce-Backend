@@ -1,6 +1,7 @@
 import datetime
 from decimal import Decimal
 
+from django.contrib.auth.models import Permission
 from rest_framework.test import APITestCase
 
 from EcommerceBackend.core.choices import ModerationStatus
@@ -92,14 +93,13 @@ class StorefrontReviewApiTests(APITestCase):
     def test_public_list_does_not_expose_reviewer_contact_details(self):
         self._review(self.author, ModerationStatus.APPROVED)
 
-        for url in (self.reviews_url, '/api/v1/reviews/'):
-            response = self.client.get(url)
+        response = self.client.get(self.reviews_url)
 
-            reviewer = response.data['results'][0]['created_by']
-            self.assertEqual(
-                reviewer,
-                {'id': self.author.id, 'full_name': 'Rahim Uddin'},
-            )
+        reviewer = response.data['results'][0]['created_by']
+        self.assertEqual(
+            reviewer,
+            {'id': self.author.id, 'full_name': 'Rahim Uddin'},
+        )
 
     def test_create_review_is_pending_and_duplicate_is_rejected(self):
         create_order(self.author, self.product)
@@ -271,3 +271,135 @@ class ReviewRequiresOrderTests(APITestCase):
         response = self.client.get(self.eligibility_url)
 
         self.assertEqual(response.status_code, 401)
+
+
+def grant(user, *codenames):
+    user.user_permissions.add(*Permission.objects.filter(
+        content_type__app_label='review_api',
+        codename__in=codenames,
+    ))
+    return User.objects.get(pk=user.pk)
+
+
+class ReviewModerationApiTests(APITestCase):
+    """Admin moderation: dedicated permissions, admin-only list."""
+
+    def setUp(self):
+        self.product = Product.objects.create(
+            name='Graphics Card',
+            slug='graphics-card',
+            current_selling_price=Decimal('500.00'),
+        )
+        self.customer = User.objects.create_user(
+            email='customer@example.com',
+            username='customer',
+            password='pass12345',
+            first_name='Karim',
+        )
+        self.moderator = User.objects.create_user(
+            email='moderator@example.com',
+            username='moderator',
+            password='pass12345',
+            role='STAFF',
+        )
+        self.review = Review.objects.create(
+            product=self.product,
+            created_by=self.customer,
+            updated_by=self.customer,
+            rating=5,
+            title='Fast',
+            body='Very fast card.',
+        )
+        self.approve_url = f'/api/v1/reviews/{self.review.id}/approve/'
+        self.reject_url = f'/api/v1/reviews/{self.review.id}/reject/'
+
+    def test_customer_cannot_approve_own_review(self):
+        self.client.force_authenticate(user=self.customer)
+
+        response = self.client.post(self.approve_url)
+
+        self.assertEqual(response.status_code, 403)
+        self.review.refresh_from_db()
+        self.assertEqual(self.review.status, ModerationStatus.PENDING)
+
+    def test_approve_requires_approve_permission(self):
+        moderator = grant(self.moderator, 'reject_review')
+        self.client.force_authenticate(user=moderator)
+        self.assertEqual(self.client.post(self.approve_url).status_code, 403)
+
+        moderator = grant(self.moderator, 'approve_review')
+        self.client.force_authenticate(user=moderator)
+        response = self.client.post(self.approve_url)
+
+        self.assertEqual(response.status_code, 200)
+        self.review.refresh_from_db()
+        self.assertEqual(self.review.status, ModerationStatus.APPROVED)
+        self.assertEqual(self.review.approved_by, self.moderator)
+
+    def test_reject_requires_reject_permission(self):
+        moderator = grant(self.moderator, 'approve_review')
+        self.client.force_authenticate(user=moderator)
+        self.assertEqual(self.client.post(self.reject_url).status_code, 403)
+
+        moderator = grant(self.moderator, 'reject_review')
+        self.client.force_authenticate(user=moderator)
+        response = self.client.post(self.reject_url)
+
+        self.assertEqual(response.status_code, 200)
+        self.review.refresh_from_db()
+        self.assertEqual(self.review.status, ModerationStatus.REJECTED)
+
+    def test_rejected_review_cannot_be_approved_over_a_newer_review(self):
+        self.review.reject()
+        Review.objects.create(
+            product=self.product,
+            created_by=self.customer,
+            updated_by=self.customer,
+            rating=4,
+            title='Second try',
+            body='Still fast.',
+        )
+        moderator = grant(self.moderator, 'approve_review')
+        self.client.force_authenticate(user=moderator)
+
+        response = self.client.post(self.approve_url)
+
+        self.assertEqual(response.status_code, 400)
+        self.review.refresh_from_db()
+        self.assertEqual(self.review.status, ModerationStatus.REJECTED)
+
+    def test_review_list_requires_view_permission(self):
+        url = '/api/v1/reviews/'
+        detail_url = f'/api/v1/reviews/{self.review.id}/'
+        self.assertEqual(self.client.get(url).status_code, 401)
+
+        self.client.force_authenticate(user=self.customer)
+        self.assertEqual(self.client.get(url).status_code, 403)
+        self.assertEqual(self.client.get(detail_url).status_code, 403)
+
+        moderator = grant(self.moderator, 'view_review')
+        self.client.force_authenticate(user=moderator)
+        self.assertEqual(self.client.get(detail_url).status_code, 200)
+        response = self.client.get(url, {'status': ModerationStatus.PENDING})
+
+        self.assertEqual(response.status_code, 200)
+        row = response.data['results'][0]
+        self.assertEqual(
+            row['product'],
+            {
+                'id': self.product.id,
+                'name': 'Graphics Card',
+                'slug': 'graphics-card',
+            },
+        )
+        self.assertEqual(row['created_by']['email'], 'customer@example.com')
+        self.assertIsNone(row['approved_by'])
+
+    def test_review_list_excludes_soft_deleted_reviews(self):
+        self.review.soft_delete()
+        moderator = grant(self.moderator, 'view_review')
+        self.client.force_authenticate(user=moderator)
+
+        response = self.client.get('/api/v1/reviews/')
+
+        self.assertEqual(response.data['count'], 0)
