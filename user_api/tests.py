@@ -232,3 +232,39 @@ class UserProfileAPITestCase(TestCase):
         self.assertIsInstance(response.data['permissions'], list)
         self.assertIn('user_api.view_user', response.data['permissions'])
         self.assertIn('user_api.change_user', response.data['permissions'])
+
+
+class SignupPhoneRequiredTestCase(TestCase):
+    """Signup needs a valid phone (issue #630)."""
+
+    url = '/api/v1/auth/register/'
+
+    def _payload(self, **overrides):
+        data = {
+            'email': 'phone-signup@example.com',
+            'password': 'SecurePassword123!',
+            'confirm_password': 'SecurePassword123!',
+            'first_name': 'Phone',
+        }
+        data.update(overrides)
+        return data
+
+    def test_signup_without_phone_is_refused(self):
+        response = APIClient().post(self.url, self._payload(), format='json')
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertFalse(
+            User.objects.filter(email='phone-signup@example.com').exists())
+
+    def test_signup_with_invalid_phone_is_refused(self):
+        response = APIClient().post(
+            self.url, self._payload(phone='call me'), format='json')
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_signup_stores_normalised_phone(self):
+        response = APIClient().post(
+            self.url, self._payload(phone='+880 1711-000 000'),
+            format='json')
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        profile = CustomerProfile.objects.get(
+            user__email='phone-signup@example.com')
+        self.assertEqual(profile.phone, '+8801711000000')

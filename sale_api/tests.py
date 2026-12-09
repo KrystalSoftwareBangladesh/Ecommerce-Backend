@@ -290,7 +290,8 @@ class SaleStatusApiTests(APITestCase):
             password='test-pass-123',
             role='CUSTOMER'
         )
-        self.customer = CustomerProfile.objects.create(user=self.customer_user)
+        self.customer = CustomerProfile.objects.create(
+            user=self.customer_user, phone='01711000000')
         self.product = Product.objects.create(
             name='API Product',
             current_selling_price=Decimal('450.00')
@@ -440,6 +441,39 @@ class SaleStatusApiTests(APITestCase):
             self.cash_payment_method.id,
         )
         self.assertEqual(response.data['account']['id'], self.cash_account.id)
+
+    def _phoneless_customer(self):
+        user = User.objects.create_user(
+            username='customer-nophone',
+            email='customer-nophone@example.com',
+            role='CUSTOMER',
+        )
+        return CustomerProfile.objects.create(user=user)
+
+    def test_create_sale_requires_customer_phone(self):
+        response = self.client.post('/api/v1/sales/', {
+            'customer': self._phoneless_customer().id,
+            'payment_method_id': self.cash_payment_method.id,
+            'sale_date': '2026-03-06',
+            'items': [{
+                'product_variant_id': self.variant.id,
+                'quantity': 1,
+                'unit_price': '450.00',
+            }],
+        }, format='json')
+
+        self.assertEqual(response.status_code, 400)
+        self.assertIn('customer', response.data['errors'])
+
+    def test_update_sale_refuses_switch_to_phoneless_customer(self):
+        response = self.client.patch(
+            f'/api/v1/sales/{self.sale.id}/',
+            {'customer': self._phoneless_customer().id},
+            format='json',
+        )
+
+        self.assertEqual(response.status_code, 400)
+        self.assertIn('customer', response.data['errors'])
 
     def test_create_sale_rejects_account_override_when_not_allowed(self):
         response = self.client.post(
