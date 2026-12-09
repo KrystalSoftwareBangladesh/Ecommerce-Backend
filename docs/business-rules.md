@@ -248,7 +248,11 @@ Public registration endpoint (`POST /api/v1/auth/register/`) allows website cust
 
 Registration creates:
 - User account with email and hashed password
-- CustomerProfile with default type "WEBSITE"
+- CustomerProfile with default type "WEBSITE" and the customer's phone
+
+A valid `phone` is required (issue #630; format in
+[Phone numbers](#phone-numbers)). It is stored on the profile in its
+normalised form. It is contact data only, not a login credential.
 
 Email must be unique. An account created for a guest product question has
 no password; signing up with its email returns `400` pointing to "Forgot
@@ -290,6 +294,13 @@ Sales may:
 - Create accounting transactions
 
 Stock must be validated before sale completion.
+
+Every order needs a customer phone (issue #630). A staff-created order
+(`POST /api/v1/sales/`, any channel) is refused with `400` on `customer`
+when that customer profile has no valid phone. Changing an order's customer
+checks the new customer the same way. Other edits to an existing order whose
+customer has no phone are still allowed. Storefront orders take the phone
+from the shipping address instead (see [Storefront orders](#storefront-orders)).
 
 `GET /api/v1/sales/summary/` and `GET /api/v1/sales/amount-summary/`
 return read-only sales counts and `total_amount` sums grouped by status
@@ -380,8 +391,8 @@ API contract: [checkout-api.md](checkout-api.md).
   (`/api/v1/checkout/confirm/`) refuse a shipping address without a valid
   phone, with "Add a valid phone number to this shipping address before
   placing the order." The order's `shipping_address_snapshot.phone` stores
-  the normalised phone. Staff-created orders (POS, Facebook, admin, through
-  `sale_api`) are not affected. The number is not verified by SMS yet.
+  the normalised phone. Staff-created orders need a customer phone instead
+  (see [Sales](#sales)). The number is not verified by SMS yet.
 - Customers may cancel only their own PENDING orders. Status changes lock
   the Sale row, so a cancellation cannot overwrite a confirmation.
 - Discounts and taxes are not supported on storefront orders: confirmation
@@ -454,19 +465,35 @@ Creating an address (`POST /api/v1/customer-addresses/`) provisions a
 Any authenticated user is eligible; role is not checked.
 
 An existing inactive profile is never reactivated or replaced: creation
-fails with `400`.
+fails with `400`. A provisioned profile takes the new address's phone.
+Listing addresses (`GET /api/v1/customer-addresses/`) never provisions a
+profile — a user without one gets an empty list.
 
-A **shipping** address needs a valid phone (issue #630); a billing address
-does not. The phone is checked and stored in one form by
-`EcommerceBackend/core/phone.py`: spaces, hyphens, dots and parentheses are
-removed, an optional leading `+` is kept, and the result must be 7-15
-digits. The rule is deliberately generic: the backend serves several
-storefronts, each of which may add a stricter local check. A `PATCH` that
-sends a phone must send a valid one. A `PATCH` that leaves the phone out is
-still accepted, so an older phone-less address can be edited (for example
-tagged with a delivery zone) and given a phone, though checkout refuses it
-until it has one. Listing addresses (`GET /api/v1/customer-addresses/`)
-never provisions a profile — a user without one gets an empty list.
+### Phone numbers
+
+A phone is required (issue #630) on:
+
+- every customer address, shipping and billing
+  (`/api/v1/customer-addresses/`);
+- signup (`POST /api/v1/auth/register/`);
+- a customer created by staff (`POST /api/v1/customers/`);
+- every order: the shipping address of a storefront order, the customer of
+  a staff order.
+
+One format, deliberately generic because the backend serves several
+storefronts: `EcommerceBackend/core/phone.py` removes spaces, hyphens, dots
+and parentheses, keeps an optional leading `+`, and requires 7-15 digits.
+Serializers use `EcommerceBackend.core.serializers.fields.PhoneField`, which
+stores that normalised form. A storefront may add a stricter local check of
+its own.
+
+A phone can never be cleared: an update that sends a phone must send a valid
+one. A partial update that leaves the phone out is still accepted, so an
+older phone-less address or profile can be edited and given a phone later.
+Existing rows are not migrated, and the database columns stay optional. A
+product-question guest is the one exception: they give an email **or** a
+phone (see [Product questions](#product-questions)), so their account may
+have no phone. Phones are not verified by SMS yet.
 
 ### Customer signup report
 

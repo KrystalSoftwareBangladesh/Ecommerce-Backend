@@ -62,7 +62,7 @@ Ecommerce-Backend/
 │       ├── pagination.py
 │       ├── permission.py
 │       ├── phone.py                 # normalize_phone / is_valid_phone (issue#630)
-│       └── serializers/fields.py    # AbsoluteImageField, AbsoluteFileField, LowercaseSlugField
+│       └── serializers/fields.py    # AbsoluteImageField, AbsoluteFileField, LowercaseSlugField, PhoneField
 │
 ├── blog_api/
 │   ├── models/{choices.py,blog_post.py,blog_tag.py}

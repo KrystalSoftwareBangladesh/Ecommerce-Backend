@@ -53,12 +53,12 @@ returns **400**. Reads return `shipping_zone`, `shipping_zone_name` and (on
 detail) `shipping_zone_code`, all `null` for addresses saved before this
 field existed.
 
-A shipping address needs a valid `phone` (issue #630): spaces, hyphens, dots
+Every address (shipping and billing) needs a valid `phone` (issue #630): spaces, hyphens, dots
 and parentheses are removed, an optional leading `+` is kept, and the result
 must be 7-15 digits. It is stored in that normalised form. A missing or
 invalid phone returns **400** with `errors.phone`. A `PATCH` that leaves the
 phone out is still accepted, so a saved phone-less address can be tagged
-with a zone or given its phone.
+with a zone or given its phone. Checkout still refuses it until it has one.
 
 ```json
 { "address_type": "SHIPPING", "first_name": "Jane", "last_name": "Doe",
