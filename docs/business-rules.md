@@ -375,6 +375,13 @@ API contract: [checkout-api.md](checkout-api.md).
   task (approved 2026-10-13): stock is released, status becomes
   `CANCELLED`, and the customer is emailed to place a new order. An expired
   order can never be confirmed.
+- Every storefront order needs a phone (issue #630). Checkout validation
+  (`/api/v1/checkout/validate/`) and order creation
+  (`/api/v1/checkout/confirm/`) refuse a shipping address without a valid
+  phone, with "Add a valid phone number to this shipping address before
+  placing the order." The order's `shipping_address_snapshot.phone` stores
+  the normalised phone. Staff-created orders (POS, Facebook, admin, through
+  `sale_api`) are not affected. The number is not verified by SMS yet.
 - Customers may cancel only their own PENDING orders. Status changes lock
   the Sale row, so a cancellation cannot overwrite a confirmation.
 - Discounts and taxes are not supported on storefront orders: confirmation
@@ -447,7 +454,18 @@ Creating an address (`POST /api/v1/customer-addresses/`) provisions a
 Any authenticated user is eligible; role is not checked.
 
 An existing inactive profile is never reactivated or replaced: creation
-fails with `400`. Listing addresses (`GET /api/v1/customer-addresses/`)
+fails with `400`.
+
+A **shipping** address needs a valid phone (issue #630); a billing address
+does not. The phone is checked and stored in one form by
+`EcommerceBackend/core/phone.py`: spaces, hyphens, dots and parentheses are
+removed, an optional leading `+` is kept, and the result must be 7-15
+digits. The rule is deliberately generic: the backend serves several
+storefronts, each of which may add a stricter local check. A `PATCH` that
+sends a phone must send a valid one. A `PATCH` that leaves the phone out is
+still accepted, so an older phone-less address can be edited (for example
+tagged with a delivery zone) and given a phone, though checkout refuses it
+until it has one. Listing addresses (`GET /api/v1/customer-addresses/`)
 never provisions a profile — a user without one gets an empty list.
 
 ### Customer signup report
