@@ -135,6 +135,21 @@ attributes (service `product_api/services/attribute_import.py`).
 
 ---
 
+## Product reviews
+
+- A customer reviews a product with `POST /api/v1/reviews/` (`product`,
+  `rating` 1-5, `title`, `body`; authenticated). Every new or edited review
+  is `PENDING` until moderated. One non-rejected review per user per
+  product; a second is `400 "You have already reviewed this product."`.
+- The storefront reads `GET /api/v1/products/{id}/reviews/` (public):
+  approved, active reviews, plus the caller's own pending review when
+  authenticated. `GET /api/v1/products/{id}/review-summary/` returns the
+  average rating and count over approved, active reviews only.
+- Review lists are public, so the author (`created_by`) is exposed as
+  `id` and `full_name` only — never email or username.
+
+---
+
 ## Authentication
 
 Public registration endpoint (`POST /api/v1/auth/register/`) allows website customers to sign up.

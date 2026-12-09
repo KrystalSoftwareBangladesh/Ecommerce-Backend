@@ -7,11 +7,24 @@ from review_api.services.review import (
     create_review,
     update_review,
 )
-from user_api.serializers import UserSummarySerializer
+from user_api.models import User
+
+
+class ReviewerSerializer(serializers.ModelSerializer):
+    """
+    Public representation of a review author.
+
+    Review lists are readable anonymously, so the author is exposed by
+    display name only, never by email or username.
+    """
+
+    class Meta:
+        model = User
+        fields = ["id", "full_name"]
 
 
 class ReviewListSerializer(serializers.ModelSerializer):
-    created_by = UserSummarySerializer(read_only=True)
+    created_by = ReviewerSerializer(read_only=True)
     status_label = serializers.CharField(
         source="get_status_display",
         read_only=True,
