@@ -158,6 +158,15 @@ attributes (service `product_api/services/attribute_import.py`).
   average rating and count over approved, active reviews only.
 - Review lists are public, so the author (`created_by`) is exposed as
   `id` and `full_name` only — never email or username.
+- **Moderation (admin panel).** `GET /api/v1/reviews/` lists every active
+  review in any status (filters `status`, `product`, `rating`, `search`)
+  and requires `view_review`; it adds the product, the reviewer's contact
+  details and `approved_at`/`approved_by`. `POST .../{id}/approve/`
+  requires `approve_review`; `POST .../{id}/reject/` requires
+  `reject_review`. A rejected review frees the customer to review again,
+  so it cannot be approved while that customer has another non-rejected
+  review of the product (`400`). There is no delete action in the admin
+  panel.
 
 ---
 
@@ -1213,6 +1222,15 @@ Basic access shows the technical picture - endpoint, route pattern, status,
 duration, timestamp, user, error message and exception type - and omits the
 payload fields entirely rather than blanking them, so a withheld payload
 cannot be mistaken for an empty one.
+
+Review (`review_api.Review`):
+
+- `approve_review` - required by `POST /api/v1/reviews/{id}/approve/`
+- `reject_review` - required by `POST /api/v1/reviews/{id}/reject/`
+- `view_review` (Django's own) - required by `GET /api/v1/reviews/` and
+  `GET /api/v1/reviews/{id}/`
+
+Holding one moderation permission does not grant the other.
 
 Blog (`blog_api.BlogPost`):
 
