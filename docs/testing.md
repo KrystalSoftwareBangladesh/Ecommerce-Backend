@@ -46,7 +46,7 @@ and `blog_api` are the two apps with a `factories.py`.
 | `category_api` | 243 |
 | `user_api` | 234 |
 | `meta_api` | sitemap endpoint tests |
-| `review_api` | storefront review API tests (visibility, reviewer payload, create, summary) |
+| `review_api` | storefront review API tests (visibility, reviewer payload, create, order requirement, eligibility, summary) |
 | `cart_api`, `customer_api`, `inventory_api`, `supplier_api`, `wishlist_api` | 3-line placeholder |
 | `origin_api` | no `tests.py` at all |
 | `blog_api`, `content_security_api`, `request_log_api` | `tests/` package — **linted**, since `.flake8` excludes `tests.py` by name only |
