@@ -279,6 +279,18 @@ Ecommerce-Backend/
 │       ├── {test_sanitizer.py,test_client.py}
 │       └── {test_middleware.py,test_api.py}
 │
+├── product_question_api/              # product Q&A / FAQ (issue#628)
+│   ├── models/product_question.py     # ProductQuestion + status/source choices
+│   ├── serializers/product_question.py
+│   ├── services/product_question.py   # ask (guest account resolution), answer,
+│   │                                 # publish, hide, storefront queryset
+│   ├── views/v1/product_question.py   # staff ViewSet; storefront actions live
+│   │                                 # on product_api's ProductViewSet
+│   ├── urls/{__init__.py,v1.py}
+│   ├── throttles.py                   # guest 5/hour, user 20/hour
+│   ├── admin.py
+│   └── tests.py
+│
 ├── review_api/
 │   ├── models/review.py
 │   ├── serializers/review.py

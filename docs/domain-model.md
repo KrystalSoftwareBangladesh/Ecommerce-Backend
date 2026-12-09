@@ -22,6 +22,7 @@ repository. Business rules that govern these entities are in
 | `account_api` | Chart of accounts (double-entry) | `ChartOfAccount` |
 | `transaction_api` | Accounting journal: transactions and their debit/credit lines | `AccountingTransaction`, `AccountingTransactionLine` |
 | `review_api` | Product reviews with moderation | `Review` |
+| `product_question_api` | Product questions asked by customers or guests and answered by staff, plus staff-written FAQs (issue #628) | `ProductQuestion` |
 | `wishlist_api` | Per-user product wishlist | `Wishlist` |
 | `cart_api` | Shopping cart and cart lines | `Cart`, `CartItem` |
 | `meta_api` | Choice/enum lookups for clients (currently moderation statuses) and the read-only sitemap URL feed | *(none)* |
@@ -82,6 +83,7 @@ ChartOfAccount ──> AccountingTransaction   (opening_transaction)
 AccountingTransaction 1──* AccountingTransactionLine ──> ChartOfAccount
 
 Review   ──> Product   (unique per created_by + product, moderated)
+ProductQuestion ──> Product   (asked_by ──> User, answered_by ──> User)
 Wishlist ──> Product   (owner is created_by)
 Cart     ──> (owner is created_by, status ACTIVE/CHECKED_OUT/ABANDONED)
 Cart  1──* CartItem ──> Product
@@ -167,6 +169,8 @@ rule types are separate models.
 | `ClientType` | `request_log_api/models/choices.py` | `WEB`, `MOBILE`, `ADMIN`, `EXTERNAL`, `UNKNOWN` |
 | `DeviceType` | `request_log_api/models/choices.py` | `DESKTOP`, `MOBILE`, `TABLET`, `BOT`, `UNKNOWN` |
 | `BlogPostStatus` | `blog_api/models/choices.py` | `DRAFT`, `PUBLISHED` |
+| `ProductQuestionStatus` | `product_question_api/models/product_question.py` | `PENDING`, `PUBLISHED`, `HIDDEN` |
+| `ProductQuestionSource` | `product_question_api/models/product_question.py` | `CUSTOMER`, `STAFF` |
 
 Enums surfaced in the OpenAPI schema are named via `ENUM_NAME_OVERRIDES` in
 `EcommerceBackend/settings.py`. Add an entry there when introducing a new
