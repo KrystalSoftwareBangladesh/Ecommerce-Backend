@@ -1,6 +1,12 @@
 # EcommerceBackend/core/serializers/fields.py
 from rest_framework import serializers
 
+from EcommerceBackend.core.phone import (
+    INVALID_PHONE_MESSAGE,
+    is_valid_phone,
+    normalize_phone,
+)
+
 
 class AbsoluteImageField(serializers.ImageField):
 
@@ -56,3 +62,32 @@ class LowercaseSlugField(serializers.SlugField):
         if isinstance(data, str):
             data = data.lower()
         return super().to_internal_value(data)
+
+
+class PhoneField(serializers.CharField):
+    """``CharField`` for a phone number (``EcommerceBackend/core/phone.py``).
+
+    Returns the normalised form (separators removed, optional leading
+    ``+``) and rejects anything that is not 7-15 digits. A value that is
+    blank once normalised is refused like any blank value, unless the
+    field is declared with ``allow_blank=True``, in which case it is "".
+    """
+
+    default_error_messages = {
+        "blank": "A phone number is required.",
+        "invalid_phone": INVALID_PHONE_MESSAGE,
+    }
+
+    def __init__(self, **kwargs):
+        kwargs.setdefault("max_length", 30)
+        super().__init__(**kwargs)
+
+    def to_internal_value(self, data):
+        phone = normalize_phone(super().to_internal_value(data))
+        if not phone:
+            if self.allow_blank:
+                return ""
+            self.fail("blank")
+        if not is_valid_phone(phone):
+            self.fail("invalid_phone")
+        return phone
