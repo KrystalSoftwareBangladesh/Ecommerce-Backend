@@ -18,7 +18,11 @@ from rest_framework.response import Response
 from django_filters.rest_framework import DjangoFilterBackend
 import django_filters
 
-from EcommerceBackend.core.permission import PublicReadPermissionMixin
+from EcommerceBackend.core.permission import (
+    CustomPermissionAccessMixin,
+    ModelPermissionAccess,
+    PublicReadPermissionMixin,
+)
 from EcommerceBackend.core.choices import ModerationStatus
 from product_api.models import (
     Product, ProductVariant, ProductImage,
@@ -132,12 +136,22 @@ class ProductOrderingFilter(filters.BaseFilterBackend):
         ]
     )
 )
-class ProductViewSet(PublicReadPermissionMixin, viewsets.ModelViewSet):
+class ProductViewSet(
+    CustomPermissionAccessMixin,
+    PublicReadPermissionMixin,
+    viewsets.ModelViewSet,
+):
     permission_classes = [IsAuthenticated]
     public_actions = PublicReadPermissionMixin.public_actions + [
         "product_variants", "product_images", "product_reviews",
         "product_review_summary", "categories", "attribute_facets",
     ]
+    custom_permissions = {
+        "create": "add_product",
+        "update": "change_product",
+        "partial_update": "change_product",
+        "destroy": "delete_product",
+    }
     filter_backends = [
         DjangoFilterBackend,
         filters.SearchFilter,
@@ -513,7 +527,7 @@ class VariantFilter(django_filters.FilterSet):
 
 @extend_schema(tags=["Products"])
 class ProductVariantViewSet(viewsets.ModelViewSet):
-    permission_classes = [IsAuthenticated]
+    permission_classes = [ModelPermissionAccess]
     filter_backends = [DjangoFilterBackend, filters.SearchFilter]
     filterset_class = VariantFilter
     search_fields = ['sku', 'color', 'size', 'product__name']

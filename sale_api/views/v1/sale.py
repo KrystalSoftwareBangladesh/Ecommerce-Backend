@@ -41,7 +41,10 @@ from sale_api.services import (
     get_sales_by_brand, get_sales_by_category,
     mark_cod_payment_collected,
 )
-from EcommerceBackend.core.permission import CustomPermissionAccessMixin
+from EcommerceBackend.core.permission import (
+    CustomPermissionAccessMixin,
+    ModelPermissionAccess,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -88,6 +91,7 @@ class SaleFilter(django_filters.FilterSet):
 )
 @extend_schema(tags=["Sales"])
 class SaleViewSet(CustomPermissionAccessMixin, viewsets.ModelViewSet):
+    permission_classes = [ModelPermissionAccess]
     custom_permissions = {
         'mark_cod_paid': 'collect_sale_payment',
     }

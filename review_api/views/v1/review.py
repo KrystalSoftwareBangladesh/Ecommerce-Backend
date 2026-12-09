@@ -5,7 +5,7 @@ import django_filters
 
 from drf_spectacular.utils import extend_schema
 
-from rest_framework import filters, status, viewsets
+from rest_framework import filters, mixins, status, viewsets
 from rest_framework.decorators import action
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
@@ -38,12 +38,17 @@ class ReviewFilter(django_filters.FilterSet):
 @extend_schema(tags=["Reviews"])
 class ReviewViewSet(
     CustomPermissionAccessMixin,
-    viewsets.ModelViewSet,
+    mixins.ListModelMixin,
+    mixins.RetrieveModelMixin,
+    mixins.CreateModelMixin,
+    viewsets.GenericViewSet,
 ):
     """
     Review management. The storefront reads approved reviews through
     `GET /api/v1/products/{id}/reviews/`; this list includes every
-    moderation status, so it is limited to `view_review`.
+    moderation status, so it is limited to `view_review`. There is no
+    update or delete action: a submitted review is only ever approved,
+    rejected or (via `create`) superseded by a new one after rejection.
     """
 
     permission_classes = [IsAuthenticated]
@@ -111,16 +116,6 @@ class ReviewViewSet(
             ).data,
             status=status.HTTP_201_CREATED,
         )
-
-    def destroy(self, request, *args, **kwargs):
-        review = self.get_object()
-
-        review.updated_by = request.user
-        review.save(update_fields=["updated_by", "updated_at"])
-
-        review.soft_delete()
-
-        return Response(status=status.HTTP_204_NO_CONTENT)
 
     @extend_schema(
         request=None,

@@ -8,9 +8,9 @@ from drf_spectacular.utils import extend_schema, extend_schema_view
 
 from rest_framework import filters, status, viewsets
 from rest_framework.decorators import action
-from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
+from EcommerceBackend.core.permission import ModelPermissionAccess
 from account_api.filters import ChartOfAccountFilter
 from account_api.models import ChartOfAccount
 from account_api.serializers import (
@@ -37,7 +37,7 @@ logger = logging.getLogger(__name__)
 )
 @extend_schema(tags=["Accounts"])
 class ChartOfAccountViewSet(viewsets.ModelViewSet):
-    permission_classes = [IsAuthenticated]
+    permission_classes = [ModelPermissionAccess]
     filter_backends = [
         DjangoFilterBackend,
         filters.SearchFilter,
