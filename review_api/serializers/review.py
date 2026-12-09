@@ -10,6 +10,7 @@ from review_api.services.review import (
     update_review,
 )
 from user_api.models import User
+from user_api.serializers import UserSummarySerializer
 
 
 class ReviewerSerializer(serializers.ModelSerializer):
@@ -44,6 +45,31 @@ class ReviewListSerializer(serializers.ModelSerializer):
             "is_verified_purchase",
             "created_at",
             "created_by",
+        ]
+
+
+class ReviewProductSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = Product
+        fields = ["id", "name", "slug"]
+
+
+class ReviewAdminListSerializer(ReviewListSerializer):
+    """
+    Moderation list (`GET /api/v1/reviews/`, behind `view_review`): adds
+    the product, the reviewer's contact details and the approval record.
+    """
+
+    product = ReviewProductSerializer(read_only=True)
+    created_by = UserSummarySerializer(read_only=True)
+    approved_by = ReviewerSerializer(read_only=True)
+
+    class Meta(ReviewListSerializer.Meta):
+        fields = ReviewListSerializer.Meta.fields + [
+            "product",
+            "approved_at",
+            "approved_by",
+            "updated_at",
         ]
 
 

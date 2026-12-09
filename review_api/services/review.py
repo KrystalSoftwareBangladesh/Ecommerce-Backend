@@ -189,7 +189,24 @@ def approve_review(
 ):
     """
     Approve a review.
+
+    A rejected review cannot be approved while its author has another
+    non-rejected review of the same product: one review per user per
+    product.
     """
+
+    if review.status == ModerationStatus.REJECTED and Review.objects.filter(
+        product_id=review.product_id,
+        created_by_id=review.created_by_id,
+    ).exclude(
+        status=ModerationStatus.REJECTED,
+    ).exclude(pk=review.pk).exists():
+        raise exceptions.ValidationError({
+            "detail": (
+                "This customer already has another review of this "
+                "product. Reject that review first."
+            ),
+        })
 
     review.approve(user)
 
