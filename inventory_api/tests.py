@@ -2,8 +2,10 @@
 from datetime import timedelta
 from decimal import Decimal
 
+from django.contrib.auth.models import Permission
 from django.test import TestCase, override_settings
 from django.utils import timezone
+from rest_framework.test import APIClient
 
 from user_api.models import User
 from product_api.models import Product, ProductVariant
@@ -653,3 +655,68 @@ class ExpireReservationsTest(
 
         total = expire_reservations(batch_size=1)
         self.assertEqual(total, 2)
+
+
+class InventoryMovementAuthorizationTests(TestCase):
+    """A plain authenticated customer cannot reach inventory movements."""
+
+    def setUp(self):
+        self.client = APIClient()
+        self.customer = User.objects.create_user(
+            username='inventory-customer',
+            email='inventory-customer@example.com',
+            password='test-pass-123',
+            role='CUSTOMER',
+        )
+        self.staff = User.objects.create_user(
+            username='inventory-staff',
+            email='inventory-staff@example.com',
+            password='test-pass-123',
+            role='STAFF',
+        )
+        self.product = Product.objects.create(
+            name='Inventory Product',
+            current_selling_price=Decimal('10.00'),
+        )
+        self.variant = ProductVariant.objects.create(
+            product=self.product,
+            sku='SKU-INV-AUTH',
+        )
+
+    def test_customer_cannot_list_or_create_movements(self):
+        self.client.force_authenticate(user=self.customer)
+
+        self.assertEqual(
+            self.client.get('/api/v1/inventory-movements/').status_code,
+            403,
+        )
+        self.assertEqual(
+            self.client.post(
+                '/api/v1/inventory-movements/',
+                {
+                    'product_variant_id': self.variant.id,
+                    'quantity': 5,
+                    'movement_type': MovementType.ADJUSTMENT,
+                },
+                format='json',
+            ).status_code,
+            403,
+        )
+
+    def test_staff_with_permission_can_create_a_movement(self):
+        self.staff.user_permissions.add(
+            Permission.objects.get(codename='add_inventorymovement'),
+        )
+        self.client.force_authenticate(user=self.staff)
+
+        response = self.client.post(
+            '/api/v1/inventory-movements/',
+            {
+                'product_variant_id': self.variant.id,
+                'quantity': 5,
+                'movement_type': MovementType.ADJUSTMENT,
+            },
+            format='json',
+        )
+
+        self.assertEqual(response.status_code, 201)

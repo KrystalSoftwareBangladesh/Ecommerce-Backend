@@ -54,6 +54,10 @@ class ProductVariantApiTests(TestCase):
             password='secret123'
         )
         self.client.force_authenticate(user=self.user)
+        self.user.user_permissions.add(
+            Permission.objects.get(codename='add_productvariant'),
+            Permission.objects.get(codename='view_productvariant'),
+        )
         self.product = Product.objects.create(
             name='Sample Product',
             current_selling_price='10.00',
@@ -141,6 +145,69 @@ class ProductVariantApiTests(TestCase):
         self.assertEqual(response.data['results'][0]['name'], 'Filtered Product')
 
 
+class ProductWriteAuthorizationTests(TestCase):
+    """A plain authenticated customer cannot write catalog data."""
+
+    def setUp(self):
+        self.client = APIClient()
+        self.customer = get_user_model().objects.create_user(
+            email='shopper@example.com',
+            username='shopper',
+            password='secret123',
+        )
+        self.product = Product.objects.create(
+            name='Locked Product',
+            current_selling_price='10.00',
+            slug='locked-product',
+        )
+
+    def test_customer_cannot_create_or_write_a_product(self):
+        self.client.force_authenticate(user=self.customer)
+
+        self.assertEqual(
+            self.client.post(
+                '/api/v1/products/',
+                {'name': 'New', 'current_selling_price': '5.00'},
+                format='json',
+            ).status_code,
+            status.HTTP_403_FORBIDDEN,
+        )
+        self.assertEqual(
+            self.client.patch(
+                f'/api/v1/products/{self.product.id}/',
+                {'name': 'Renamed'},
+                format='json',
+            ).status_code,
+            status.HTTP_403_FORBIDDEN,
+        )
+        self.assertEqual(
+            self.client.delete(
+                f'/api/v1/products/{self.product.id}/',
+            ).status_code,
+            status.HTTP_403_FORBIDDEN,
+        )
+        self.assertEqual(
+            self.client.get('/api/v1/products/').status_code,
+            status.HTTP_200_OK,
+        )
+
+    def test_customer_cannot_create_a_product_variant(self):
+        self.client.force_authenticate(user=self.customer)
+
+        self.assertEqual(
+            self.client.post(
+                '/api/v1/product-variants/',
+                {'product': self.product.id, 'sku': 'SKU-LOCKED'},
+                format='json',
+            ).status_code,
+            status.HTTP_403_FORBIDDEN,
+        )
+        self.assertEqual(
+            self.client.get('/api/v1/product-variants/').status_code,
+            status.HTTP_403_FORBIDDEN,
+        )
+
+
 class ProductIsZeroFilterTests(TestCase):
     def setUp(self):
         self.client = APIClient()
@@ -194,6 +261,10 @@ class ProductWriteSerializerTests(TestCase):
             password='secret123',
         )
         self.client.force_authenticate(user=self.user)
+        self.user.user_permissions.add(
+            Permission.objects.get(codename='add_product'),
+            Permission.objects.get(codename='change_product'),
+        )
 
     def _create_product(self, name='Widget', price='10.00'):
         return Product.objects.create(
@@ -1634,6 +1705,9 @@ class ProductAttributeFilterTests(TestCase):
         self.client = APIClient()
         self.user = get_user_model().objects.create_user(
             email='pa@example.com', username='pa', password='secret123',
+        )
+        self.user.user_permissions.add(
+            Permission.objects.get(codename='change_product'),
         )
         self.ram = Category.objects.create(name='RAM')
         self.other = Category.objects.create(name='Monitor')

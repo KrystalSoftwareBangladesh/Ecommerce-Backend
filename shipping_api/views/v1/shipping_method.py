@@ -1,9 +1,9 @@
 # shipping_api/views/v1/shipping_method.py
 from rest_framework import viewsets
-from rest_framework.permissions import IsAuthenticated
 
 from drf_spectacular.utils import extend_schema
 
+from EcommerceBackend.core.permission import ModelPermissionAccess
 from shipping_api.models import ShippingMethod
 from shipping_api.serializers import (
     ShippingMethodListSerializer,
@@ -14,7 +14,7 @@ from shipping_api.serializers import (
 
 @extend_schema(tags=["Shipping Methods"])
 class ShippingMethodViewSet(viewsets.ModelViewSet):
-    permission_classes = [IsAuthenticated]
+    permission_classes = [ModelPermissionAccess]
     queryset = (
         ShippingMethod.objects.filter(
             deleted_at__isnull=True,

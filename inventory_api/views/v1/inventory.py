@@ -5,12 +5,12 @@ from rest_framework.mixins import (
     ListModelMixin,
     RetrieveModelMixin,
 )
-from rest_framework.permissions import IsAuthenticated
 from django_filters.rest_framework import DjangoFilterBackend
 from drf_spectacular.utils import extend_schema
 
 import django_filters
 
+from EcommerceBackend.core.permission import ModelPermissionAccess
 from inventory_api.models import InventoryMovement
 from inventory_api.serializers import InventoryMovementSerializer
 
@@ -28,7 +28,7 @@ class InventoryMovementFilter(django_filters.FilterSet):
 @extend_schema(tags=["Inventory Movement"])
 class InventoryMovementViewSet(CreateModelMixin, ListModelMixin, RetrieveModelMixin, viewsets.GenericViewSet):    # noqa
     serializer_class = InventoryMovementSerializer
-    permission_classes = [IsAuthenticated]
+    permission_classes = [ModelPermissionAccess]
     filter_backends = [DjangoFilterBackend, filters.OrderingFilter]
     filterset_class = InventoryMovementFilter
     ordering_fields = ['created_at', 'id']

@@ -6,6 +6,7 @@ from rest_framework.response import Response
 
 from drf_spectacular.utils import extend_schema
 
+from EcommerceBackend.core.permission import ModelPermissionAccess
 from shipping_api.models import ShippingZone
 from shipping_api.serializers import (
     ShippingZoneListSerializer,
@@ -17,7 +18,7 @@ from shipping_api.serializers import (
 
 @extend_schema(tags=["Shipping Zones"])
 class ShippingZoneViewSet(viewsets.ModelViewSet):
-    permission_classes = [IsAuthenticated]
+    permission_classes = [ModelPermissionAccess]
     queryset = (
         ShippingZone.objects.filter(
             deleted_at__isnull=True,
@@ -43,7 +44,12 @@ class ShippingZoneViewSet(viewsets.ModelViewSet):
             "delivery area at checkout. Not paginated."
         ),
     )
-    @action(detail=False, methods=["get"], url_path="available")
+    @action(
+        detail=False,
+        methods=["get"],
+        url_path="available",
+        permission_classes=[IsAuthenticated],
+    )
     def available(self, request):
         zones = self.get_queryset().filter(is_active=True)
         serializer = self.get_serializer(zones, many=True)

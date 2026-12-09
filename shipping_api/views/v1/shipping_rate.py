@@ -1,9 +1,9 @@
 # shipping_api/views/v1/shipping_rate.py
 from rest_framework import viewsets
-from rest_framework.permissions import IsAuthenticated
 
 from drf_spectacular.utils import extend_schema
 
+from EcommerceBackend.core.permission import ModelPermissionAccess
 from shipping_api.models import ShippingRate
 from shipping_api.serializers import (
     ShippingRateListSerializer,
@@ -14,7 +14,7 @@ from shipping_api.serializers import (
 
 @extend_schema(tags=["Shipping Rates"])
 class ShippingRateViewSet(viewsets.ModelViewSet):
-    permission_classes = [IsAuthenticated]
+    permission_classes = [ModelPermissionAccess]
     queryset = (
         ShippingRate.objects.filter(
             deleted_at__isnull=True,
