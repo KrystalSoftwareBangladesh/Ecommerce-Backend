@@ -80,11 +80,8 @@ class ReviewViewSet(
         return queryset.order_by("-created_at")
 
     def get_serializer_class(self):
-        if self.action == "list":
+        if self.action in ("list", "retrieve"):
             return ReviewAdminListSerializer
-
-        if self.action == "retrieve":
-            return ReviewDetailSerializer
 
         return ReviewCreateUpdateSerializer
 

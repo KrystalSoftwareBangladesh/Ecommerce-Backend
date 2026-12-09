@@ -161,7 +161,8 @@ attributes (service `product_api/services/attribute_import.py`).
 - **Moderation (admin panel).** `GET /api/v1/reviews/` lists every active
   review in any status (filters `status`, `product`, `rating`, `search`)
   and requires `view_review`; it adds the product, the reviewer's contact
-  details and `approved_at`/`approved_by`. `POST .../{id}/approve/`
+  details and `approved_at`/`approved_by` (`GET /api/v1/reviews/{id}/`
+  returns the same shape). `POST .../{id}/approve/`
   requires `approve_review`; `POST .../{id}/reject/` requires
   `reject_review`. A rejected review frees the customer to review again,
   so it cannot be approved while that customer has another non-rejected

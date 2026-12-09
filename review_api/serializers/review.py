@@ -56,7 +56,8 @@ class ReviewProductSerializer(serializers.ModelSerializer):
 
 class ReviewAdminListSerializer(ReviewListSerializer):
     """
-    Moderation list (`GET /api/v1/reviews/`, behind `view_review`): adds
+    Moderation list and detail (`GET /api/v1/reviews/` and
+    `GET /api/v1/reviews/{id}/`, behind `view_review`): adds
     the product, the reviewer's contact details and the approval record.
     """
 

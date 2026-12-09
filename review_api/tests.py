@@ -379,7 +379,9 @@ class ReviewModerationApiTests(APITestCase):
 
         moderator = grant(self.moderator, 'view_review')
         self.client.force_authenticate(user=moderator)
-        self.assertEqual(self.client.get(detail_url).status_code, 200)
+        detail = self.client.get(detail_url)
+        self.assertEqual(detail.status_code, 200)
+        self.assertEqual(detail.data['product']['name'], 'Graphics Card')
         response = self.client.get(url, {'status': ModerationStatus.PENDING})
 
         self.assertEqual(response.status_code, 200)
