@@ -1,6 +1,12 @@
 # customer_api/serializers/customer_address.py
 from rest_framework import serializers
 
+from EcommerceBackend.core.phone import (
+    INVALID_PHONE_MESSAGE,
+    is_valid_phone,
+    normalize_phone,
+)
+
 from customer_api.models import CustomerAddress
 from shipping_api.models import ShippingZone
 
@@ -97,3 +103,31 @@ class CustomerAddressCreateUpdateSerializer(serializers.ModelSerializer):
             "phone",
             "shipping_zone",
         ]
+
+    def validate_phone(self, value):
+        phone = normalize_phone(value)
+        if phone and not is_valid_phone(phone):
+            raise serializers.ValidationError(INVALID_PHONE_MESSAGE)
+        return phone
+
+    def validate(self, attrs):
+        """
+        A shipping address needs a phone: storefront orders are refused
+        without one. A partial update that leaves the phone out is still
+        accepted, so other fields of an older phone-less address can be
+        edited; checkout itself refuses that address until a phone is
+        added.
+        """
+        address_type = attrs.get("address_type") or getattr(
+            self.instance, "address_type", None
+        )
+        phone_sent = "phone" in attrs or self.instance is None
+        if (
+            address_type == CustomerAddress.AddressType.SHIPPING
+            and phone_sent
+            and not attrs.get("phone")
+        ):
+            raise serializers.ValidationError({
+                "phone": ["A shipping address needs a phone number."]
+            })
+        return attrs
