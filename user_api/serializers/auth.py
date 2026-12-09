@@ -118,8 +118,12 @@ class CustomerSignupSerializer(serializers.Serializer):
         """
         value = value.strip().lower()
         if User.objects.filter(email=value).exists():
+            # Also reached by an account created when a guest asked a
+            # product question: its owner sets a password through
+            # "forgot password", never through signup.
             raise serializers.ValidationError(
-                "A user with this email already exists."
+                "An account with this email already exists. Log in, or "
+                "use \"Forgot password\" to set a password for it."
             )
         return value
 

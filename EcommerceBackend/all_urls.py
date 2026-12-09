@@ -23,6 +23,7 @@ from checkout_api import urls as checkout_urls
 from email_api import urls as email_urls
 from cms_api import urls as cms_urls
 from system_builder_api import urls as system_builder_urls
+from product_question_api import urls as product_question_urls
 
 
 urlpatterns = []
@@ -51,3 +52,4 @@ urlpatterns += checkout_urls.urlpatterns
 urlpatterns += email_urls.urlpatterns
 urlpatterns += cms_urls.urlpatterns
 urlpatterns += system_builder_urls.urlpatterns
+urlpatterns += product_question_urls.urlpatterns

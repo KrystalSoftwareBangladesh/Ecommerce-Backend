@@ -172,6 +172,76 @@ attributes (service `product_api/services/attribute_import.py`).
 
 ---
 
+## Product questions
+
+Product questions and answers (the storefront FAQ) live in
+`product_question_api` (issue #628). A `ProductQuestion` belongs to exactly
+one product.
+
+### Asking
+
+`POST /api/v1/products/{id}/questions/` is open to everyone:
+
+- A signed-in user asks as themselves; the question shows their full name.
+- A guest sends `name` plus an `email` or a `phone` (at least one, both
+  allowed). The phone is normalised to one form — spaces, hyphens, dots and
+  parentheses removed, an optional leading `+` kept — and must then be 7-15
+  digits.
+- Asking is throttled: 5 per hour per guest IP, 20 per hour per signed-in
+  user. There is no CAPTCHA.
+
+### The guest's account
+
+Every guest question is linked to a user account:
+
+1. an account whose email matches (case-insensitive), else
+2. the oldest customer profile whose `phone` equals the normalised phone,
+   else
+3. a new `CUSTOMER` user with **no usable password** (username = the email,
+   or a UUID) and a `WEBSITE` customer profile holding the phone.
+
+An existing account is never changed, and the response is the same whether
+an account existed or not. What the guest typed is kept on the question
+(`asker_name`, `contact_email`, `contact_phone`) for staff only.
+
+**Phone is not a login credential.** A phone-only guest account cannot sign
+in; staff can still contact them. Phone login (with OTP) is out of scope.
+`CustomerProfile.phone` is free text and not unique, so existing profiles
+stored in another format do not match.
+
+A guest claims an email account through **"forgot password"**, which proves
+they own the email. Signup with that email still returns `400`, with a
+message pointing to "Forgot password"; signup never takes over an account.
+
+### Visibility
+
+| Status | Storefront |
+|---|---|
+| `PENDING` | not shown, except to the signed-in asker |
+| `PUBLISHED` | shown (always has an answer) |
+| `HIDDEN` | not shown |
+
+`GET /api/v1/products/{id}/questions/` returns `PUBLISHED` questions (plus
+the signed-in user's own `PENDING` ones), ordered by `display_order`, then
+newest. It never returns the asker's account or contact details.
+
+### Staff management
+
+`/api/v1/product-questions/` uses the standard Django model permissions:
+
+| Action | Permission |
+|---|---|
+| list, retrieve (all statuses, contact details) | `view_productquestion` |
+| create a staff FAQ — question and answer, published at once | `add_productquestion` |
+| edit (`PATCH`), `answer`, `publish`, `hide` | `change_productquestion` |
+| delete (soft delete) | `delete_productquestion` |
+
+`POST .../{id}/answer/` saves the answer and publishes. `publish` needs an
+answer (`400` otherwise). A published question's answer cannot be cleared
+with `PATCH`; hide it first. No emails are sent for questions or answers.
+
+---
+
 ## Authentication
 
 Public registration endpoint (`POST /api/v1/auth/register/`) allows website customers to sign up.
@@ -180,7 +250,9 @@ Registration creates:
 - User account with email and hashed password
 - CustomerProfile with default type "WEBSITE"
 
-Email must be unique.
+Email must be unique. An account created for a guest product question has
+no password; signing up with its email returns `400` pointing to "Forgot
+password", which sets the password (see [Product questions](#product-questions)).
 
 ---
 
