@@ -141,6 +141,17 @@ attributes (service `product_api/services/attribute_import.py`).
   `rating` 1-5, `title`, `body`; authenticated). Every new or edited review
   is `PENDING` until moderated. One non-rejected review per user per
   product; a second is `400 "You have already reviewed this product."`.
+- **Only a user who has ordered the product may review it.** A qualifying
+  order is an active `Sale` of the user's customer profile, from any
+  channel, in any status except `CANCELLED` or `RETURNED` (so `PENDING`
+  onward), containing a variant of the product. There is no bypass for
+  Owner/Staff accounts. Otherwise create is `400 "Only customers who have
+  ordered this product can review it."`. A review created under this rule
+  is stored with `is_verified_purchase=True`. Reviews that existed before
+  the rule are left as they are.
+- `GET /api/v1/products/{id}/review-eligibility/` (authenticated) returns
+  `{can_review, reason}`, `reason` being `ALREADY_REVIEWED`,
+  `NOT_PURCHASED` or `null`, so the storefront can hide the review form.
 - The storefront reads `GET /api/v1/products/{id}/reviews/` (public):
   approved, active reviews, plus the caller's own pending review when
   authenticated. `GET /api/v1/products/{id}/review-summary/` returns the

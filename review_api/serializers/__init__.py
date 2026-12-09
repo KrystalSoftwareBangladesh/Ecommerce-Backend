@@ -5,6 +5,7 @@ from .review import (
     ReviewDetailSerializer,
     ReviewCreateUpdateSerializer,
     ProductReviewSummarySerializer,
+    ReviewEligibilitySerializer,
     # ProductReviewStatsSerializer,
 )
 
@@ -16,4 +17,5 @@ __all__ = [
     'ReviewCreateUpdateSerializer',
     'ProductReviewStatsSerializer',
     'ProductReviewSummarySerializer',
+    'ReviewEligibilitySerializer',
 ]
