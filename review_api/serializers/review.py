@@ -4,6 +4,8 @@ from rest_framework import serializers
 from product_api.models import Product
 from review_api.models import Review
 from review_api.services.review import (
+    REVIEW_ALREADY_REVIEWED,
+    REVIEW_NOT_PURCHASED,
     create_review,
     update_review,
 )
@@ -98,3 +100,11 @@ class ReviewCreateUpdateSerializer(serializers.ModelSerializer):
 class ProductReviewSummarySerializer(serializers.Serializer):
     average_rating = serializers.FloatField(allow_null=True)
     total_reviews = serializers.IntegerField()
+
+
+class ReviewEligibilitySerializer(serializers.Serializer):
+    can_review = serializers.BooleanField()
+    reason = serializers.ChoiceField(
+        choices=[REVIEW_NOT_PURCHASED, REVIEW_ALREADY_REVIEWED],
+        allow_null=True,
+    )

@@ -51,7 +51,9 @@ from product_api.serializers import (
 from review_api.serializers import (
     ReviewListSerializer,
     ProductReviewSummarySerializer,
+    ReviewEligibilitySerializer,
 )
+from review_api.services.review import get_review_eligibility
 
 
 PRODUCT_LOOKUP_PARAMETER = OpenApiParameter(
@@ -320,6 +322,29 @@ class ProductViewSet(PublicReadPermissionMixin, viewsets.ModelViewSet):
         )
 
         serializer = ProductReviewSummarySerializer(summary)
+        return Response(serializer.data)
+
+    @extend_schema(
+        summary="Can the current user review this product",
+        description=(
+            "Only a user with an active order of the product (any "
+            "channel, not cancelled or returned) and no existing "
+            "review of it may review it. `reason` is `NOT_PURCHASED` "
+            "or `ALREADY_REVIEWED` when `can_review` is false."
+        ),
+        parameters=[PRODUCT_LOOKUP_PARAMETER],
+        responses=ReviewEligibilitySerializer,
+    )
+    @action(detail=True, methods=["get"], url_path="review-eligibility")
+    def product_review_eligibility(self, request, id=None):
+        product = self.get_object()
+
+        eligibility = get_review_eligibility(
+            user=request.user,
+            product=product,
+        )
+
+        serializer = ReviewEligibilitySerializer(eligibility)
         return Response(serializer.data)
 
     @extend_schema(
