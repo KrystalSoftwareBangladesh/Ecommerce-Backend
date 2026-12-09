@@ -58,6 +58,18 @@ from review_api.serializers import (
     ReviewEligibilitySerializer,
 )
 from review_api.services.review import get_review_eligibility
+from product_question_api.serializers import (
+    ProductQuestionAskSerializer,
+    ProductQuestionPublicSerializer,
+)
+from product_question_api.services.product_question import (
+    ask_question,
+    get_storefront_questions,
+)
+from product_question_api.throttles import (
+    ProductQuestionGuestThrottle,
+    ProductQuestionUserThrottle,
+)
 
 
 PRODUCT_LOOKUP_PARAMETER = OpenApiParameter(
@@ -145,6 +157,7 @@ class ProductViewSet(
     public_actions = PublicReadPermissionMixin.public_actions + [
         "product_variants", "product_images", "product_reviews",
         "product_review_summary", "categories", "attribute_facets",
+        "product_questions", "ask_product_question",
     ]
     custom_permissions = {
         "create": "add_product",
@@ -360,6 +373,77 @@ class ProductViewSet(
 
         serializer = ReviewEligibilitySerializer(eligibility)
         return Response(serializer.data)
+
+    @extend_schema(
+        summary="Product questions",
+        description=(
+            "Answered questions of the product. A signed-in user also "
+            "gets their own questions still waiting for an answer "
+            "(`status` `PENDING`)."
+        ),
+        parameters=[PRODUCT_LOOKUP_PARAMETER],
+        responses=ProductQuestionPublicSerializer(many=True),
+    )
+    @action(detail=True, methods=["get"], url_path="questions")
+    def product_questions(self, request, id=None):
+        product = self.get_object()
+        queryset = get_storefront_questions(
+            product=product,
+            user=request.user,
+        )
+
+        page = self.paginate_queryset(queryset)
+        if page is not None:
+            serializer = ProductQuestionPublicSerializer(page, many=True)
+            return self.get_paginated_response(serializer.data)
+
+        serializer = ProductQuestionPublicSerializer(queryset, many=True)
+        return Response(serializer.data)
+
+    @extend_schema(
+        summary="Ask a question about the product",
+        description=(
+            "Open to guests. A guest sends `name` and an `email` or a "
+            "`phone` (at least one); the question is linked to the "
+            "account with that email or phone, or to a new password-less "
+            "customer account. A signed-in user asks as themselves. The "
+            "question is public only after staff answer it. Throttled: "
+            "5/hour per guest, 20/hour per user."
+        ),
+        parameters=[PRODUCT_LOOKUP_PARAMETER],
+        request=ProductQuestionAskSerializer,
+        responses={201: ProductQuestionPublicSerializer},
+    )
+    @product_questions.mapping.post
+    def ask_product_question(self, request, id=None):
+        product = self.get_object()
+        serializer = ProductQuestionAskSerializer(
+            data=request.data,
+            context=self.get_serializer_context(),
+        )
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+
+        product_question = ask_question(
+            product=product,
+            question=data["question"],
+            user=request.user,
+            name=data.get("name", ""),
+            email=data.get("email", ""),
+            phone=data.get("phone", ""),
+        )
+        return Response(
+            ProductQuestionPublicSerializer(product_question).data,
+            status=status.HTTP_201_CREATED,
+        )
+
+    def get_throttles(self):
+        if self.action == "ask_product_question":
+            return [
+                ProductQuestionGuestThrottle(),
+                ProductQuestionUserThrottle(),
+            ]
+        return super().get_throttles()
 
     @extend_schema(
         summary="Top selling products",
