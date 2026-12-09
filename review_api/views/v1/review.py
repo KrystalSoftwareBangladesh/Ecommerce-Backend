@@ -10,12 +10,12 @@ from rest_framework.decorators import action
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
-from EcommerceBackend.core.permission import PublicReadPermissionMixin
+from EcommerceBackend.core.permission import CustomPermissionAccessMixin
 from EcommerceBackend.core.choices import ModerationStatus
 
 from review_api.models import Review
 from review_api.serializers import (
-    ReviewListSerializer,
+    ReviewAdminListSerializer,
     ReviewDetailSerializer,
     ReviewCreateUpdateSerializer,
 )
@@ -37,10 +37,22 @@ class ReviewFilter(django_filters.FilterSet):
 
 @extend_schema(tags=["Reviews"])
 class ReviewViewSet(
-    PublicReadPermissionMixin,
+    CustomPermissionAccessMixin,
     viewsets.ModelViewSet,
 ):
+    """
+    Review management. The storefront reads approved reviews through
+    `GET /api/v1/products/{id}/reviews/`; this list includes every
+    moderation status, so it is limited to `view_review`.
+    """
+
     permission_classes = [IsAuthenticated]
+    custom_permissions = {
+        "list": "view_review",
+        "retrieve": "view_review",
+        "approve": "approve_review",
+        "reject": "reject_review",
+    }
 
     filter_backends = [
         DjangoFilterBackend,
@@ -58,6 +70,7 @@ class ReviewViewSet(
 
     def get_queryset(self):
         queryset = Review.objects.filter(
+            is_active=True,
         ).select_related(
             "product",
             "created_by",
@@ -67,11 +80,8 @@ class ReviewViewSet(
         return queryset.order_by("-created_at")
 
     def get_serializer_class(self):
-        if self.action == "list":
-            return ReviewListSerializer
-
-        if self.action == "retrieve":
-            return ReviewDetailSerializer
+        if self.action in ("list", "retrieve"):
+            return ReviewAdminListSerializer
 
         return ReviewCreateUpdateSerializer
 
@@ -115,13 +125,11 @@ class ReviewViewSet(
     @extend_schema(
         request=None,
         responses={200: None},
-        description="Approve a review."
+        description=(
+            "Approve a review. Requires `review_api.approve_review`."
+        ),
     )
-    @action(
-        detail=True,
-        methods=["post"],
-        permission_classes=[IsAuthenticated],
-    )
+    @action(detail=True, methods=["post"])
     def approve(self, request, pk=None):
         review = self.get_object()
 
@@ -138,13 +146,11 @@ class ReviewViewSet(
     @extend_schema(
         request=None,
         responses={200: None},
-        description="Reject a review."
+        description=(
+            "Reject a review. Requires `review_api.reject_review`."
+        ),
     )
-    @action(
-        detail=True,
-        methods=["post"],
-        permission_classes=[IsAuthenticated],
-    )
+    @action(detail=True, methods=["post"])
     def reject(self, request, pk=None):
         review = self.get_object()
 

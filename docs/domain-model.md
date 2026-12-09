@@ -187,6 +187,7 @@ Declared in `Meta.permissions` and shipped with a migration:
   `view_request_log_response_payload`, `view_request_log_error_details`,
   `view_request_log_traceback`
 - `blog_api.BlogPost` — `publish_blog_post`, `unpublish_blog_post`
+- `review_api.Review` — `approve_review`, `reject_review`
 - `cms_api.CmsSection` — `publish_cms_section`,
   `unpublish_cms_section`, `archive_cms_section`
 - `cms_api.CmsPage` — `publish_cms_page`, `unpublish_cms_page`,

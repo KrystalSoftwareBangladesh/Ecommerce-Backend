@@ -32,6 +32,10 @@ class Review(TimeStampedModel, UserStampedModel, SoftDeleteModel, ModerationMode
         ordering = ['-created_at']
         verbose_name = "Product Review"
         verbose_name_plural = "Product Reviews"
+        permissions = [
+            ('approve_review', 'Can approve review'),
+            ('reject_review', 'Can reject review'),
+        ]
 
         constraints = [
             UniqueConstraint(
