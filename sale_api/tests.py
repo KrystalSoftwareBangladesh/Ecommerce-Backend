@@ -2138,6 +2138,7 @@ class SaleDetailProductSlugTests(APITestCase):
                       'deleted_at', 'created_by', 'updated_by'):
             self.assertNotIn(field, response.data)
         for field in ('shipping_address_snapshot',
+                      'billing_address_snapshot',
                       'shipping_method_snapshot', 'payment_status',
                       'channel', 'customer', 'items'):
             self.assertIn(field, response.data)
