@@ -8,10 +8,13 @@ from rest_framework import generics, permissions
 from rest_framework import status
 from rest_framework import viewsets
 
+from django_filters.rest_framework import DjangoFilterBackend
+
 from drf_spectacular.utils import extend_schema, OpenApiResponse
 
 from EcommerceBackend.core.permission import ModelPermissionAccess
 
+from user_api.filters import UserFilter
 from user_api.models import User
 from user_api.serializers import (
     UserProfileSerializer, AssignGroupSerializer, RemoveGroupSerializer,
@@ -56,7 +59,8 @@ class UserViewSet(viewsets.ModelViewSet):
         "change_username": "change_user_username",
         "change_email": "change_user_email",
     }
-    filter_backends = [SearchFilter]
+    filter_backends = [DjangoFilterBackend, SearchFilter]
+    filterset_class = UserFilter
     search_fields = [
         'first_name',
         'middle_name',
