@@ -29,6 +29,11 @@ def custom_exception_handler(exc, context):
                 message = first_error[0]
             elif isinstance(first_error, str):
                 message = first_error
+    elif isinstance(response.data, list) and response.data:
+        first_error = response.data[0]
+
+        if isinstance(first_error, str):
+            message = first_error
 
     response.data = {
         "success": False,
