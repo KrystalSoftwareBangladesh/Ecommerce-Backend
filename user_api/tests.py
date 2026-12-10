@@ -301,6 +301,11 @@ class RoleDeleteAPITestCase(TestCase):
 
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
         self.assertTrue(Group.objects.filter(id=self.role.id).exists())
+        self.assertEqual(
+            response.data['message'],
+            'This role is assigned to one or more users and cannot be '
+            'deleted.',
+        )
 
     def test_delete_succeeds_once_the_last_user_is_removed(self):
         self.admin.groups.add(self.role)
