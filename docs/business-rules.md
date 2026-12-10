@@ -302,6 +302,19 @@ checks the new customer the same way. Other edits to an existing order whose
 customer has no phone are still allowed. Storefront orders take the phone
 from the shipping address instead (see [Storefront orders](#storefront-orders)).
 
+The sale detail response (`GET /api/v1/sales/{id}/`, and the create,
+update and status-update responses) lists its fields explicitly (issue
+#635). It never returns the internal `idempotency_key`,
+`request_fingerprint`, `deleted_at`, `created_by` or `updated_by`. Each
+item's `product_variant` is compact: `id`, `sku`, `name`, `color`, `size`
+and the product's name. The shipping address and method are in
+`shipping_address_snapshot` / `shipping_method_snapshot`: filled by
+storefront checkout, and `{}` on staff-created orders. The billing address
+is in `billing_address_snapshot` (issue #637, same keys; see
+[Storefront orders](#storefront-orders)). They stay in the
+detail response because they are columns on the sale row and cost no extra
+query.
+
 `GET /api/v1/sales/summary/` and `GET /api/v1/sales/amount-summary/`
 return read-only sales counts and `total_amount` sums grouped by status
 for every status (absent statuses report `0` / `0.00`). Both honour the
@@ -393,6 +406,14 @@ API contract: [checkout-api.md](checkout-api.md).
   placing the order." The order's `shipping_address_snapshot.phone` stores
   the normalised phone. Staff-created orders need a customer phone instead
   (see [Sales](#sales)). The number is not verified by SMS yet.
+- A storefront order stores a billing address (issue #637) in
+  `Sale.billing_address_snapshot`. Checkout accepts an optional
+  `billing_address_id`, which must be one of the customer's own active
+  `BILLING` addresses. Without it the billing address is the shipping
+  address, copied. Orders placed before this, and staff-created orders,
+  keep `{}`: a storefront order with `{}` is shown as "same as shipping
+  address", and a staff order as having no billing address. Public order
+  tracking never exposes it.
 - Customers may cancel only their own PENDING orders. Status changes lock
   the Sale row, so a cancellation cannot overwrite a confirmation.
 - Discounts and taxes are not supported on storefront orders: confirmation
@@ -1178,7 +1199,8 @@ endpoint that lets anyone look up an order by its invoice number.
   `shipping_method_snapshot` and `items` (product name, variant name,
   SKU, quantity, unit price, line total).
 - **Never exposed**: customer identity and contact details,
-  `shipping_address_snapshot` (contains name/phone/address), `notes`,
+  `shipping_address_snapshot` and `billing_address_snapshot` (contain
+  name/phone/address), `notes`,
   all payment information (`payment_status`, `payment_method`, `account`
   and transactions), `idempotency_key`, `request_fingerprint`.
 - Unknown, soft-deleted or missing invoice numbers return **404**; no

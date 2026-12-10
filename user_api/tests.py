@@ -268,3 +268,111 @@ class SignupPhoneRequiredTestCase(TestCase):
         profile = CustomerProfile.objects.get(
             user__email='phone-signup@example.com')
         self.assertEqual(profile.phone, '+8801711000000')
+
+
+class RoleDeleteAPITestCase(TestCase):
+    """Test cases for DELETE /api/v1/roles/{id}/."""
+
+    def setUp(self):
+        self.client = APIClient()
+        self.admin = User.objects.create_user(
+            email='roles-admin@example.com',
+            username='roles-admin',
+            password='SecurePassword123!',
+            is_superuser=True,
+            is_staff=True,
+        )
+        self.client.force_authenticate(user=self.admin)
+        self.role = Group.objects.create(name='Content Manager')
+
+    def _detail_url(self, role):
+        return f'/api/v1/roles/{role.id}/'
+
+    def test_delete_succeeds_for_an_unassigned_role(self):
+        response = self.client.delete(self._detail_url(self.role))
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertFalse(Group.objects.filter(id=self.role.id).exists())
+
+    def test_delete_is_blocked_while_a_user_holds_the_role(self):
+        self.admin.groups.add(self.role)
+
+        response = self.client.delete(self._detail_url(self.role))
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertTrue(Group.objects.filter(id=self.role.id).exists())
+        self.assertEqual(
+            response.data['message'],
+            'This role is assigned to one or more users and cannot be '
+            'deleted.',
+        )
+
+    def test_delete_succeeds_once_the_last_user_is_removed(self):
+        self.admin.groups.add(self.role)
+        self.admin.groups.remove(self.role)
+
+        response = self.client.delete(self._detail_url(self.role))
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertFalse(Group.objects.filter(id=self.role.id).exists())
+
+
+class UserRoleFilterAPITestCase(TestCase):
+    """Test cases for GET /api/v1/users/?role={id}."""
+
+    def setUp(self):
+        self.client = APIClient()
+        self.admin = User.objects.create_user(
+            email='filter-admin@example.com',
+            username='filter-admin',
+            password='SecurePassword123!',
+            is_superuser=True,
+            is_staff=True,
+        )
+        self.client.force_authenticate(user=self.admin)
+
+        self.catalog_role = Group.objects.create(name='Catalog Lead')
+        self.support_role = Group.objects.create(name='Support Desk')
+
+        self.catalog_staff = User.objects.create_user(
+            email='catalog@example.com',
+            username='catalog-staff',
+            password='SecurePassword123!',
+            role='STAFF',
+            is_staff=True,
+        )
+        self.catalog_staff.groups.add(self.catalog_role)
+
+        self.support_staff = User.objects.create_user(
+            email='support@example.com',
+            username='support-staff',
+            password='SecurePassword123!',
+            role='STAFF',
+            is_staff=True,
+        )
+        self.support_staff.groups.add(self.support_role)
+
+    def test_filtering_by_role_returns_only_its_members(self):
+        response = self.client.get(
+            '/api/v1/users/', {'role': self.catalog_role.id})
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        returned_ids = {item['id'] for item in response.data['results']}
+        self.assertEqual(returned_ids, {self.catalog_staff.id})
+
+    def test_omitting_role_returns_every_user(self):
+        response = self.client.get('/api/v1/users/')
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        returned_ids = {item['id'] for item in response.data['results']}
+        self.assertIn(self.catalog_staff.id, returned_ids)
+        self.assertIn(self.support_staff.id, returned_ids)
+
+    def test_filtering_by_a_role_with_no_members_returns_empty(self):
+        empty_role = Group.objects.create(name='Unused Role')
+
+        response = self.client.get(
+            '/api/v1/users/', {'role': empty_role.id})
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data['results'], [])

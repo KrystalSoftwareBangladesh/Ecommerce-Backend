@@ -146,6 +146,15 @@ class Sale(TimeStampedModel, UserStampedModel, SoftDeleteModel):
         default=dict,
         blank=True,
     )
+    billing_address_snapshot = models.JSONField(
+        default=dict,
+        blank=True,
+        help_text=(
+            'Billing address at order time (storefront orders, issue '
+            '#637). The shipping address when the customer chose '
+            '"same as shipping"; {} on older and staff-created orders.'
+        ),
+    )
     shipping_method_snapshot = models.JSONField(
         default=dict,
         blank=True,

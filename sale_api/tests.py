@@ -2127,6 +2127,32 @@ class SaleDetailProductSlugTests(APITestCase):
         for item in response.data['items']:
             self.assertTrue(item['product_slug'])
         self.assertEqual(len(small_queries), len(large_queries))
+
+    def test_detail_hides_internal_fields(self):
+        sale = self._create_sale_with_items(1, 'SKU-TRIM', 'Trim')
+
+        response = self.client.get(f'/api/v1/sales/{sale.id}/')
+
+        self.assertEqual(response.status_code, 200)
+        for field in ('idempotency_key', 'request_fingerprint',
+                      'deleted_at', 'created_by', 'updated_by'):
+            self.assertNotIn(field, response.data)
+        for field in ('shipping_address_snapshot',
+                      'billing_address_snapshot',
+                      'shipping_method_snapshot', 'payment_status',
+                      'channel', 'customer', 'items'):
+            self.assertIn(field, response.data)
+
+    def test_detail_item_variant_is_compact(self):
+        sale = self._create_sale_with_items(1, 'SKU-COMPACT', 'Compact')
+
+        response = self.client.get(f'/api/v1/sales/{sale.id}/')
+
+        variant = response.data['items'][0]['product_variant']
+        self.assertEqual(
+            set(variant),
+            {'id', 'sku', 'name', 'color', 'size', 'product'},
+        )
 class SaleSalesByCategoryApiTests(APITestCase):
     def setUp(self):
         self.staff_user = User.objects.create_user(
