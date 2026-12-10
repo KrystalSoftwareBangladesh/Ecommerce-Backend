@@ -302,6 +302,17 @@ checks the new customer the same way. Other edits to an existing order whose
 customer has no phone are still allowed. Storefront orders take the phone
 from the shipping address instead (see [Storefront orders](#storefront-orders)).
 
+The sale detail response (`GET /api/v1/sales/{id}/`, and the create,
+update and status-update responses) lists its fields explicitly (issue
+#635). It never returns the internal `idempotency_key`,
+`request_fingerprint`, `deleted_at`, `created_by` or `updated_by`. Each
+item's `product_variant` is compact: `id`, `sku`, `name`, `color`, `size`
+and the product's name. The shipping address and method are in
+`shipping_address_snapshot` / `shipping_method_snapshot`: filled by
+storefront checkout, and `{}` on staff-created orders. They stay in the
+detail response because they are columns on the sale row and cost no extra
+query.
+
 `GET /api/v1/sales/summary/` and `GET /api/v1/sales/amount-summary/`
 return read-only sales counts and `total_amount` sums grouped by status
 for every status (absent statuses report `0` / `0.00`). Both honour the
