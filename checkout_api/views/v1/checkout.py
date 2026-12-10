@@ -41,6 +41,9 @@ class CheckoutValidateView(APIView):
                     "shipping_method_id"
                 ]
             ),
+            billing_address_id=(
+                serializer.validated_data["billing_address_id"]
+            ),
         )
 
         return Response(

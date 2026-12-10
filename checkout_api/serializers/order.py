@@ -36,6 +36,15 @@ class OrderCreateSerializer(serializers.Serializer):
             "ID of the selected shipping method."
         ),
     )
+    billing_address_id = serializers.IntegerField(
+        required=False,
+        allow_null=True,
+        default=None,
+        help_text=(
+            "ID of one of the customer's BILLING addresses. "
+            "Omit or null: same as the shipping address."
+        ),
+    )
     idempotency_key = serializers.CharField(
         required=True,
         max_length=255,
@@ -155,6 +164,7 @@ class OrderDetailSerializer(serializers.Serializer):
     customer = OrderCustomerSerializer()
     items = serializers.SerializerMethodField()
     shipping_address = serializers.SerializerMethodField()
+    billing_address = serializers.SerializerMethodField()
     pricing = serializers.SerializerMethodField()
     shipping_method = serializers.SerializerMethodField()
     notes = serializers.CharField(
@@ -199,6 +209,11 @@ class OrderDetailSerializer(serializers.Serializer):
             obj.shipping_address_snapshot or {}
         )
         return snapshot
+
+    @extend_schema_field(OrderShippingAddressSerializer(allow_null=True))
+    def get_billing_address(self, obj):
+        # {} on orders placed before billing addresses were stored.
+        return obj.billing_address_snapshot or None
 
     @extend_schema_field(OrderShippingMethodSerializer())
     def get_shipping_method(self, obj):
