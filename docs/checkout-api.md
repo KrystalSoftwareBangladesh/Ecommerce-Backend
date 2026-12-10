@@ -85,6 +85,7 @@ Request:
 |---|---|---|
 | `shipping_address_id` | int | yes — one of the customer's active SHIPPING addresses |
 | `shipping_method_id` | int | yes |
+| `billing_address_id` | int or null | no — one of the customer's active BILLING addresses; omitted or `null` means "same as shipping" (issue #637) |
 
 Response **200**, both when the checkout is valid and when it is not:
 
@@ -124,6 +125,7 @@ Request:
 |---|---|---|
 | `shipping_address_id` | int | yes |
 | `shipping_method_id` | int | yes |
+| `billing_address_id` | int or null | no — as in validate; omitted or `null` stores the shipping address as the billing address |
 | `idempotency_key` | string, ≤255 | yes — see below |
 | `notes` | string | no (default `""`) |
 
@@ -132,7 +134,7 @@ Responses:
 | Status | When |
 |---|---|
 | **201** | Order created, **or** an identical retry (same key, same inputs) — body is the order detail (section 4), same `id` as the first response. |
-| **400** | Field errors; no active cart (`"No active cart found."`); empty cart; inactive or unpriced product; product with several active variants; invalid address; **address without a valid phone** (`"Add a valid phone number to this shipping address before placing the order."`); no shipping zone or rate; **out of stock** (`"Insufficient stock for …"`, stock-tracked products only); COD payment not configured. Nothing is created. |
+| **400** | Field errors; no active cart (`"No active cart found."`); empty cart; inactive or unpriced product; product with several active variants; invalid address; invalid billing address (`"Invalid or inactive billing address."`: not the customer's own active BILLING address); **address without a valid phone** (`"Add a valid phone number to this shipping address before placing the order."`); no shipping zone or rate; **out of stock** (`"Insufficient stock for …"`, stock-tracked products only); COD payment not configured. Nothing is created. |
 | **409** | The `idempotency_key` was already used with different inputs. Nothing is created. |
 | **401** | Not authenticated. |
 
@@ -205,6 +207,11 @@ the response is a plain array.
                         "address_2": "", "city": "Dhaka", "state": "",
                         "postcode": "1205", "country": "Bangladesh",
                         "phone": "+8801700000000" },
+  "billing_address": { "first_name": "Jane", "last_name": "Doe",
+                       "company": "", "address_1": "123 Test St",
+                       "address_2": "", "city": "Dhaka", "state": "",
+                       "postcode": "1205", "country": "Bangladesh",
+                       "phone": "+8801700000000" },
   "pricing": { "subtotal": 1000.00, "shipping_charge": 60.00,
                "discount_total": 0.00, "tax_total": 0.00,
                "grand_total": 1060.00 },
@@ -246,3 +253,11 @@ released and a cancellation email is sent.
 If two cancel requests for one order arrive at the same moment, one gets
 200 and the other may get 400 rather than "already cancelled"; refetch the
 order to show its state.
+
+## Billing address (issue #637)
+
+`billing_address` in the order detail is the billing address at order time,
+with the same keys as `shipping_address`. It equals the shipping address
+when checkout did not send `billing_address_id`. It is `null` on orders
+placed before billing addresses were stored; show those as "same as the
+shipping address".
