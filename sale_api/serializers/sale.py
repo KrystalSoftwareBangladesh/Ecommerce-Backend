@@ -14,7 +14,6 @@ from sale_api.models import (
     get_next_sale_statuses,
 )
 from customer_api.serializers import CustomerProfileDetailSerializer
-from product_api.serializers import ProductVariantDetailSerializer
 
 
 CUSTOMER_PHONE_REQUIRED_MESSAGE = (
@@ -59,8 +58,19 @@ class SalePaymentMethodSerializer(serializers.ModelSerializer):
         ]
 
 
+class SaleItemVariantSerializer(serializers.ModelSerializer):
+    """The variant fields an order line needs, nothing more."""
+
+    product = serializers.StringRelatedField()
+
+    class Meta:
+        model = ProductVariant
+        fields = ['id', 'sku', 'name', 'color', 'size', 'product']
+        read_only_fields = fields
+
+
 class SaleItemSerializer(serializers.ModelSerializer):
-    product_variant = ProductVariantDetailSerializer(read_only=True)
+    product_variant = SaleItemVariantSerializer(read_only=True)
     product_variant_id = serializers.PrimaryKeyRelatedField(
         queryset=ProductVariant.objects.all(),
         source='product_variant',
@@ -226,7 +236,19 @@ class SaleDetailSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = Sale
-        fields = '__all__'
+        # Explicit, so internal fields (idempotency_key,
+        # request_fingerprint, deleted_at, created_by, updated_by) are
+        # never exposed.
+        fields = [
+            'id', 'invoice_number', 'sale_date', 'channel', 'status',
+            'allowed_next_statuses', 'payment_status', 'customer',
+            'items', 'subtotal_amount', 'discount_amount', 'tax_amount',
+            'shipping_amount', 'total_amount', 'notes',
+            'shipping_address_snapshot', 'shipping_method_snapshot',
+            'payment_method', 'account', 'accounting_transaction',
+            'return_transaction', 'collection_transaction', 'is_active',
+            'created_at', 'updated_at',
+        ]
 
     @extend_schema_field(SaleStatusOptionSerializer(many=True))
     def get_allowed_next_statuses(self, obj):
