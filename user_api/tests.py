@@ -268,3 +268,45 @@ class SignupPhoneRequiredTestCase(TestCase):
         profile = CustomerProfile.objects.get(
             user__email='phone-signup@example.com')
         self.assertEqual(profile.phone, '+8801711000000')
+
+
+class RoleDeleteAPITestCase(TestCase):
+    """Test cases for DELETE /api/v1/roles/{id}/."""
+
+    def setUp(self):
+        self.client = APIClient()
+        self.admin = User.objects.create_user(
+            email='roles-admin@example.com',
+            username='roles-admin',
+            password='SecurePassword123!',
+            is_superuser=True,
+            is_staff=True,
+        )
+        self.client.force_authenticate(user=self.admin)
+        self.role = Group.objects.create(name='Content Manager')
+
+    def _detail_url(self, role):
+        return f'/api/v1/roles/{role.id}/'
+
+    def test_delete_succeeds_for_an_unassigned_role(self):
+        response = self.client.delete(self._detail_url(self.role))
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertFalse(Group.objects.filter(id=self.role.id).exists())
+
+    def test_delete_is_blocked_while_a_user_holds_the_role(self):
+        self.admin.groups.add(self.role)
+
+        response = self.client.delete(self._detail_url(self.role))
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertTrue(Group.objects.filter(id=self.role.id).exists())
+
+    def test_delete_succeeds_once_the_last_user_is_removed(self):
+        self.admin.groups.add(self.role)
+        self.admin.groups.remove(self.role)
+
+        response = self.client.delete(self._detail_url(self.role))
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertFalse(Group.objects.filter(id=self.role.id).exists())
