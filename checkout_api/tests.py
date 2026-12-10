@@ -345,6 +345,46 @@ class AddressPhoneValidationTest(
         self.assertFalse(response.data["is_valid"])
 
 
+class BillingAddressValidationTest(
+    CheckoutValidateTestBase
+):
+    """An optional billing address (issue #637)."""
+
+    def _billing(self, **overrides):
+        data = {
+            "customer": self.address.customer,
+            "address_type": CustomerAddress.AddressType.BILLING,
+            "first_name": "Bill",
+            "last_name": "Payer",
+            "address_1": "9 Billing Rd",
+            "city": "Chattogram",
+            "postcode": "4000",
+            "country": "Bangladesh",
+            "phone": "+8801800000000",
+        }
+        data.update(overrides)
+        return CustomerAddress.objects.create(**data)
+
+    def test_own_billing_address_is_accepted(self):
+        payload = {**self._payload(),
+                   "billing_address_id": self._billing().id}
+        response = self.client.post(self.url, payload, format="json")
+        self.assertTrue(response.data["is_valid"], response.data)
+
+    def test_shipping_address_is_not_a_billing_address(self):
+        payload = {**self._payload(),
+                   "billing_address_id": self.address.id}
+        response = self.client.post(self.url, payload, format="json")
+        self.assertFalse(response.data["is_valid"])
+        self.assertIn("billing address", response.data["errors"][0])
+
+    def test_inactive_billing_address_is_refused(self):
+        payload = {**self._payload(),
+                   "billing_address_id": self._billing(is_active=False).id}
+        response = self.client.post(self.url, payload, format="json")
+        self.assertFalse(response.data["is_valid"])
+
+
 class ShippingZoneValidationTest(
     CheckoutValidateTestBase
 ):
@@ -1831,6 +1871,85 @@ class StorefrontOrderAPITest(OrderCreationTestBase):
         self.assertEqual(
             sale.shipping_address_snapshot["phone"], "+8801700000000"
         )
+
+    def _billing_address(self, user=None):
+        profile = self.address.customer
+        if user is not None:
+            profile = CustomerProfile.objects.create(user=user)
+        return CustomerAddress.objects.create(
+            customer=profile,
+            address_type=CustomerAddress.AddressType.BILLING,
+            first_name="Bill",
+            last_name="Payer",
+            address_1="9 Billing Rd",
+            city="Chattogram",
+            postcode="4000",
+            country="Bangladesh",
+            phone="+8801800000000",
+        )
+
+    def test_billing_defaults_to_the_shipping_address(self):
+        from sale_api.models import Sale
+
+        response = self.client.post(
+            "/api/v1/checkout/confirm/",
+            {
+                "shipping_address_id": self.address.id,
+                "shipping_method_id": self.method.id,
+                "idempotency_key": "api-confirm-billing-same",
+            },
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        sale = Sale.objects.get(pk=response.data["id"])
+        self.assertEqual(
+            sale.billing_address_snapshot, sale.shipping_address_snapshot
+        )
+        self.assertEqual(
+            response.data["billing_address"]["address_1"], "123 Test St"
+        )
+
+    def test_confirm_stores_a_separate_billing_address(self):
+        from sale_api.models import Sale
+
+        billing = self._billing_address()
+        response = self.client.post(
+            "/api/v1/checkout/confirm/",
+            {
+                "shipping_address_id": self.address.id,
+                "shipping_method_id": self.method.id,
+                "billing_address_id": billing.id,
+                "idempotency_key": "api-confirm-billing-own",
+            },
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        sale = Sale.objects.get(pk=response.data["id"])
+        self.assertEqual(
+            sale.billing_address_snapshot["address_1"], "9 Billing Rd")
+        self.assertEqual(
+            sale.shipping_address_snapshot["address_1"], "123 Test St")
+
+    def test_confirm_refuses_someone_elses_billing_address(self):
+        from sale_api.models import Sale
+
+        other = User.objects.create_user(
+            username="other-billing@example.com",
+            email="other-billing@example.com",
+        )
+        response = self.client.post(
+            "/api/v1/checkout/confirm/",
+            {
+                "shipping_address_id": self.address.id,
+                "shipping_method_id": self.method.id,
+                "billing_address_id": self._billing_address(other).id,
+                "idempotency_key": "api-confirm-billing-other",
+            },
+            format="json",
+        )
+        self.assertEqual(
+            response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertFalse(Sale.objects.exists())
 
     def test_confirm_retry_returns_same_order(self):
         payload = {
