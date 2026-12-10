@@ -11,6 +11,7 @@ from EcommerceBackend.core.permission import ModelPermissionAccess
 from django.contrib.auth.models import Group
 
 from user_api.serializers import GroupSerializer
+from user_api.services import delete_group
 
 
 @extend_schema(tags=["Permissions & Groups"])
@@ -30,7 +31,7 @@ class GroupViewSet(viewsets.ModelViewSet):
         return super().partial_update(request, *args, **kwargs)
 
     def perform_destroy(self, instance):
-        instance.delete()
+        delete_group(group=instance)
 
     def destroy(self, request, *args, **kwargs):
         instance = self.get_object()
