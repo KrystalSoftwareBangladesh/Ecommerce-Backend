@@ -17,6 +17,7 @@ from rest_framework.exceptions import ValidationError
 from checkout_api.exceptions import IdempotencyConflict
 
 from EcommerceBackend.core.choices import CartStatus
+from EcommerceBackend.core.phone import is_valid_phone, normalize_phone
 from email_api.constants import EmailType
 from email_api.services.email import EmailService
 from email_api.services.order_notification import (
@@ -174,6 +175,12 @@ def _validate_products(cart_items):
     return errors
 
 
+MISSING_PHONE_MESSAGE = (
+    "Add a valid phone number to this shipping address before "
+    "placing the order."
+)
+
+
 def _validate_address(user, address_id):
     """
     Validate the shipping address belongs to the
@@ -202,6 +209,33 @@ def _validate_address(user, address_id):
         raise ValidationError(
             "Address does not belong to this customer."
         )
+
+    # Every storefront order must be reachable by phone.
+    if not is_valid_phone(address.phone):
+        raise ValidationError(
+            MISSING_PHONE_MESSAGE
+        )
+    return address
+
+
+def _validate_billing_address(user, address_id):
+    """
+    Return the customer's own active BILLING address, or raise.
+    `None` means "same as the shipping address".
+    """
+    if address_id is None:
+        return None
+    address = CustomerAddress.objects.select_related(
+        "customer",
+    ).filter(
+        id=address_id,
+        address_type=CustomerAddress.AddressType.BILLING,
+        is_active=True,
+        deleted_at__isnull=True,
+        customer__user=user,
+    ).first()
+    if address is None:
+        raise ValidationError("Invalid or inactive billing address.")
     return address
 
 
@@ -287,7 +321,7 @@ def _build_item_lines(cart_items):
 
 
 def validate_checkout(*, user, shipping_address_id,
-                      shipping_method_id):
+                      shipping_method_id, billing_address_id=None):
     """
     Validate the user's checkout and return a
     calculated summary.
@@ -356,6 +390,7 @@ def validate_checkout(*, user, shipping_address_id,
         address = _validate_address(
             user, shipping_address_id
         )
+        _validate_billing_address(user, billing_address_id)
     except ValidationError as exc:
         return {
             "is_valid": False,
@@ -427,6 +462,7 @@ def _build_fingerprint(
     shipping_address_id,
     shipping_method_id,
     notes,
+    billing_address_id=None,
 ):
     """
     Build a canonical SHA-256 fingerprint of the
@@ -435,16 +471,21 @@ def _build_fingerprint(
     The fingerprint is deterministic: the same
     inputs always produce the same hash.
     """
+    inputs = {
+        'shipping_address_id': (
+            shipping_address_id
+        ),
+        'shipping_method_id': (
+            shipping_method_id
+        ),
+        'notes': (notes or '').strip(),
+    }
+    # Only when given, so a request without a billing address keeps
+    # the fingerprint it had before billing addresses existed.
+    if billing_address_id is not None:
+        inputs['billing_address_id'] = billing_address_id
     canonical = json.dumps(
-        {
-            'shipping_address_id': (
-                shipping_address_id
-            ),
-            'shipping_method_id': (
-                shipping_method_id
-            ),
-            'notes': (notes or '').strip(),
-        },
+        inputs,
         sort_keys=True,
         separators=(',', ':'),
     )
@@ -501,7 +542,7 @@ def _snapshot_address(address):
         'state': address.state,
         'postcode': address.postcode,
         'country': address.country,
-        'phone': address.phone,
+        'phone': normalize_phone(address.phone),
     }
 
 
@@ -536,6 +577,7 @@ def create_order(
     shipping_method_id,
     idempotency_key,
     notes='',
+    billing_address_id=None,
 ):
     """
     Create a storefront order from the user's
@@ -566,6 +608,7 @@ def create_order(
         shipping_address_id,
         shipping_method_id,
         notes,
+        billing_address_id,
     )
 
     customer = user.customer_profile
@@ -637,6 +680,9 @@ def create_order(
     address = _validate_address(
         user, shipping_address_id
     )
+    billing_address = _validate_billing_address(
+        user, billing_address_id
+    )
 
     # --- Step 5: Validate shipping ---
     shipping = _resolve_shipping(
@@ -682,6 +728,9 @@ def create_order(
                 total_amount=grand_total,
                 shipping_address_snapshot=(
                     _snapshot_address(address)
+                ),
+                billing_address_snapshot=(
+                    _snapshot_address(billing_address or address)
                 ),
                 shipping_method_snapshot={
                     'id': shipping['method_id'],

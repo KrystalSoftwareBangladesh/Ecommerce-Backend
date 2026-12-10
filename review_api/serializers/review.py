@@ -4,14 +4,30 @@ from rest_framework import serializers
 from product_api.models import Product
 from review_api.models import Review
 from review_api.services.review import (
+    REVIEW_ALREADY_REVIEWED,
+    REVIEW_NOT_PURCHASED,
     create_review,
     update_review,
 )
+from user_api.models import User
 from user_api.serializers import UserSummarySerializer
 
 
+class ReviewerSerializer(serializers.ModelSerializer):
+    """
+    Public representation of a review author.
+
+    Review lists are readable anonymously, so the author is exposed by
+    display name only, never by email or username.
+    """
+
+    class Meta:
+        model = User
+        fields = ["id", "full_name"]
+
+
 class ReviewListSerializer(serializers.ModelSerializer):
-    created_by = UserSummarySerializer(read_only=True)
+    created_by = ReviewerSerializer(read_only=True)
     status_label = serializers.CharField(
         source="get_status_display",
         read_only=True,
@@ -29,6 +45,32 @@ class ReviewListSerializer(serializers.ModelSerializer):
             "is_verified_purchase",
             "created_at",
             "created_by",
+        ]
+
+
+class ReviewProductSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = Product
+        fields = ["id", "name", "slug"]
+
+
+class ReviewAdminListSerializer(ReviewListSerializer):
+    """
+    Moderation list and detail (`GET /api/v1/reviews/` and
+    `GET /api/v1/reviews/{id}/`, behind `view_review`): adds
+    the product, the reviewer's contact details and the approval record.
+    """
+
+    product = ReviewProductSerializer(read_only=True)
+    created_by = UserSummarySerializer(read_only=True)
+    approved_by = ReviewerSerializer(read_only=True)
+
+    class Meta(ReviewListSerializer.Meta):
+        fields = ReviewListSerializer.Meta.fields + [
+            "product",
+            "approved_at",
+            "approved_by",
+            "updated_at",
         ]
 
 
@@ -85,3 +127,11 @@ class ReviewCreateUpdateSerializer(serializers.ModelSerializer):
 class ProductReviewSummarySerializer(serializers.Serializer):
     average_rating = serializers.FloatField(allow_null=True)
     total_reviews = serializers.IntegerField()
+
+
+class ReviewEligibilitySerializer(serializers.Serializer):
+    can_review = serializers.BooleanField()
+    reason = serializers.ChoiceField(
+        choices=[REVIEW_NOT_PURCHASED, REVIEW_ALREADY_REVIEWED],
+        allow_null=True,
+    )

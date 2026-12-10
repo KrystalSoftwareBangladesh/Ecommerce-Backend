@@ -13,7 +13,7 @@ repository. Business rules that govern these entities are in
 | `user_api` | Accounts, authentication, roles (Django `Group`s), permissions | `User` |
 | `customer_api` | Customer profile attached to a user account, saved billing/shipping addresses | `CustomerProfile`, `CustomerAddress` |
 | `category_api` | Hierarchical product categorisation, storefront menu, bulk import | `Category` |
-| `product_api` | Catalogue: products, variants, price history, brands, images | `Product`, `ProductVariant`, `ProductPriceHistory`, `Brand`, `ProductImage` |
+| `product_api` | Catalogue: products, variants, price history, brands, images, structured attributes | `Product`, `ProductVariant`, `ProductPriceHistory`, `Brand`, `ProductImage`, `Attribute`, `AttributeValue`, `ProductAttributeValue` |
 | `origin_api` | Hierarchical country/region of origin | `Origin` |
 | `supplier_api` | Suppliers and their category coverage | `Supplier` |
 | `inventory_api` | Auditable stock movement ledger | `InventoryMovement` |
@@ -22,6 +22,7 @@ repository. Business rules that govern these entities are in
 | `account_api` | Chart of accounts (double-entry) | `ChartOfAccount` |
 | `transaction_api` | Accounting journal: transactions and their debit/credit lines | `AccountingTransaction`, `AccountingTransactionLine` |
 | `review_api` | Product reviews with moderation | `Review` |
+| `product_question_api` | Product questions asked by customers or guests and answered by staff, plus staff-written FAQs (issue #628) | `ProductQuestion` |
 | `wishlist_api` | Per-user product wishlist | `Wishlist` |
 | `cart_api` | Shopping cart and cart lines | `Cart`, `CartItem` |
 | `meta_api` | Choice/enum lookups for clients (currently moderation statuses) and the read-only sitemap URL feed | *(none)* |
@@ -54,6 +55,7 @@ Product   ──> Origin            (FK, nullable)
 Product 1──* ProductVariant     (sku; a product with none gets a default `P-<id>` variant at its first storefront sale)
 Product 1──* ProductImage       (stores width/height resolution, set at write time)
 Product 1──* ProductPriceHistory
+Product 1──* ProductAttributeValue *──1 AttributeValue *──1 Attribute
 
 Brand                            (standalone — no FK to Product; see note)
 
@@ -81,6 +83,7 @@ ChartOfAccount ──> AccountingTransaction   (opening_transaction)
 AccountingTransaction 1──* AccountingTransactionLine ──> ChartOfAccount
 
 Review   ──> Product   (unique per created_by + product, moderated)
+ProductQuestion ──> Product   (asked_by ──> User, answered_by ──> User)
 Wishlist ──> Product   (owner is created_by)
 Cart     ──> (owner is created_by, status ACTIVE/CHECKED_OUT/ABANDONED)
 Cart  1──* CartItem ──> Product
@@ -119,9 +122,18 @@ deleted). A builder also has ordered `BuilderStepGroup`s; `BuilderStep.group`
 is an optional `SET_NULL` FK to a group of the same builder (issue #613).
 `system_builder_api` holds no FK to `Product` anywhere; a step's
 eligible products are resolved at request time from its mapped categories,
-never stored. There is no `ProductAttribute`/compatibility model yet -
-`Product.specifications` remains free text, not structured data (see
+never stored. Products can carry structured attributes
+(`Attribute`/`AttributeValue`, issue #615), but no builder compatibility
+rule uses them yet (see
 [business-rules.md](business-rules.md#system-builder)).
+
+**Note on product attributes:** `Attribute` (e.g. "RAM Type") `1──*`
+`AttributeValue` (e.g. "DDR5"); `ProductAttributeValue` links a product to a
+value (unique per product + value, indexed on value + product for filtering).
+Values are shared by every product that has them, so a storefront filter
+lists each value once. There is no attribute-to-category mapping: a
+category's filters are derived from the attributes its products carry. See
+[business-rules.md](business-rules.md#product-attributes).
 
 **Note on scan targets:** `ContentScan` does not use a foreign key to the
 object it scanned. It records `content_type` (a `ScanContentType` choice)
@@ -157,6 +169,8 @@ rule types are separate models.
 | `ClientType` | `request_log_api/models/choices.py` | `WEB`, `MOBILE`, `ADMIN`, `EXTERNAL`, `UNKNOWN` |
 | `DeviceType` | `request_log_api/models/choices.py` | `DESKTOP`, `MOBILE`, `TABLET`, `BOT`, `UNKNOWN` |
 | `BlogPostStatus` | `blog_api/models/choices.py` | `DRAFT`, `PUBLISHED` |
+| `ProductQuestionStatus` | `product_question_api/models/product_question.py` | `PENDING`, `PUBLISHED`, `HIDDEN` |
+| `ProductQuestionSource` | `product_question_api/models/product_question.py` | `CUSTOMER`, `STAFF` |
 
 Enums surfaced in the OpenAPI schema are named via `ENUM_NAME_OVERRIDES` in
 `EcommerceBackend/settings.py`. Add an entry there when introducing a new
@@ -177,6 +191,7 @@ Declared in `Meta.permissions` and shipped with a migration:
   `view_request_log_response_payload`, `view_request_log_error_details`,
   `view_request_log_traceback`
 - `blog_api.BlogPost` — `publish_blog_post`, `unpublish_blog_post`
+- `review_api.Review` — `approve_review`, `reject_review`
 - `cms_api.CmsSection` — `publish_cms_section`,
   `unpublish_cms_section`, `archive_cms_section`
 - `cms_api.CmsPage` — `publish_cms_page`, `unpublish_cms_page`,

@@ -57,6 +57,189 @@ Brand represents a product manufacturer or brand name.
 - Search available by name and description
 - Publicly readable, authenticated create/update/delete
 
+### Product attributes
+
+Structured, filterable product properties (issue #615). Generic for every
+storefront: no attribute or value is seeded.
+
+- An `Attribute` (e.g. "RAM Type") has a `name` (unique among active
+  attributes, case-insensitive), a `slug` generated from the name on create
+  and **never changed** (filter URLs stay stable), an optional `group`
+  (specification section, e.g. "Memory"), `unit`, `is_filterable` and
+  `display_order`.
+- An `AttributeValue` belongs to one attribute. Two values of the same
+  attribute are the same value when they match **ignoring case, spaces,
+  hyphens and underscores** ("16GB" = "16 gb" = "16-GB"); other punctuation
+  counts ("1.5TB" is not "15TB"). The same text under another attribute is a
+  separate value. Its `slug` is generated on create and never changed;
+  `numeric_value` is always derived from the value's leading number
+  ("3200MHz" -> 3200) and used for natural ordering.
+- `POST /api/v1/attribute-values/` is get-or-create: a matching active value
+  is returned with 200 instead of creating a duplicate (201 when created).
+  Renaming a value onto another existing value is rejected (400).
+- Deleting a value, or an attribute, is **blocked (400) while an active
+  product uses it**; links held only by inactive products are removed and
+  the value/attribute is soft-deleted.
+- A product's values are set with `attribute_value_ids` on product
+  create/update, which **replaces** the whole set; omitting the field leaves
+  it unchanged. Product detail returns `attributes`, grouped per attribute in
+  display order.
+- Admin endpoints (`/attributes/`, `/attribute-values/`) are guarded by
+  Django model permissions (`view_`/`add_`/`change_`/`delete_attribute` and
+  `..._attributevalue`).
+
+#### Filtering and facets
+
+- `GET /api/v1/products/?attr_<attribute-slug>=<value-slug>,<value-slug>`:
+  values of one attribute are **OR**, different attributes are **AND**. An
+  unknown attribute or value matches no product.
+- `GET /api/v1/products/attribute-facets/` (public, unpaginated) takes the
+  same `categories`, `brands`, `search` and `attr_*` parameters as the list,
+  so its counts always describe the list's own scope. It returns filterable
+  attributes (`is_filterable=True`) and their values with the number of
+  matching active products.
+- Counts are **disjunctive**: when counting one attribute, that attribute's
+  own selection is ignored and every other selection applies, so an
+  unselected value of a selected attribute still shows what picking it would
+  add. A selected value is always returned (`selected: true`), even with a
+  count of 0, so it can be cleared.
+- A category's filters are derived from its products' attributes; there is no
+  per-category attribute configuration.
+
+#### Importing from `short_description`
+
+`python manage.py import_short_description_attributes` turns the
+`<li>Key: Value</li>` bullets of legacy `short_description` HTML into
+attributes (service `product_api/services/attribute_import.py`).
+
+- **Additive and idempotent**: it adds only values a product does not have,
+  never removes one, and a re-run changes nothing. `short_description` is
+  never modified.
+- Attributes it creates are **specification-only** (`is_filterable=False`);
+  an admin decides later which become storefront filters. An existing
+  attribute with the same name (ignoring case, spaces, hyphens, underscores)
+  is reused and keeps its settings.
+- Key spelling variants merge into one attribute through `KEY_ALIASES`
+  (`Ram` and `RAM` → `RAM`); otherwise the most common spelling is used.
+- Never imported: keys that duplicate a product field or are commerce data
+  owned elsewhere (`Model`, `MPN`, `Brand`, `SKU`, prices, stock), empty or
+  `N/A` values, keys over 40 characters or 5 words, values over 255
+  characters.
+- Values are imported as written; a value holding several facts
+  (`IPS, 75Hz, 5ms`) stays one value. Splitting such values into separate
+  filterable attributes is a later, per-category step.
+- Options: `--dry-run` (write nothing), `--report <csv>` (one row per
+  attribute: imported, products, distinct values, key spellings, samples),
+  `--category <id>`, `--limit <n>`, `--min-products <n>` (skip keys used by
+  fewer than N products; default 1, every key).
+
+---
+
+## Product reviews
+
+- A customer reviews a product with `POST /api/v1/reviews/` (`product`,
+  `rating` 1-5, `title`, `body`; authenticated). Every new or edited review
+  is `PENDING` until moderated. One non-rejected review per user per
+  product; a second is `400 "You have already reviewed this product."`.
+- **Only a user who has ordered the product may review it.** A qualifying
+  order is an active `Sale` of the user's customer profile, from any
+  channel, in any status except `CANCELLED` or `RETURNED` (so `PENDING`
+  onward), containing a variant of the product. There is no bypass for
+  Owner/Staff accounts. Otherwise create is `400 "Only customers who have
+  ordered this product can review it."`. A review created under this rule
+  is stored with `is_verified_purchase=True`. Reviews that existed before
+  the rule are left as they are.
+- `GET /api/v1/products/{id}/review-eligibility/` (authenticated) returns
+  `{can_review, reason}`, `reason` being `ALREADY_REVIEWED`,
+  `NOT_PURCHASED` or `null`, so the storefront can hide the review form.
+- The storefront reads `GET /api/v1/products/{id}/reviews/` (public):
+  approved, active reviews, plus the caller's own pending review when
+  authenticated. `GET /api/v1/products/{id}/review-summary/` returns the
+  average rating and count over approved, active reviews only.
+- Review lists are public, so the author (`created_by`) is exposed as
+  `id` and `full_name` only — never email or username.
+- **Moderation (admin panel).** `GET /api/v1/reviews/` lists every active
+  review in any status (filters `status`, `product`, `rating`, `search`)
+  and requires `view_review`; it adds the product, the reviewer's contact
+  details and `approved_at`/`approved_by` (`GET /api/v1/reviews/{id}/`
+  returns the same shape). `POST .../{id}/approve/`
+  requires `approve_review`; `POST .../{id}/reject/` requires
+  `reject_review`. A rejected review frees the customer to review again,
+  so it cannot be approved while that customer has another non-rejected
+  review of the product (`400`). There is no update or delete action in
+  the admin panel: `PUT`/`PATCH`/`DELETE` on `/api/v1/reviews/{id}/` are
+  `405`, for every role.
+
+---
+
+## Product questions
+
+Product questions and answers (the storefront FAQ) live in
+`product_question_api` (issue #628). A `ProductQuestion` belongs to exactly
+one product.
+
+### Asking
+
+`POST /api/v1/products/{id}/questions/` is open to everyone:
+
+- A signed-in user asks as themselves; the question shows their full name.
+- A guest sends `name` plus an `email` or a `phone` (at least one, both
+  allowed). The phone is normalised to one form — spaces, hyphens, dots and
+  parentheses removed, an optional leading `+` kept — and must then be 7-15
+  digits.
+- Asking is throttled: 5 per hour per guest IP, 20 per hour per signed-in
+  user. There is no CAPTCHA.
+
+### The guest's account
+
+Every guest question is linked to a user account:
+
+1. an account whose email matches (case-insensitive), else
+2. the oldest customer profile whose `phone` equals the normalised phone,
+   else
+3. a new `CUSTOMER` user with **no usable password** (username = the email,
+   or a UUID) and a `WEBSITE` customer profile holding the phone.
+
+An existing account is never changed, and the response is the same whether
+an account existed or not. What the guest typed is kept on the question
+(`asker_name`, `contact_email`, `contact_phone`) for staff only.
+
+**Phone is not a login credential.** A phone-only guest account cannot sign
+in; staff can still contact them. Phone login (with OTP) is out of scope.
+`CustomerProfile.phone` is free text and not unique, so existing profiles
+stored in another format do not match.
+
+A guest claims an email account through **"forgot password"**, which proves
+they own the email. Signup with that email still returns `400`, with a
+message pointing to "Forgot password"; signup never takes over an account.
+
+### Visibility
+
+| Status | Storefront |
+|---|---|
+| `PENDING` | not shown, except to the signed-in asker |
+| `PUBLISHED` | shown (always has an answer) |
+| `HIDDEN` | not shown |
+
+`GET /api/v1/products/{id}/questions/` returns `PUBLISHED` questions (plus
+the signed-in user's own `PENDING` ones), ordered by `display_order`, then
+newest. It never returns the asker's account or contact details.
+
+### Staff management
+
+`/api/v1/product-questions/` uses the standard Django model permissions:
+
+| Action | Permission |
+|---|---|
+| list, retrieve (all statuses, contact details) | `view_productquestion` |
+| create a staff FAQ — question and answer, published at once | `add_productquestion` |
+| edit (`PATCH`), `answer`, `publish`, `hide` | `change_productquestion` |
+| delete (soft delete) | `delete_productquestion` |
+
+`POST .../{id}/answer/` saves the answer and publishes. `publish` needs an
+answer (`400` otherwise). A published question's answer cannot be cleared
+with `PATCH`; hide it first. No emails are sent for questions or answers.
+
 ---
 
 ## Authentication
@@ -65,9 +248,15 @@ Public registration endpoint (`POST /api/v1/auth/register/`) allows website cust
 
 Registration creates:
 - User account with email and hashed password
-- CustomerProfile with default type "WEBSITE"
+- CustomerProfile with default type "WEBSITE" and the customer's phone
 
-Email must be unique.
+A valid `phone` is required (issue #630; format in
+[Phone numbers](#phone-numbers)). It is stored on the profile in its
+normalised form. It is contact data only, not a login credential.
+
+Email must be unique. An account created for a guest product question has
+no password; signing up with its email returns `400` pointing to "Forgot
+password", which sets the password (see [Product questions](#product-questions)).
 
 ---
 
@@ -105,6 +294,26 @@ Sales may:
 - Create accounting transactions
 
 Stock must be validated before sale completion.
+
+Every order needs a customer phone (issue #630). A staff-created order
+(`POST /api/v1/sales/`, any channel) is refused with `400` on `customer`
+when that customer profile has no valid phone. Changing an order's customer
+checks the new customer the same way. Other edits to an existing order whose
+customer has no phone are still allowed. Storefront orders take the phone
+from the shipping address instead (see [Storefront orders](#storefront-orders)).
+
+The sale detail response (`GET /api/v1/sales/{id}/`, and the create,
+update and status-update responses) lists its fields explicitly (issue
+#635). It never returns the internal `idempotency_key`,
+`request_fingerprint`, `deleted_at`, `created_by` or `updated_by`. Each
+item's `product_variant` is compact: `id`, `sku`, `name`, `color`, `size`
+and the product's name. The shipping address and method are in
+`shipping_address_snapshot` / `shipping_method_snapshot`: filled by
+storefront checkout, and `{}` on staff-created orders. The billing address
+is in `billing_address_snapshot` (issue #637, same keys; see
+[Storefront orders](#storefront-orders)). They stay in the
+detail response because they are columns on the sale row and cost no extra
+query.
 
 `GET /api/v1/sales/summary/` and `GET /api/v1/sales/amount-summary/`
 return read-only sales counts and `total_amount` sums grouped by status
@@ -190,6 +399,21 @@ API contract: [checkout-api.md](checkout-api.md).
   task (approved 2026-10-13): stock is released, status becomes
   `CANCELLED`, and the customer is emailed to place a new order. An expired
   order can never be confirmed.
+- Every storefront order needs a phone (issue #630). Checkout validation
+  (`/api/v1/checkout/validate/`) and order creation
+  (`/api/v1/checkout/confirm/`) refuse a shipping address without a valid
+  phone, with "Add a valid phone number to this shipping address before
+  placing the order." The order's `shipping_address_snapshot.phone` stores
+  the normalised phone. Staff-created orders need a customer phone instead
+  (see [Sales](#sales)). The number is not verified by SMS yet.
+- A storefront order stores a billing address (issue #637) in
+  `Sale.billing_address_snapshot`. Checkout accepts an optional
+  `billing_address_id`, which must be one of the customer's own active
+  `BILLING` addresses. Without it the billing address is the shipping
+  address, copied. Orders placed before this, and staff-created orders,
+  keep `{}`: a storefront order with `{}` is shown as "same as shipping
+  address", and a staff order as having no billing address. Public order
+  tracking never exposes it.
 - Customers may cancel only their own PENDING orders. Status changes lock
   the Sale row, so a cancellation cannot overwrite a confirmation.
 - Discounts and taxes are not supported on storefront orders: confirmation
@@ -262,8 +486,35 @@ Creating an address (`POST /api/v1/customer-addresses/`) provisions a
 Any authenticated user is eligible; role is not checked.
 
 An existing inactive profile is never reactivated or replaced: creation
-fails with `400`. Listing addresses (`GET /api/v1/customer-addresses/`)
-never provisions a profile — a user without one gets an empty list.
+fails with `400`. A provisioned profile takes the new address's phone.
+Listing addresses (`GET /api/v1/customer-addresses/`) never provisions a
+profile — a user without one gets an empty list.
+
+### Phone numbers
+
+A phone is required (issue #630) on:
+
+- every customer address, shipping and billing
+  (`/api/v1/customer-addresses/`);
+- signup (`POST /api/v1/auth/register/`);
+- a customer created by staff (`POST /api/v1/customers/`);
+- every order: the shipping address of a storefront order, the customer of
+  a staff order.
+
+One format, deliberately generic because the backend serves several
+storefronts: `EcommerceBackend/core/phone.py` removes spaces, hyphens, dots
+and parentheses, keeps an optional leading `+`, and requires 7-15 digits.
+Serializers use `EcommerceBackend.core.serializers.fields.PhoneField`, which
+stores that normalised form. A storefront may add a stricter local check of
+its own.
+
+A phone can never be cleared: an update that sends a phone must send a valid
+one. A partial update that leaves the phone out is still accepted, so an
+older phone-less address or profile can be edited and given a phone later.
+Existing rows are not migrated, and the database columns stay optional. A
+product-question guest is the one exception: they give an email **or** a
+phone (see [Product questions](#product-questions)), so their account may
+have no phone. Phones are not verified by SMS yet.
 
 ### Customer signup report
 
@@ -948,7 +1199,8 @@ endpoint that lets anyone look up an order by its invoice number.
   `shipping_method_snapshot` and `items` (product name, variant name,
   SKU, quantity, unit price, line total).
 - **Never exposed**: customer identity and contact details,
-  `shipping_address_snapshot` (contains name/phone/address), `notes`,
+  `shipping_address_snapshot` and `billing_address_snapshot` (contain
+  name/phone/address), `notes`,
   all payment information (`payment_status`, `payment_method`, `account`
   and transactions), `idempotency_key`, `request_fingerprint`.
 - Unknown, soft-deleted or missing invoice numbers return **404**; no
@@ -1112,6 +1364,15 @@ duration, timestamp, user, error message and exception type - and omits the
 payload fields entirely rather than blanking them, so a withheld payload
 cannot be mistaken for an empty one.
 
+Review (`review_api.Review`):
+
+- `approve_review` - required by `POST /api/v1/reviews/{id}/approve/`
+- `reject_review` - required by `POST /api/v1/reviews/{id}/reject/`
+- `view_review` (Django's own) - required by `GET /api/v1/reviews/` and
+  `GET /api/v1/reviews/{id}/`
+
+Holding one moderation permission does not grant the other.
+
 Blog (`blog_api.BlogPost`):
 
 - `publish_blog_post` - required by
@@ -1148,3 +1409,26 @@ than the `add_*` codename `ModelPermissionAccess` would otherwise infer
 from the action's `POST` method, via each ViewSet's `custom_permissions`.
 `BuilderStepCategoryViewSet` has no public action at all - customers never
 see raw category mappings, only the products a step resolves to.
+
+Back-office endpoints that previously fell back to plain `IsAuthenticated`
+(issue #626) now require Django model permissions through
+`ModelPermissionAccess`, the same as the apps above, so a self-registered
+CUSTOMER account - which is authenticated but holds no model permissions -
+cannot reach them:
+
+- `sale_api.Sale`: every `SaleViewSet` action requires the matching
+  `view_sale`/`add_sale`/`change_sale`/`delete_sale`, except
+  `mark_cod_paid` (`collect_sale_payment`, unchanged) and the public
+  `track/{invoice_number}/` lookup.
+- `product_api.Product`: `list`/`retrieve` and the review/variant/category
+  sub-resources stay exactly as they were (public or customer-facing);
+  only `create`/`update`/`partial_update`/`destroy` now require
+  `add_product`/`change_product`/`delete_product`.
+- `product_api.ProductVariant`, `supplier_api.Supplier`,
+  `account_api.ChartOfAccount`, `inventory_api.InventoryMovement`,
+  `shipping_api.ShippingMethod`, `shipping_api.ShippingRate`: fully staff
+  endpoints, every action gated by the matching model permission.
+- `shipping_api.ShippingZone`: `list`/`retrieve`/`create`/`update`/
+  `partial_update`/`destroy` require the matching model permission;
+  `available` (the checkout zone picker) stays `IsAuthenticated` only, as
+  any customer must be able to call it.

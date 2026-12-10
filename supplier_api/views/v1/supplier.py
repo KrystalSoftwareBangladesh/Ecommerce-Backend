@@ -6,9 +6,9 @@ from drf_spectacular.utils import extend_schema
 import django_filters
 
 from rest_framework import viewsets, filters, status
-from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
+from EcommerceBackend.core.permission import ModelPermissionAccess
 from supplier_api.models import Supplier, PaymentType
 from supplier_api.serializers import (
     SupplierListSerializer,
@@ -32,7 +32,7 @@ class SupplierFilter(django_filters.FilterSet):
 
 @extend_schema(tags=["Suppliers"])
 class SupplierViewSet(viewsets.ModelViewSet):
-    permission_classes = [IsAuthenticated]
+    permission_classes = [ModelPermissionAccess]
     filter_backends = [
         DjangoFilterBackend,
         filters.SearchFilter,

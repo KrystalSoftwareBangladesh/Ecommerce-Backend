@@ -1,8 +1,11 @@
-from io import BytesIO
+import os
+import tempfile
+from io import BytesIO, StringIO
 from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Permission
+from django.core.management import call_command
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import TestCase
 from PIL import Image as PilImage
@@ -10,7 +13,14 @@ from rest_framework import status
 from rest_framework.test import APIClient
 
 from category_api.models import Category
-from product_api.models import Product, ProductVariant, ProductImage
+from product_api.models import (
+    Attribute,
+    AttributeValue,
+    Product,
+    ProductAttributeValue,
+    ProductImage,
+    ProductVariant,
+)
 from product_api.services import (
     get_product_image_optimize_run,
     get_product_image_recalc_run,
@@ -22,6 +32,12 @@ from product_api.services import (
     start_product_image_optimize_run,
     start_product_image_recalc_run,
     upload_product_image,
+    delete_attribute,
+    get_or_create_attribute_value,
+)
+from product_api.services.attribute_import import (
+    extract_short_description_pairs,
+    skip_reason,
 )
 from product_api.tasks import (
     optimize_product_image_task,
@@ -38,6 +54,10 @@ class ProductVariantApiTests(TestCase):
             password='secret123'
         )
         self.client.force_authenticate(user=self.user)
+        self.user.user_permissions.add(
+            Permission.objects.get(codename='add_productvariant'),
+            Permission.objects.get(codename='view_productvariant'),
+        )
         self.product = Product.objects.create(
             name='Sample Product',
             current_selling_price='10.00',
@@ -125,6 +145,69 @@ class ProductVariantApiTests(TestCase):
         self.assertEqual(response.data['results'][0]['name'], 'Filtered Product')
 
 
+class ProductWriteAuthorizationTests(TestCase):
+    """A plain authenticated customer cannot write catalog data."""
+
+    def setUp(self):
+        self.client = APIClient()
+        self.customer = get_user_model().objects.create_user(
+            email='shopper@example.com',
+            username='shopper',
+            password='secret123',
+        )
+        self.product = Product.objects.create(
+            name='Locked Product',
+            current_selling_price='10.00',
+            slug='locked-product',
+        )
+
+    def test_customer_cannot_create_or_write_a_product(self):
+        self.client.force_authenticate(user=self.customer)
+
+        self.assertEqual(
+            self.client.post(
+                '/api/v1/products/',
+                {'name': 'New', 'current_selling_price': '5.00'},
+                format='json',
+            ).status_code,
+            status.HTTP_403_FORBIDDEN,
+        )
+        self.assertEqual(
+            self.client.patch(
+                f'/api/v1/products/{self.product.id}/',
+                {'name': 'Renamed'},
+                format='json',
+            ).status_code,
+            status.HTTP_403_FORBIDDEN,
+        )
+        self.assertEqual(
+            self.client.delete(
+                f'/api/v1/products/{self.product.id}/',
+            ).status_code,
+            status.HTTP_403_FORBIDDEN,
+        )
+        self.assertEqual(
+            self.client.get('/api/v1/products/').status_code,
+            status.HTTP_200_OK,
+        )
+
+    def test_customer_cannot_create_a_product_variant(self):
+        self.client.force_authenticate(user=self.customer)
+
+        self.assertEqual(
+            self.client.post(
+                '/api/v1/product-variants/',
+                {'product': self.product.id, 'sku': 'SKU-LOCKED'},
+                format='json',
+            ).status_code,
+            status.HTTP_403_FORBIDDEN,
+        )
+        self.assertEqual(
+            self.client.get('/api/v1/product-variants/').status_code,
+            status.HTTP_403_FORBIDDEN,
+        )
+
+
 class ProductIsZeroFilterTests(TestCase):
     def setUp(self):
         self.client = APIClient()
@@ -178,6 +261,10 @@ class ProductWriteSerializerTests(TestCase):
             password='secret123',
         )
         self.client.force_authenticate(user=self.user)
+        self.user.user_permissions.add(
+            Permission.objects.get(codename='add_product'),
+            Permission.objects.get(codename='change_product'),
+        )
 
     def _create_product(self, name='Widget', price='10.00'):
         return Product.objects.create(
@@ -1440,3 +1527,502 @@ class ProductCategoriesActionTests(TestCase):
         self.assertEqual(data[0]['product_id'], self.uncategorized.pk)
         self.assertEqual(data[0]['product_slug'], 'no-category-product')
         self.assertEqual(data[0]['categories'], [])
+
+
+def _grant_perms(user, *codenames):
+    for codename in codenames:
+        user.user_permissions.add(
+            Permission.objects.get(
+                codename=codename, content_type__app_label='product_api',
+            )
+        )
+    return get_user_model().objects.get(pk=user.pk)
+
+
+class AttributeValueServiceTests(TestCase):
+    def setUp(self):
+        self.capacity = Attribute.objects.create(name='Capacity')
+
+    def test_matching_ignores_case_spaces_and_hyphens(self):
+        first, created = get_or_create_attribute_value(
+            attribute=self.capacity, value='16GB',
+        )
+        self.assertTrue(created)
+        for variant in ('16 gb', '16-GB', ' 16_gb '):
+            same, created = get_or_create_attribute_value(
+                attribute=self.capacity, value=variant,
+            )
+            self.assertFalse(created)
+            self.assertEqual(same.pk, first.pk)
+
+    def test_decimal_point_is_not_ignored(self):
+        small, _ = get_or_create_attribute_value(
+            attribute=self.capacity, value='1.5TB',
+        )
+        large, created = get_or_create_attribute_value(
+            attribute=self.capacity, value='15TB',
+        )
+        self.assertTrue(created)
+        self.assertNotEqual(small.pk, large.pk)
+
+    def test_numeric_value_and_slug_are_derived(self):
+        value, _ = get_or_create_attribute_value(
+            attribute=self.capacity, value='3200 MHz',
+        )
+        self.assertEqual(float(value.numeric_value), 3200.0)
+        self.assertEqual(value.slug, '3200-mhz')
+        text, _ = get_or_create_attribute_value(
+            attribute=self.capacity, value='Integrated',
+        )
+        self.assertIsNone(text.numeric_value)
+
+    def test_same_value_allowed_under_another_attribute(self):
+        other = Attribute.objects.create(name='Cache')
+        a, _ = get_or_create_attribute_value(
+            attribute=self.capacity, value='16GB',
+        )
+        b, created = get_or_create_attribute_value(
+            attribute=other, value='16GB',
+        )
+        self.assertTrue(created)
+        self.assertNotEqual(a.pk, b.pk)
+
+    def test_attribute_slug_is_stable_after_rename(self):
+        self.assertEqual(self.capacity.slug, 'capacity')
+        self.capacity.name = 'Memory Capacity'
+        self.capacity.save()
+        self.capacity.refresh_from_db()
+        self.assertEqual(self.capacity.slug, 'capacity')
+
+    def test_delete_attribute_in_use_is_blocked(self):
+        value, _ = get_or_create_attribute_value(
+            attribute=self.capacity, value='16GB',
+        )
+        product = Product.objects.create(
+            name='Stick', current_selling_price=10,
+        )
+        ProductAttributeValue.objects.create(product=product, value=value)
+        with self.assertRaises(Exception):
+            delete_attribute(attribute=self.capacity)
+        self.capacity.refresh_from_db()
+        self.assertIsNone(self.capacity.deleted_at)
+
+
+class AttributeApiTests(TestCase):
+    def setUp(self):
+        self.client = APIClient()
+        self.user = get_user_model().objects.create_user(
+            email='attr@example.com', username='attr', password='secret123',
+        )
+        self.attribute = Attribute.objects.create(name='RAM Type')
+
+    def test_requires_authentication(self):
+        response = self.client.get('/api/v1/attributes/')
+        self.assertEqual(response.status_code, status.HTTP_401_UNAUTHORIZED)
+
+    def test_requires_model_permission(self):
+        self.client.force_authenticate(user=self.user)
+        response = self.client.get('/api/v1/attributes/')
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+
+    def test_view_permission_lists_attributes_with_value_count(self):
+        AttributeValue.objects.create(attribute=self.attribute, value='DDR5')
+        user = _grant_perms(self.user, 'view_attribute')
+        self.client.force_authenticate(user=user)
+        response = self.client.get('/api/v1/attributes/')
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        row = response.data['results'][0]
+        self.assertEqual(row['slug'], 'ram-type')
+        self.assertEqual(row['values_count'], 1)
+
+    def test_create_rejects_case_insensitive_duplicate_name(self):
+        user = _grant_perms(self.user, 'add_attribute')
+        self.client.force_authenticate(user=user)
+        response = self.client.post(
+            '/api/v1/attributes/', {'name': 'ram type'}, format='json',
+        )
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_value_create_is_get_or_create(self):
+        user = _grant_perms(self.user, 'add_attributevalue')
+        self.client.force_authenticate(user=user)
+        url = '/api/v1/attribute-values/'
+        first = self.client.post(
+            url, {'attribute': self.attribute.pk, 'value': 'DDR5'},
+            format='json',
+        )
+        self.assertEqual(first.status_code, status.HTTP_201_CREATED)
+        again = self.client.post(
+            url, {'attribute': self.attribute.pk, 'value': ' ddr-5 '},
+            format='json',
+        )
+        self.assertEqual(again.status_code, status.HTTP_200_OK)
+        self.assertEqual(again.data['id'], first.data['id'])
+
+    def test_value_rename_to_existing_value_is_rejected(self):
+        AttributeValue.objects.create(attribute=self.attribute, value='DDR4')
+        other = AttributeValue.objects.create(
+            attribute=self.attribute, value='DDR5',
+        )
+        user = _grant_perms(self.user, 'change_attributevalue')
+        self.client.force_authenticate(user=user)
+        response = self.client.patch(
+            f'/api/v1/attribute-values/{other.pk}/', {'value': 'ddr 4'},
+            format='json',
+        )
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_delete_value_used_by_active_product_is_blocked(self):
+        value = AttributeValue.objects.create(
+            attribute=self.attribute, value='DDR5',
+        )
+        product = Product.objects.create(
+            name='Kit', current_selling_price=10,
+        )
+        ProductAttributeValue.objects.create(product=product, value=value)
+        user = _grant_perms(self.user, 'delete_attributevalue')
+        self.client.force_authenticate(user=user)
+        url = f'/api/v1/attribute-values/{value.pk}/'
+        self.assertEqual(
+            self.client.delete(url).status_code,
+            status.HTTP_400_BAD_REQUEST,
+        )
+        product.is_active = False
+        product.save()
+        self.assertEqual(
+            self.client.delete(url).status_code,
+            status.HTTP_204_NO_CONTENT,
+        )
+        self.assertFalse(
+            ProductAttributeValue.objects.filter(value=value).exists()
+        )
+
+
+class ProductAttributeFilterTests(TestCase):
+    """attr_ list filter, facets and product read/write."""
+
+    def setUp(self):
+        self.client = APIClient()
+        self.user = get_user_model().objects.create_user(
+            email='pa@example.com', username='pa', password='secret123',
+        )
+        self.user.user_permissions.add(
+            Permission.objects.get(codename='change_product'),
+        )
+        self.ram = Category.objects.create(name='RAM')
+        self.other = Category.objects.create(name='Monitor')
+        self.ram_type = Attribute.objects.create(
+            name='RAM Type', display_order=1,
+        )
+        self.capacity = Attribute.objects.create(
+            name='Capacity', display_order=2,
+        )
+        self.notes = Attribute.objects.create(
+            name='Notes', is_filterable=False, display_order=3,
+        )
+        self.ddr4 = AttributeValue.objects.create(
+            attribute=self.ram_type, value='DDR4',
+        )
+        self.ddr5 = AttributeValue.objects.create(
+            attribute=self.ram_type, value='DDR5',
+        )
+        self.gb16 = AttributeValue.objects.create(
+            attribute=self.capacity, value='16GB',
+        )
+        self.gb32 = AttributeValue.objects.create(
+            attribute=self.capacity, value='32GB',
+        )
+        self.gb8 = AttributeValue.objects.create(
+            attribute=self.capacity, value='8GB',
+        )
+        self.note = AttributeValue.objects.create(
+            attribute=self.notes, value='Boxed',
+        )
+        self.p1 = self._product('A', self.ram, self.ddr4, self.gb16)
+        self.p2 = self._product('B', self.ram, self.ddr5, self.gb16)
+        self.p3 = self._product(
+            'C', self.ram, self.ddr5, self.gb32, self.note,
+        )
+        self.p4 = self._product('D', self.other, self.ddr5, self.gb8)
+
+    def _product(self, name, category, *values):
+        product = Product.objects.create(
+            name=name, current_selling_price=100,
+        )
+        product.categories.add(category)
+        for value in values:
+            ProductAttributeValue.objects.create(product=product, value=value)
+        return product
+
+    def _list_ids(self, query):
+        response = self.client.get(f'/api/v1/products/?{query}')
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        return {row['id'] for row in response.data['results']}
+
+    def _facets(self, query):
+        response = self.client.get(
+            f'/api/v1/products/attribute-facets/?{query}'
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        return {
+            facet['slug']: {
+                value['slug']: (value['count'], value['selected'])
+                for value in facet['values']
+            }
+            for facet in response.data
+        }
+
+    def test_or_within_attribute_and_across_attributes(self):
+        ram = f'categories={self.ram.pk}'
+        self.assertEqual(
+            self._list_ids(f'{ram}&attr_ram-type=ddr4,ddr5'),
+            {self.p1.pk, self.p2.pk, self.p3.pk},
+        )
+        self.assertEqual(
+            self._list_ids(f'{ram}&attr_ram-type=ddr5&attr_capacity=16gb'),
+            {self.p2.pk},
+        )
+
+    def test_unknown_value_matches_nothing(self):
+        self.assertEqual(self._list_ids('attr_ram-type=ddr9'), set())
+
+    def test_facets_are_scoped_to_the_category(self):
+        facets = self._facets(f'categories={self.ram.pk}')
+        self.assertEqual(
+            facets['ram-type'],
+            {'ddr4': (1, False), 'ddr5': (2, False)},
+        )
+        self.assertNotIn('8gb', facets['capacity'])
+
+    def test_facets_exclude_non_filterable_attributes(self):
+        self.assertNotIn('notes', self._facets(f'categories={self.ram.pk}'))
+
+    def test_facet_counts_are_disjunctive(self):
+        facets = self._facets(
+            f'categories={self.ram.pk}&attr_ram-type=ddr5'
+        )
+        # Own selection ignored: DDR4 still shows what it would add.
+        self.assertEqual(
+            facets['ram-type'],
+            {'ddr4': (1, False), 'ddr5': (2, True)},
+        )
+        # Other attributes are narrowed by the DDR5 selection.
+        self.assertEqual(
+            facets['capacity'],
+            {'16gb': (1, False), '32gb': (1, False)},
+        )
+
+    def test_selected_value_without_matches_is_still_returned(self):
+        facets = self._facets(
+            f'categories={self.ram.pk}&attr_capacity=8gb'
+        )
+        self.assertEqual(facets['capacity']['8gb'], (0, True))
+
+    def test_facets_are_public_and_ordered(self):
+        response = self.client.get(
+            f'/api/v1/products/attribute-facets/?categories={self.ram.pk}'
+        )
+        self.assertEqual(
+            [facet['slug'] for facet in response.data],
+            ['ram-type', 'capacity'],
+        )
+        values = [v['slug'] for v in response.data[1]['values']]
+        self.assertEqual(values, ['16gb', '32gb'])
+
+    def test_product_detail_groups_attributes(self):
+        response = self.client.get(f'/api/v1/products/{self.p3.pk}/')
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        attributes = response.data['attributes']
+        self.assertEqual(
+            [(a['slug'], [v['value'] for v in a['values']])
+             for a in attributes],
+            [('ram-type', ['DDR5']), ('capacity', ['32GB']),
+             ('notes', ['Boxed'])],
+        )
+
+    def test_product_update_replaces_attribute_values(self):
+        self.client.force_authenticate(user=self.user)
+        response = self.client.patch(
+            f'/api/v1/products/{self.p1.pk}/',
+            {'attribute_value_ids': [self.ddr5.pk, self.gb32.pk]},
+            format='json',
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(
+            set(self.p1.attribute_values.values_list('value_id', flat=True)),
+            {self.ddr5.pk, self.gb32.pk},
+        )
+        self.assertEqual(
+            [a['slug'] for a in response.data['attributes']],
+            ['ram-type', 'capacity'],
+        )
+
+    def test_product_update_without_field_keeps_values(self):
+        self.client.force_authenticate(user=self.user)
+        self.client.patch(
+            f'/api/v1/products/{self.p1.pk}/', {'name': 'A2'},
+            format='json',
+        )
+        self.assertEqual(self.p1.attribute_values.count(), 2)
+
+    def test_deleted_value_is_rejected_on_write(self):
+        self.gb8.soft_delete()
+        self.client.force_authenticate(user=self.user)
+        response = self.client.patch(
+            f'/api/v1/products/{self.p1.pk}/',
+            {'attribute_value_ids': [self.gb8.pk]},
+            format='json',
+        )
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
+
+
+class ShortDescriptionParserTests(TestCase):
+    def test_extracts_key_value_list_items(self):
+        html = (
+            '<ul><li><strong>RAM:</strong> 8GB&nbsp;DDR4</li>'
+            '<li>No colon here</li>'
+            '<li>Storage: 512GB SSD, Bus: PCIe</li>'
+            '<li>Empty:</li></ul>'
+        )
+        self.assertEqual(
+            extract_short_description_pairs(html),
+            [('RAM', '8GB DDR4'), ('Storage', '512GB SSD, Bus: PCIe')],
+        )
+
+    def test_skip_rules(self):
+        self.assertEqual(skip_reason('Model', 'X1'), 'skipped_key')
+        self.assertEqual(skip_reason('Regular Price', '100'), 'skipped_key')
+        self.assertEqual(skip_reason('Brand', 'Acme'), 'skipped_key')
+        self.assertEqual(skip_reason('Capacity', 'N/A'), 'empty_value')
+        self.assertEqual(skip_reason('21', '9'), 'invalid_key')
+        self.assertEqual(
+            skip_reason('Max Discharge Current for five seconds', '3A'),
+            'long_key',
+        )
+        self.assertEqual(skip_reason('Capacity', 'x' * 256), 'long_value')
+        self.assertIsNone(skip_reason('Capacity', '1TB'))
+
+
+class ImportShortDescriptionAttributesCommandTests(TestCase):
+    def setUp(self):
+        self.laptop = Product.objects.create(
+            name='Laptop', current_selling_price='10.00', slug='laptop',
+            short_description=(
+                '<ul><li>Ram: 8GB</li><li>Model: L1</li>'
+                '<li>Display: IPS</li></ul>'
+            ),
+        )
+        self.other = Product.objects.create(
+            name='Other', current_selling_price='10.00', slug='other',
+            short_description='<ul><li>RAM: 8 gb</li></ul>',
+        )
+        self.plain = Product.objects.create(
+            name='Plain', current_selling_price='10.00', slug='plain',
+            short_description='<p>No bullets</p>',
+        )
+
+    def _run(self, *args):
+        out = StringIO()
+        call_command(
+            'import_short_description_attributes', *args, stdout=out,
+        )
+        return out.getvalue()
+
+    def _value_names(self, product):
+        return sorted(
+            (link.value.attribute.name, link.value.value)
+            for link in ProductAttributeValue.objects.filter(product=product)
+        )
+
+    def test_dry_run_writes_nothing(self):
+        output = self._run('--dry-run')
+        self.assertIn('DRY RUN', output)
+        self.assertIn('Would create attributes: 2', output)
+        self.assertFalse(Attribute.objects.exists())
+        self.assertFalse(ProductAttributeValue.objects.exists())
+
+    def test_imports_spec_only_attributes_and_merges_variants(self):
+        self._run()
+        ram = Attribute.objects.get(slug='ram')
+        self.assertEqual(ram.name, 'RAM')
+        self.assertFalse(ram.is_filterable)
+        self.assertEqual(ram.values.count(), 1)
+        self.assertEqual(
+            self._value_names(self.laptop),
+            [('Display', 'IPS'), ('RAM', '8GB')],
+        )
+        self.assertEqual(self._value_names(self.other), [('RAM', '8GB')])
+        self.assertFalse(Attribute.objects.filter(name='Model').exists())
+        self.laptop.refresh_from_db()
+        self.assertIn('Model: L1', self.laptop.short_description)
+
+    def test_rerun_is_idempotent_and_keeps_existing_values(self):
+        colour = Attribute.objects.create(name='Colour')
+        black, _ = get_or_create_attribute_value(
+            attribute=colour, value='Black',
+        )
+        ProductAttributeValue.objects.create(product=self.laptop, value=black)
+
+        self._run()
+        first = ProductAttributeValue.objects.count()
+        output = self._run()
+
+        self.assertEqual(ProductAttributeValue.objects.count(), first)
+        self.assertIn('Created product links: 0', output)
+        self.assertIn(('Colour', 'Black'), self._value_names(self.laptop))
+
+    def test_existing_attribute_is_reused_by_name(self):
+        existing = Attribute.objects.create(name='ram', is_filterable=True)
+        self._run()
+        self.assertEqual(Attribute.objects.filter(slug='ram').count(), 1)
+        existing.refresh_from_db()
+        self.assertTrue(existing.is_filterable)
+        self.assertEqual(existing.values.count(), 1)
+
+    def test_min_products_and_report(self):
+        report = self._tmp_report()
+        self._run('--min-products', '2', '--report', report)
+        self.assertEqual(
+            list(Attribute.objects.values_list('name', flat=True)), ['RAM'],
+        )
+        with open(report, encoding='utf-8') as fp:
+            content = fp.read()
+        self.assertIn('RAM,yes,2,1', content)
+        self.assertIn('Display,no,1,1', content)
+
+    def test_alias_variants_share_one_attribute(self):
+        self.other.short_description = (
+            '<ul><li>Dimension: 10cm</li><li>Colours: Red</li></ul>'
+        )
+        self.other.save()
+        self.plain.short_description = (
+            '<ul><li>Dimensions: 20cm</li><li>Color: Blue</li></ul>'
+        )
+        self.plain.save()
+
+        self._run()
+
+        self.assertEqual(
+            Attribute.objects.filter(name__iexact='dimensions').count(), 1,
+        )
+        self.assertEqual(Attribute.objects.get(name='Color').values.count(), 2)
+        self.assertEqual(
+            self._value_names(self.plain),
+            [('Color', 'Blue'), ('Dimensions', '20cm')],
+        )
+
+    def test_category_scope(self):
+        category = Category.objects.create(name='Phones', slug='phones')
+        self.other.categories.add(category)
+        self._run('--category', str(category.pk))
+        self.assertFalse(
+            ProductAttributeValue.objects.filter(product=self.laptop).exists()
+        )
+        self.assertEqual(self._value_names(self.other), [('RAM', '8 gb')])
+
+    def _tmp_report(self):
+        handle, path = tempfile.mkstemp(suffix='.csv')
+        os.close(handle)
+        self.addCleanup(os.remove, path)
+        return path

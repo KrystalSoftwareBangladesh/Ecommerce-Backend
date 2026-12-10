@@ -11,6 +11,8 @@ from email_api.constants import EmailType
 from email_api.services import (
     EmailVerificationService, EmailService,
 )
+from EcommerceBackend.core.serializers.fields import PhoneField
+
 from user_api.models import User
 
 
@@ -102,7 +104,7 @@ class CustomerSignupSerializer(serializers.Serializer):
     middle_name = serializers.CharField(
         write_only=True, required=False, allow_blank=True, default=""
     )
-    phone = serializers.CharField(required=False, allow_blank=True)
+    phone = PhoneField()
 
     # Read-only response fields
     id = serializers.IntegerField(read_only=True)
@@ -118,8 +120,12 @@ class CustomerSignupSerializer(serializers.Serializer):
         """
         value = value.strip().lower()
         if User.objects.filter(email=value).exists():
+            # Also reached by an account created when a guest asked a
+            # product question: its owner sets a password through
+            # "forgot password", never through signup.
             raise serializers.ValidationError(
-                "A user with this email already exists."
+                "An account with this email already exists. Log in, or "
+                "use \"Forgot password\" to set a password for it."
             )
         return value
 
@@ -151,7 +157,7 @@ class CustomerSignupSerializer(serializers.Serializer):
         first_name = validated_data.pop('first_name')
         last_name = validated_data.pop('last_name', '')
         middle_name = validated_data.pop('middle_name', '')
-        phone = validated_data.pop('phone', '')
+        phone = validated_data.pop('phone')
 
         # Create User with email as both email and username
         user = User.objects.create_user(

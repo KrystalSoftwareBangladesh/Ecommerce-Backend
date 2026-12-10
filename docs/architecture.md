@@ -42,6 +42,12 @@ The CMS lives in `cms_api` (Wagtail 7.4 LTS, issue #463); CMS pages are
 headless — the API serves them and the Wagtail admin is mounted at
 `/cms-admin/`. See [cms-architecture.md](cms-architecture.md).
 
+`product_question_api` (issue #628) holds product questions and answers.
+Its storefront endpoints are served by `ProductViewSet`
+(`/api/v1/products/{id}/questions/`, like the reviews sub-resource); staff
+manage questions at `/api/v1/product-questions/`. Asking as a guest creates
+a password-less customer account through `customer_api.CustomerProfile`.
+
 `system_builder_api` (issue #604) is a thin configuration/navigation layer
 on top of the existing catalog: `Builder` → `BuilderStep` →
 `BuilderStepCategory` (a step maps to one or more existing `category_api`

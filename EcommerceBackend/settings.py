@@ -110,6 +110,7 @@ LOCAL_APPS = [
     'checkout_api',
     'cms_api',
     'system_builder_api',
+    'product_question_api',
 ]
 INSTALLED_APPS = BUILD_IN_APPS + THIRD_PARTY_APPS + LOCAL_APPS
 

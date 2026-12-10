@@ -18,7 +18,11 @@ from rest_framework.response import Response
 from django_filters.rest_framework import DjangoFilterBackend
 import django_filters
 
-from EcommerceBackend.core.permission import PublicReadPermissionMixin
+from EcommerceBackend.core.permission import (
+    CustomPermissionAccessMixin,
+    ModelPermissionAccess,
+    PublicReadPermissionMixin,
+)
 from EcommerceBackend.core.choices import ModerationStatus
 from product_api.models import (
     Product, ProductVariant, ProductImage,
@@ -29,7 +33,10 @@ from product_api.services import (
     soft_delete_product,
     get_top_selling_products,
     get_storefront_product_queryset,
+    get_attribute_facets,
+    parse_attribute_selections,
 )
+from product_api.filters import ProductAttributeFilterBackend
 from product_api.serializers import (
     ProductListSerializer,
     ProductDetailSerializer,
@@ -43,10 +50,25 @@ from product_api.serializers import (
     TopSellingProductsQuerySerializer,
     ProductCategoriesQuerySerializer,
     ProductCategoriesReportSerializer,
+    AttributeFacetSerializer,
 )
 from review_api.serializers import (
     ReviewListSerializer,
     ProductReviewSummarySerializer,
+    ReviewEligibilitySerializer,
+)
+from review_api.services.review import get_review_eligibility
+from product_question_api.serializers import (
+    ProductQuestionAskSerializer,
+    ProductQuestionPublicSerializer,
+)
+from product_question_api.services.product_question import (
+    ask_question,
+    get_storefront_questions,
+)
+from product_question_api.throttles import (
+    ProductQuestionGuestThrottle,
+    ProductQuestionUserThrottle,
 )
 
 
@@ -126,15 +148,27 @@ class ProductOrderingFilter(filters.BaseFilterBackend):
         ]
     )
 )
-class ProductViewSet(PublicReadPermissionMixin, viewsets.ModelViewSet):
+class ProductViewSet(
+    CustomPermissionAccessMixin,
+    PublicReadPermissionMixin,
+    viewsets.ModelViewSet,
+):
     permission_classes = [IsAuthenticated]
     public_actions = PublicReadPermissionMixin.public_actions + [
         "product_variants", "product_images", "product_reviews",
-        "product_review_summary", "categories",
+        "product_review_summary", "categories", "attribute_facets",
+        "product_questions", "ask_product_question",
     ]
+    custom_permissions = {
+        "create": "add_product",
+        "update": "change_product",
+        "partial_update": "change_product",
+        "destroy": "delete_product",
+    }
     filter_backends = [
         DjangoFilterBackend,
         filters.SearchFilter,
+        ProductAttributeFilterBackend,
         ProductOrderingFilter,
     ]
     filterset_class = ProductFilter
@@ -318,6 +352,100 @@ class ProductViewSet(PublicReadPermissionMixin, viewsets.ModelViewSet):
         return Response(serializer.data)
 
     @extend_schema(
+        summary="Can the current user review this product",
+        description=(
+            "Only a user with an active order of the product (any "
+            "channel, not cancelled or returned) and no existing "
+            "review of it may review it. `reason` is `NOT_PURCHASED` "
+            "or `ALREADY_REVIEWED` when `can_review` is false."
+        ),
+        parameters=[PRODUCT_LOOKUP_PARAMETER],
+        responses=ReviewEligibilitySerializer,
+    )
+    @action(detail=True, methods=["get"], url_path="review-eligibility")
+    def product_review_eligibility(self, request, id=None):
+        product = self.get_object()
+
+        eligibility = get_review_eligibility(
+            user=request.user,
+            product=product,
+        )
+
+        serializer = ReviewEligibilitySerializer(eligibility)
+        return Response(serializer.data)
+
+    @extend_schema(
+        summary="Product questions",
+        description=(
+            "Answered questions of the product. A signed-in user also "
+            "gets their own questions still waiting for an answer "
+            "(`status` `PENDING`)."
+        ),
+        parameters=[PRODUCT_LOOKUP_PARAMETER],
+        responses=ProductQuestionPublicSerializer(many=True),
+    )
+    @action(detail=True, methods=["get"], url_path="questions")
+    def product_questions(self, request, id=None):
+        product = self.get_object()
+        queryset = get_storefront_questions(
+            product=product,
+            user=request.user,
+        )
+
+        page = self.paginate_queryset(queryset)
+        if page is not None:
+            serializer = ProductQuestionPublicSerializer(page, many=True)
+            return self.get_paginated_response(serializer.data)
+
+        serializer = ProductQuestionPublicSerializer(queryset, many=True)
+        return Response(serializer.data)
+
+    @extend_schema(
+        summary="Ask a question about the product",
+        description=(
+            "Open to guests. A guest sends `name` and an `email` or a "
+            "`phone` (at least one); the question is linked to the "
+            "account with that email or phone, or to a new password-less "
+            "customer account. A signed-in user asks as themselves. The "
+            "question is public only after staff answer it. Throttled: "
+            "5/hour per guest, 20/hour per user."
+        ),
+        parameters=[PRODUCT_LOOKUP_PARAMETER],
+        request=ProductQuestionAskSerializer,
+        responses={201: ProductQuestionPublicSerializer},
+    )
+    @product_questions.mapping.post
+    def ask_product_question(self, request, id=None):
+        product = self.get_object()
+        serializer = ProductQuestionAskSerializer(
+            data=request.data,
+            context=self.get_serializer_context(),
+        )
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+
+        product_question = ask_question(
+            product=product,
+            question=data["question"],
+            user=request.user,
+            name=data.get("name", ""),
+            email=data.get("email", ""),
+            phone=data.get("phone", ""),
+        )
+        return Response(
+            ProductQuestionPublicSerializer(product_question).data,
+            status=status.HTTP_201_CREATED,
+        )
+
+    def get_throttles(self):
+        if self.action == "ask_product_question":
+            return [
+                ProductQuestionGuestThrottle(),
+                ProductQuestionUserThrottle(),
+            ]
+        return super().get_throttles()
+
+    @extend_schema(
         summary="Top selling products",
         description=(
             "Returns the five best-selling products for a reporting "
@@ -430,6 +558,48 @@ class ProductViewSet(PublicReadPermissionMixin, viewsets.ModelViewSet):
         })
         return Response(serializer.data)
 
+    @extend_schema(
+        summary="Product attribute facets",
+        description=(
+            "Filterable attributes and their values for the products "
+            "matching the same `categories`, `brands`, `search` and "
+            "`attr_<attribute-slug>=<value-slug>,...` query as the "
+            "product list, with the number of products each value "
+            "matches. Counts are disjunctive: an attribute's own "
+            "selection is ignored when counting that attribute. "
+            "Selected values are always returned (`selected: true`), "
+            "even with a count of 0."
+        ),
+        parameters=[
+            OpenApiParameter(
+                name="attr_<attribute-slug>",
+                type=str,
+                required=False,
+                description=(
+                    "Comma-separated value slugs of one attribute, "
+                    "e.g. attr_ram-type=ddr4,ddr5."
+                ),
+            ),
+        ],
+        responses={200: AttributeFacetSerializer(many=True)},
+    )
+    @action(
+        detail=False,
+        methods=['get'],
+        url_path='attribute-facets',
+        filter_backends=[DjangoFilterBackend, filters.SearchFilter],
+        pagination_class=None,
+    )
+    def attribute_facets(self, request):
+        products = self.filter_queryset(
+            Product.objects.filter(is_active=True)
+        )
+        facets = get_attribute_facets(
+            product_queryset=products,
+            selections=parse_attribute_selections(request.query_params),
+        )
+        return Response(AttributeFacetSerializer(facets, many=True).data)
+
 
 class VariantFilter(django_filters.FilterSet):
     product = django_filters.NumberFilter(field_name='product__id')
@@ -441,7 +611,7 @@ class VariantFilter(django_filters.FilterSet):
 
 @extend_schema(tags=["Products"])
 class ProductVariantViewSet(viewsets.ModelViewSet):
-    permission_classes = [IsAuthenticated]
+    permission_classes = [ModelPermissionAccess]
     filter_backends = [DjangoFilterBackend, filters.SearchFilter]
     filterset_class = VariantFilter
     search_fields = ['sku', 'color', 'size', 'product__name']

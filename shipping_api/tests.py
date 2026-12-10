@@ -1,6 +1,7 @@
 # shipping_api/tests.py
 import decimal
 
+from django.contrib.auth.models import Permission
 from django.test import TestCase
 from rest_framework.test import APIClient
 from rest_framework import status
@@ -706,3 +707,71 @@ class ShippingZoneAvailableAPITest(TestCase):
             },
         )
         self.assertTrue(data[1]["is_default"])
+
+
+class ShippingAdminAuthorizationTests(TestCase):
+    """A plain authenticated customer cannot manage shipping config,
+    but the checkout-facing zones/available endpoint stays open."""
+
+    def setUp(self):
+        self.client = APIClient()
+        self.customer = User.objects.create_user(
+            username="shipping-customer",
+            email="shipping-customer@example.com",
+            password="TestPass123!",
+        )
+        self.zone = ShippingZone.objects.create(
+            name="Dhaka", code="dhaka",
+        )
+        self.method = ShippingMethod.objects.create(
+            name="Standard", code="standard",
+        )
+
+    def test_customer_cannot_manage_zones_or_methods(self):
+        self.client.force_authenticate(user=self.customer)
+
+        self.assertEqual(
+            self.client.get("/api/v1/shipping/zones/").status_code, 403,
+        )
+        self.assertEqual(
+            self.client.post(
+                "/api/v1/shipping/zones/",
+                {"name": "Rogue Zone", "code": "rogue-zone"},
+                format="json",
+            ).status_code,
+            403,
+        )
+        self.assertEqual(
+            self.client.get("/api/v1/shipping/methods/").status_code, 403,
+        )
+        self.assertEqual(
+            self.client.post(
+                "/api/v1/shipping/methods/",
+                {"name": "Rogue Method", "code": "rogue-method"},
+                format="json",
+            ).status_code,
+            403,
+        )
+
+    def test_customer_can_still_reach_available_zones(self):
+        self.client.force_authenticate(user=self.customer)
+
+        response = self.client.get("/api/v1/shipping/zones/available/")
+
+        self.assertEqual(response.status_code, 200)
+
+    def test_staff_with_permission_can_list_zones(self):
+        staff = User.objects.create_user(
+            username="shipping-staff",
+            email="shipping-staff@example.com",
+            password="TestPass123!",
+            role="STAFF",
+        )
+        staff.user_permissions.add(
+            Permission.objects.get(codename="view_shippingzone"),
+        )
+        self.client.force_authenticate(user=staff)
+
+        response = self.client.get("/api/v1/shipping/zones/")
+
+        self.assertEqual(response.status_code, 200)

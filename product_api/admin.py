@@ -6,6 +6,7 @@ from django.db.models.functions import Coalesce, Trim
 from .models import (
     Product, ProductPriceHistory, ProductVariant,
     Brand, ProductImage,
+    Attribute, AttributeValue, ProductAttributeValue,
     # InventoryMovement
 )
 from .services.product import set_product_image_default
@@ -115,3 +116,48 @@ class ProductImageAdmin(admin.ModelAdmin):
 #     list_filter = ['movement_type', 'created_at']
 #     search_fields = ['product_variant__sku']
 #     readonly_fields = ['created_at', 'created_by']
+
+
+class AttributeValueInline(admin.TabularInline):
+    model = AttributeValue
+    fields = ('value', 'slug', 'display_order', 'is_active')
+    readonly_fields = ('slug',)
+    extra = 0
+
+
+@admin.register(Attribute)
+class AttributeAdmin(admin.ModelAdmin):
+    list_display = (
+        'name', 'slug', 'group', 'unit', 'is_filterable', 'display_order',
+        'is_active',
+    )
+    list_filter = ('is_filterable', 'is_active', 'group')
+    search_fields = ('name', 'slug', 'group')
+    readonly_fields = (
+        'slug', 'created_at', 'updated_at', 'created_by', 'updated_by',
+        'deleted_at',
+    )
+    inlines = [AttributeValueInline]
+
+
+@admin.register(AttributeValue)
+class AttributeValueAdmin(admin.ModelAdmin):
+    list_display = (
+        'value', 'attribute', 'slug', 'numeric_value', 'display_order',
+        'is_active',
+    )
+    list_filter = ('attribute', 'is_active')
+    search_fields = ('value', 'slug', 'attribute__name')
+    readonly_fields = (
+        'slug', 'normalized_value', 'numeric_value', 'created_at',
+        'updated_at', 'created_by', 'updated_by', 'deleted_at',
+    )
+    list_select_related = ('attribute',)
+
+
+@admin.register(ProductAttributeValue)
+class ProductAttributeValueAdmin(admin.ModelAdmin):
+    list_display = ('product', 'value', 'created_at')
+    search_fields = ('product__name', 'value__value', 'value__attribute__name')
+    autocomplete_fields = ('product', 'value')
+    list_select_related = ('product', 'value__attribute')

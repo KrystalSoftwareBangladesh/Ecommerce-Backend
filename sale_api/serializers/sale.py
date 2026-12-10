@@ -2,6 +2,8 @@
 from rest_framework import serializers
 from drf_spectacular.utils import extend_schema_field
 
+from EcommerceBackend.core.phone import is_valid_phone
+
 from account_api.models import AccountType, ChartOfAccount
 from product_api.models import ProductVariant
 from sale_api.models import (
@@ -12,7 +14,19 @@ from sale_api.models import (
     get_next_sale_statuses,
 )
 from customer_api.serializers import CustomerProfileDetailSerializer
-from product_api.serializers import ProductVariantDetailSerializer
+
+
+CUSTOMER_PHONE_REQUIRED_MESSAGE = (
+    "This customer has no valid phone number. Add one to the customer "
+    "before saving the order."
+)
+
+
+def validate_customer_phone(customer):
+    """Every order needs a customer phone (issue #630)."""
+    if customer is not None and not is_valid_phone(customer.phone):
+        raise serializers.ValidationError(CUSTOMER_PHONE_REQUIRED_MESSAGE)
+    return customer
 
 
 class SaleAccountSerializer(serializers.ModelSerializer):
@@ -44,8 +58,19 @@ class SalePaymentMethodSerializer(serializers.ModelSerializer):
         ]
 
 
+class SaleItemVariantSerializer(serializers.ModelSerializer):
+    """The variant fields an order line needs, nothing more."""
+
+    product = serializers.StringRelatedField()
+
+    class Meta:
+        model = ProductVariant
+        fields = ['id', 'sku', 'name', 'color', 'size', 'product']
+        read_only_fields = fields
+
+
 class SaleItemSerializer(serializers.ModelSerializer):
-    product_variant = ProductVariantDetailSerializer(read_only=True)
+    product_variant = SaleItemVariantSerializer(read_only=True)
     product_variant_id = serializers.PrimaryKeyRelatedField(
         queryset=ProductVariant.objects.all(),
         source='product_variant',
@@ -101,6 +126,9 @@ class SaleCreateSerializer(serializers.ModelSerializer):
             'notes', 'items',
         ]
 
+    def validate_customer(self, value):
+        return validate_customer_phone(value)
+
     def validate(self, data):
         if not data.get('items'):
             raise serializers.ValidationError('At least one item is required.')
@@ -152,6 +180,13 @@ class SaleUpdateSerializer(serializers.ModelSerializer):
             'status',
         ]
 
+    def validate_customer(self, value):
+        # Only a changed customer is checked, so an older order whose
+        # customer has no phone can still have its status updated.
+        if self.instance is not None and value == self.instance.customer:
+            return value
+        return validate_customer_phone(value)
+
     def validate(self, data):
         items = data.get('items')
         account = data.get('account', getattr(self.instance, 'account', None))
@@ -201,7 +236,20 @@ class SaleDetailSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = Sale
-        fields = '__all__'
+        # Explicit, so internal fields (idempotency_key,
+        # request_fingerprint, deleted_at, created_by, updated_by) are
+        # never exposed.
+        fields = [
+            'id', 'invoice_number', 'sale_date', 'channel', 'status',
+            'allowed_next_statuses', 'payment_status', 'customer',
+            'items', 'subtotal_amount', 'discount_amount', 'tax_amount',
+            'shipping_amount', 'total_amount', 'notes',
+            'shipping_address_snapshot', 'billing_address_snapshot',
+            'shipping_method_snapshot',
+            'payment_method', 'account', 'accounting_transaction',
+            'return_transaction', 'collection_transaction', 'is_active',
+            'created_at', 'updated_at',
+        ]
 
     @extend_schema_field(SaleStatusOptionSerializer(many=True))
     def get_allowed_next_statuses(self, obj):

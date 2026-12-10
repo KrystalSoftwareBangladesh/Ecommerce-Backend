@@ -61,7 +61,8 @@ Ecommerce-Backend/
 │       ├── models.py
 │       ├── pagination.py
 │       ├── permission.py
-│       └── serializers/fields.py    # AbsoluteImageField, AbsoluteFileField, LowercaseSlugField
+│       ├── phone.py                 # normalize_phone / is_valid_phone (issue#630)
+│       └── serializers/fields.py    # AbsoluteImageField, AbsoluteFileField, LowercaseSlugField, PhoneField
 │
 ├── blog_api/
 │   ├── models/{choices.py,blog_post.py,blog_tag.py}
@@ -238,11 +239,13 @@ Ecommerce-Backend/
 │   └── admin.py                     # no tests.py
 │
 ├── product_api/
-│   ├── models/{product.py,product_image.py,brand.py}
-│   ├── serializers/{product.py,product_image.py,brand.py}
-│   ├── services/{product.py,brand.py}
-│   ├── views/v1/{product.py,product_image.py,brand.py}
-│   ├── management/commands/{import_products.py,import_product_categories.py}
+│   ├── models/{product.py,product_image.py,brand.py,attribute.py}
+│   ├── serializers/{product.py,product_image.py,brand.py,attribute.py}
+│   ├── services/{product.py,brand.py,attribute.py,attribute_import.py}
+│   ├── views/v1/{product.py,product_image.py,brand.py,attribute.py}
+│   ├── filters.py                   # ProductAttributeFilterBackend (attr_*)
+│   ├── management/commands/{import_products.py,import_product_categories.py,
+│   │                    import_short_description_attributes.py}
 │   ├── urls/{__init__.py,v1.py}
 │   ├── tasks.py                     # Celery batch image-resolution recalc
 │   ├── admin.py
@@ -276,6 +279,18 @@ Ecommerce-Backend/
 │       ├── urls.py                  # probe endpoints for middleware tests
 │       ├── {test_sanitizer.py,test_client.py}
 │       └── {test_middleware.py,test_api.py}
+│
+├── product_question_api/              # product Q&A / FAQ (issue#628)
+│   ├── models/product_question.py     # ProductQuestion + status/source choices
+│   ├── serializers/product_question.py
+│   ├── services/product_question.py   # ask (guest account resolution), answer,
+│   │                                 # publish, hide, storefront queryset
+│   ├── views/v1/product_question.py   # staff ViewSet; storefront actions live
+│   │                                 # on product_api's ProductViewSet
+│   ├── urls/{__init__.py,v1.py}
+│   ├── throttles.py                   # guest 5/hour, user 20/hour
+│   ├── admin.py
+│   └── tests.py
 │
 ├── review_api/
 │   ├── models/review.py

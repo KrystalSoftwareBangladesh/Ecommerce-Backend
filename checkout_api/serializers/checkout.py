@@ -17,6 +17,15 @@ class CheckoutValidateSerializer(
             "ID of the selected shipping method."
         ),
     )
+    billing_address_id = serializers.IntegerField(
+        required=False,
+        allow_null=True,
+        default=None,
+        help_text=(
+            "ID of one of the customer's BILLING addresses. "
+            "Omit or null: same as the shipping address."
+        ),
+    )
 
 
 class CheckoutCartItemSerializer(

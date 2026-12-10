@@ -3,6 +3,7 @@ from datetime import date, timedelta
 from decimal import Decimal
 
 from django.conf import settings
+from django.contrib.auth.models import Permission
 from django.db import connection
 from django.test import TestCase
 from django.test.utils import CaptureQueriesContext
@@ -18,6 +19,14 @@ from sale_api.models import PaymentMethod, Sale, SaleItem, SaleStatus
 from sale_api.services import create_sale, update_sale_status
 from transaction_api.models import TransactionStatus, TransactionType
 from user_api.models import User
+
+
+def grant(user, *codenames):
+    user.user_permissions.add(*Permission.objects.filter(
+        content_type__app_label='sale_api',
+        codename__in=codenames,
+    ))
+    return User.objects.get(pk=user.pk)
 
 
 class SaleInvoiceGenerationTests(TestCase):
@@ -281,7 +290,8 @@ class SaleStatusApiTests(APITestCase):
             password='test-pass-123',
             role='CUSTOMER'
         )
-        self.customer = CustomerProfile.objects.create(user=self.customer_user)
+        self.customer = CustomerProfile.objects.create(
+            user=self.customer_user, phone='01711000000')
         self.product = Product.objects.create(
             name='API Product',
             current_selling_price=Decimal('450.00')
@@ -333,6 +343,7 @@ class SaleStatusApiTests(APITestCase):
                 }
             ]
         })
+        self.staff_user = grant(self.staff_user, 'view_sale', 'add_sale', 'change_sale', 'delete_sale')
         self.client.force_authenticate(user=self.staff_user)
 
     def test_statuses_endpoint_returns_frontend_contract(self):
@@ -430,6 +441,39 @@ class SaleStatusApiTests(APITestCase):
             self.cash_payment_method.id,
         )
         self.assertEqual(response.data['account']['id'], self.cash_account.id)
+
+    def _phoneless_customer(self):
+        user = User.objects.create_user(
+            username='customer-nophone',
+            email='customer-nophone@example.com',
+            role='CUSTOMER',
+        )
+        return CustomerProfile.objects.create(user=user)
+
+    def test_create_sale_requires_customer_phone(self):
+        response = self.client.post('/api/v1/sales/', {
+            'customer': self._phoneless_customer().id,
+            'payment_method_id': self.cash_payment_method.id,
+            'sale_date': '2026-03-06',
+            'items': [{
+                'product_variant_id': self.variant.id,
+                'quantity': 1,
+                'unit_price': '450.00',
+            }],
+        }, format='json')
+
+        self.assertEqual(response.status_code, 400)
+        self.assertIn('customer', response.data['errors'])
+
+    def test_update_sale_refuses_switch_to_phoneless_customer(self):
+        response = self.client.patch(
+            f'/api/v1/sales/{self.sale.id}/',
+            {'customer': self._phoneless_customer().id},
+            format='json',
+        )
+
+        self.assertEqual(response.status_code, 400)
+        self.assertIn('customer', response.data['errors'])
 
     def test_create_sale_rejects_account_override_when_not_allowed(self):
         response = self.client.post(
@@ -534,6 +578,33 @@ class SaleStatusApiTests(APITestCase):
                     url, payload, format='json'
                 )
                 self.assertEqual(response.status_code, 500)
+
+    def test_customer_cannot_list_or_read_sales(self):
+        self.client.force_authenticate(user=self.customer_user)
+
+        self.assertEqual(self.client.get('/api/v1/sales/').status_code, 403)
+        self.assertEqual(
+            self.client.get(f'/api/v1/sales/{self.sale.id}/').status_code,
+            403,
+        )
+
+    def test_customer_cannot_update_or_delete_a_sale(self):
+        self.client.force_authenticate(user=self.customer_user)
+
+        self.assertEqual(
+            self.client.patch(
+                f'/api/v1/sales/{self.sale.id}/',
+                {'notes': 'tampered'},
+                format='json',
+            ).status_code,
+            403,
+        )
+        self.assertEqual(
+            self.client.delete(f'/api/v1/sales/{self.sale.id}/').status_code,
+            403,
+        )
+        self.sale.refresh_from_db()
+        self.assertTrue(self.sale.is_active)
 
 
 class AccountProvisioningTests(TestCase):
@@ -1439,6 +1510,7 @@ class SaleSummaryApiTests(APITestCase):
             SaleStatus.PENDING, Decimal('1000.00'))
         self._create_sale(
             SaleStatus.DELIVERED, Decimal('2500.50'))
+        self.staff_user = grant(self.staff_user, 'view_sale', 'add_sale', 'change_sale', 'delete_sale')
         self.client.force_authenticate(user=self.staff_user)
 
     def _create_sale(self, sale_status, total_amount):
@@ -1570,6 +1642,7 @@ class SalePerformanceReportApiTests(APITestCase):
             user=self.customer_user
         )
         self.today = timezone.now().date()
+        self.staff_user = grant(self.staff_user, 'view_sale', 'add_sale', 'change_sale', 'delete_sale')
         self.client.force_authenticate(user=self.staff_user)
 
     def _create_sale(
@@ -1840,6 +1913,11 @@ class SalePerformanceReportApiTests(APITestCase):
                 sale_status=SaleStatus.DELIVERED,
             )
 
+        # Warm the staff user's permission cache: model-permission checks
+        # query it once per user instance, which the test client reuses
+        # across requests, so an unwarmed first call isn't comparable.
+        self.client.get('/api/v1/sales/reports/performance/')
+
         with CaptureQueriesContext(connection) as small_queries:
             response = self.client.get(
                 '/api/v1/sales/reports/performance/'
@@ -1976,6 +2054,7 @@ class SaleDetailProductSlugTests(APITestCase):
             created_by=self.staff_user,
             updated_by=self.staff_user,
         )
+        self.staff_user = grant(self.staff_user, 'view_sale', 'add_sale', 'change_sale', 'delete_sale')
         self.client.force_authenticate(user=self.staff_user)
 
     def _create_sale_with_items(self, count, sku_prefix, name_prefix):
@@ -2032,6 +2111,11 @@ class SaleDetailProductSlugTests(APITestCase):
         small_sale = self._create_sale_with_items(1, 'SKU-SMALL', 'Small')
         large_sale = self._create_sale_with_items(3, 'SKU-LARGE', 'Large')
 
+        # Warm the staff user's permission cache: model-permission checks
+        # query it once per user instance, which the test client reuses
+        # across requests, so an unwarmed first call isn't comparable.
+        self.client.get(f'/api/v1/sales/{small_sale.id}/')
+
         with CaptureQueriesContext(connection) as small_queries:
             response = self.client.get(f'/api/v1/sales/{small_sale.id}/')
         self.assertEqual(response.status_code, 200)
@@ -2043,6 +2127,32 @@ class SaleDetailProductSlugTests(APITestCase):
         for item in response.data['items']:
             self.assertTrue(item['product_slug'])
         self.assertEqual(len(small_queries), len(large_queries))
+
+    def test_detail_hides_internal_fields(self):
+        sale = self._create_sale_with_items(1, 'SKU-TRIM', 'Trim')
+
+        response = self.client.get(f'/api/v1/sales/{sale.id}/')
+
+        self.assertEqual(response.status_code, 200)
+        for field in ('idempotency_key', 'request_fingerprint',
+                      'deleted_at', 'created_by', 'updated_by'):
+            self.assertNotIn(field, response.data)
+        for field in ('shipping_address_snapshot',
+                      'billing_address_snapshot',
+                      'shipping_method_snapshot', 'payment_status',
+                      'channel', 'customer', 'items'):
+            self.assertIn(field, response.data)
+
+    def test_detail_item_variant_is_compact(self):
+        sale = self._create_sale_with_items(1, 'SKU-COMPACT', 'Compact')
+
+        response = self.client.get(f'/api/v1/sales/{sale.id}/')
+
+        variant = response.data['items'][0]['product_variant']
+        self.assertEqual(
+            set(variant),
+            {'id', 'sku', 'name', 'color', 'size', 'product'},
+        )
 class SaleSalesByCategoryApiTests(APITestCase):
     def setUp(self):
         self.staff_user = User.objects.create_user(
@@ -2061,6 +2171,7 @@ class SaleSalesByCategoryApiTests(APITestCase):
             user=self.customer_user
         )
         self.today = timezone.now().date()
+        self.staff_user = grant(self.staff_user, 'view_sale', 'add_sale', 'change_sale', 'delete_sale')
         self.client.force_authenticate(user=self.staff_user)
 
     def _create_category(self, name, parent=None):
@@ -2282,6 +2393,7 @@ class SaleSalesByBrandApiTests(APITestCase):
             user=self.customer_user
         )
         self.today = timezone.now().date()
+        self.staff_user = grant(self.staff_user, 'view_sale', 'add_sale', 'change_sale', 'delete_sale')
         self.client.force_authenticate(user=self.staff_user)
 
     def _create_brand(self, name):
@@ -2486,6 +2598,7 @@ class RecentOrdersApiTests(APITestCase):
             product=self.product,
             sku='SKU-RECENT-001',
         )
+        self.staff_user = grant(self.staff_user, 'view_sale', 'add_sale', 'change_sale', 'delete_sale')
         self.client.force_authenticate(user=self.staff_user)
 
     def _create_sale(self, sale_date, sale_status=SaleStatus.PENDING,
