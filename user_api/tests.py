@@ -310,3 +310,64 @@ class RoleDeleteAPITestCase(TestCase):
 
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.assertFalse(Group.objects.filter(id=self.role.id).exists())
+
+
+class UserRoleFilterAPITestCase(TestCase):
+    """Test cases for GET /api/v1/users/?role={id}."""
+
+    def setUp(self):
+        self.client = APIClient()
+        self.admin = User.objects.create_user(
+            email='filter-admin@example.com',
+            username='filter-admin',
+            password='SecurePassword123!',
+            is_superuser=True,
+            is_staff=True,
+        )
+        self.client.force_authenticate(user=self.admin)
+
+        self.catalog_role = Group.objects.create(name='Catalog Lead')
+        self.support_role = Group.objects.create(name='Support Desk')
+
+        self.catalog_staff = User.objects.create_user(
+            email='catalog@example.com',
+            username='catalog-staff',
+            password='SecurePassword123!',
+            role='STAFF',
+            is_staff=True,
+        )
+        self.catalog_staff.groups.add(self.catalog_role)
+
+        self.support_staff = User.objects.create_user(
+            email='support@example.com',
+            username='support-staff',
+            password='SecurePassword123!',
+            role='STAFF',
+            is_staff=True,
+        )
+        self.support_staff.groups.add(self.support_role)
+
+    def test_filtering_by_role_returns_only_its_members(self):
+        response = self.client.get(
+            '/api/v1/users/', {'role': self.catalog_role.id})
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        returned_ids = {item['id'] for item in response.data['results']}
+        self.assertEqual(returned_ids, {self.catalog_staff.id})
+
+    def test_omitting_role_returns_every_user(self):
+        response = self.client.get('/api/v1/users/')
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        returned_ids = {item['id'] for item in response.data['results']}
+        self.assertIn(self.catalog_staff.id, returned_ids)
+        self.assertIn(self.support_staff.id, returned_ids)
+
+    def test_filtering_by_a_role_with_no_members_returns_empty(self):
+        empty_role = Group.objects.create(name='Unused Role')
+
+        response = self.client.get(
+            '/api/v1/users/', {'role': empty_role.id})
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data['results'], [])
