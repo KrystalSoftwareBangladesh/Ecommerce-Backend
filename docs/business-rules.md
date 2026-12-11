@@ -1428,7 +1428,10 @@ and a staff test send; login codes and order messages will use the same
   or the Songbird statuses `101` (internal error) and `137` (TPS limit). A
   read timeout is **never** retried, because the gateway may already have
   accepted the message. Every other refusal fails the log with the
-  gateway's status and text.
+  gateway's status, text and, when Songbird gives one, its
+  `StatusDescription` reason, e.g.
+  `Gateway refused the message: -59 REJECTD (IP Not Allowed)` (issue #661).
+  The full answer stays in `provider_response`.
 - A log stuck `PROCESSING` for 15 minutes is failed, never resent; a log
   stuck `PENDING` is re-dispatched at most 3 times.
 - Recipients are stored in the normalised phone form
