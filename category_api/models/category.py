@@ -1,5 +1,6 @@
 # category_api/models/category.py
 from django.db import models
+from django.db.models.functions import Lower
 from django.utils.text import slugify
 
 from EcommerceBackend.core.models import (
@@ -68,9 +69,12 @@ class Category(TimeStampedModel, UserStampedModel, SoftDeleteModel):
                 fields=['name', 'parent'],
                 name='unique_name_per_parent'
             ),
+            # Slugs are looked up on their own (detail/menu actions, the
+            # path endpoint, storefront URLs), so they are unique across
+            # every category, deleted ones included, ignoring case.
             models.UniqueConstraint(
-                fields=['slug', 'parent'],
-                name='unique_slug_per_parent'
+                Lower('slug'),
+                name='unique_category_slug_ci'
             ),
         ]
 
@@ -84,21 +88,12 @@ class Category(TimeStampedModel, UserStampedModel, SoftDeleteModel):
         super().save(*args, **kwargs)
 
     def _generate_unique_slug(self):
-        base_slug = slugify(self.name)
+        base_slug = slugify(self.name) or 'category'
         slug = base_slug
         counter = 1
 
-        qs = Category.objects.filter(
-            parent=self.parent,
-            slug=slug
-        )
-
-        while qs.exists():
+        while Category.objects.filter(slug__iexact=slug).exists():
             slug = f"{base_slug}-{counter}"
             counter += 1
-            qs = Category.objects.filter(
-                parent=self.parent,
-                slug=slug
-            )
 
         return slug
