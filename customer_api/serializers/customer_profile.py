@@ -61,6 +61,11 @@ class CustomerProfileCreateSerializer(serializers.ModelSerializer):
 
 
 class CustomerProfileUpdateSerializer(serializers.ModelSerializer):
+    """
+    Staff edit (`change_customerprofile`). `customer_type` is fixed after
+    creation, so it is not accepted here; unknown fields are ignored.
+    """
+
     first_name = serializers.CharField(
         source="user.first_name", required=False)
     middle_name = serializers.CharField(
@@ -73,8 +78,7 @@ class CustomerProfileUpdateSerializer(serializers.ModelSerializer):
         model = CustomerProfile
         fields = [
             "first_name", "middle_name", "last_name",
-            "phone", "facebook_profile_url",
-            "customer_type", "notes",
+            "phone", "facebook_profile_url", "notes",
         ]
 
     def update(self, instance, validated_data):
@@ -84,6 +88,19 @@ class CustomerProfileUpdateSerializer(serializers.ModelSerializer):
         instance.user.save()
 
         return super().update(instance, validated_data)
+
+
+class CustomerProfileSelfUpdateSerializer(CustomerProfileUpdateSerializer):
+    """
+    A customer editing their own profile: name, phone and Facebook URL
+    only. The staff note and the customer type are ignored if sent.
+    """
+
+    class Meta(CustomerProfileUpdateSerializer.Meta):
+        fields = [
+            "first_name", "middle_name", "last_name",
+            "phone", "facebook_profile_url",
+        ]
 
 
 class CustomerProfileListSerializer(serializers.ModelSerializer):

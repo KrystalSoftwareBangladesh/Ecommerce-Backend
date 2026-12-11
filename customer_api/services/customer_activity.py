@@ -1,0 +1,61 @@
+# customer_api/services/customer_activity.py
+"""Read-only views of a customer's cart and wishlist, for staff."""
+from decimal import Decimal
+
+from django.db.models import Prefetch
+
+from cart_api.services.cart import get_active_cart
+from product_api.models import ProductImage
+from wishlist_api.models import Wishlist
+
+
+def _default_image_prefetch(lookup):
+    return Prefetch(
+        lookup,
+        queryset=ProductImage.objects.filter(
+            is_default=True,
+            is_active=True,
+            deleted_at__isnull=True,
+        ),
+        to_attr="_default_images",
+    )
+
+
+def get_customer_cart(customer):
+    """
+    The customer's current (active) cart. Never creates one: without an
+    active cart the result is empty, with `id` None.
+    """
+    cart = get_active_cart(user=customer.user)
+    items = []
+    if cart is not None:
+        items = list(
+            cart.cart_items.filter(is_active=True)
+            .select_related("product")
+            .prefetch_related(_default_image_prefetch("product__images"))
+            .order_by("created_at", "id")
+        )
+    for item in items:
+        item.line_total = (
+            item.product.current_selling_price * item.quantity
+        )
+
+    return {
+        "id": cart.id if cart else None,
+        "updated_at": cart.updated_at if cart else None,
+        "items": items,
+        "total_quantity": sum(item.quantity for item in items),
+        "subtotal": sum(
+            (item.line_total for item in items), Decimal("0.00")
+        ),
+    }
+
+
+def list_customer_wishlist(customer):
+    """The customer's active wishlist items, newest first."""
+    return (
+        Wishlist.objects.filter(created_by=customer.user, is_active=True)
+        .select_related("product")
+        .prefetch_related(_default_image_prefetch("product__images"))
+        .order_by("-created_at", "-id")
+    )
