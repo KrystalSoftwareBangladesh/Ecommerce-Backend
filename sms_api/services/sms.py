@@ -123,7 +123,14 @@ def check_delivery(sms_log):
             sms_log.provider_message_id
         )
     except SmsDeliveryError as exc:
-        raise SmsGatewayUnavailable(str(exc)) from exc
+        logger.exception(
+            "Failed to fetch delivery status for SMS log %s from provider %s.",
+            sms_log.pk,
+            sms_log.provider,
+        )
+        raise SmsGatewayUnavailable(
+            "SMS gateway is temporarily unavailable. Please try again later."
+        ) from exc
 
     sms_log.delivery_report = report
     sms_log.delivery_checked_at = timezone.now()
