@@ -438,6 +438,9 @@ class CustomerSignupReportAPITestCase(TestCase):
             email="reporter@example.com",
             password="TestPass123!",
         )
+        self.user.user_permissions.add(Permission.objects.get(
+            codename="view_customerprofile"
+        ))
         self.client.force_authenticate(user=self.user)
         self.url = "/api/v1/customers/reports/new-customers/"
 
@@ -734,3 +737,149 @@ class CustomerCartWishlistAPITestCase(TestCase):
                 self.client.get(url).status_code,
                 status.HTTP_403_FORBIDDEN,
             )
+
+
+class CustomerProfilePermissionTestCase(TestCase):
+    """Who may list, view, edit, create and delete customer profiles."""
+
+    url = "/api/v1/customers/"
+
+    def setUp(self):
+        self.client = APIClient()
+        self.customer_user = User.objects.create_user(
+            username="perm-customer@example.com",
+            email="perm-customer@example.com",
+        )
+        self.own = CustomerProfile.objects.create(
+            user=self.customer_user, phone="01711000001"
+        )
+        other_user = User.objects.create_user(
+            username="perm-other@example.com",
+            email="perm-other@example.com",
+        )
+        self.other = CustomerProfile.objects.create(
+            user=other_user, phone="01711000002"
+        )
+
+    def staff_with(self, *codenames):
+        user = User.objects.create_user(
+            username=f"perm-staff-{'-'.join(codenames) or 'none'}",
+            email=f"perm-staff-{len(codenames)}@example.com",
+        )
+        user.user_permissions.add(*Permission.objects.filter(
+            content_type__app_label="customer_api",
+            codename__in=codenames,
+        ))
+        return User.objects.get(pk=user.pk)
+
+    def test_customer_cannot_list_or_read_the_report(self):
+        self.client.force_authenticate(self.customer_user)
+        for url in (self.url, f"{self.url}reports/new-customers/"):
+            self.assertEqual(
+                self.client.get(url).status_code,
+                status.HTTP_403_FORBIDDEN,
+            )
+
+    def test_customer_can_view_and_edit_only_their_own_profile(self):
+        self.client.force_authenticate(self.customer_user)
+        own_url = f"{self.url}{self.own.id}/"
+        other_url = f"{self.url}{self.other.id}/"
+
+        self.assertEqual(
+            self.client.get(own_url).status_code, status.HTTP_200_OK
+        )
+        self.assertEqual(
+            self.client.patch(
+                own_url, {"first_name": "Own"}, format="json"
+            ).status_code,
+            status.HTTP_200_OK,
+        )
+        self.assertEqual(
+            self.client.get(other_url).status_code,
+            status.HTTP_403_FORBIDDEN,
+        )
+        self.assertEqual(
+            self.client.patch(
+                other_url, {"first_name": "X"}, format="json"
+            ).status_code,
+            status.HTTP_403_FORBIDDEN,
+        )
+        self.assertEqual(
+            self.client.delete(own_url).status_code,
+            status.HTTP_403_FORBIDDEN,
+        )
+
+    def test_staff_view_permission_lists_and_views_any_customer(self):
+        self.client.force_authenticate(
+            self.staff_with("view_customerprofile")
+        )
+        resp = self.client.get(self.url)
+        self.assertEqual(resp.status_code, status.HTTP_200_OK)
+        self.assertEqual(resp.json()["count"], 2)
+        self.assertEqual(
+            self.client.get(f"{self.url}{self.other.id}/").status_code,
+            status.HTTP_200_OK,
+        )
+        # Viewing does not allow editing, creating or deleting.
+        other_url = f"{self.url}{self.other.id}/"
+        self.assertEqual(
+            self.client.patch(
+                other_url, {"notes": "x"}, format="json"
+            ).status_code,
+            status.HTTP_403_FORBIDDEN,
+        )
+        self.assertEqual(
+            self.client.post(
+                self.url, {"first_name": "New", "phone": "01711000003"},
+                format="json",
+            ).status_code,
+            status.HTTP_403_FORBIDDEN,
+        )
+        self.assertEqual(
+            self.client.delete(other_url).status_code,
+            status.HTTP_403_FORBIDDEN,
+        )
+
+    def test_staff_without_permission_is_refused(self):
+        self.client.force_authenticate(self.staff_with())
+        self.assertEqual(
+            self.client.get(self.url).status_code,
+            status.HTTP_403_FORBIDDEN,
+        )
+        self.assertEqual(
+            self.client.get(f"{self.url}{self.other.id}/").status_code,
+            status.HTTP_403_FORBIDDEN,
+        )
+
+    def test_staff_add_change_delete_permissions(self):
+        self.client.force_authenticate(self.staff_with(
+            "add_customerprofile",
+            "change_customerprofile",
+            "delete_customerprofile",
+        ))
+        other_url = f"{self.url}{self.other.id}/"
+        self.assertEqual(
+            self.client.post(
+                self.url, {"first_name": "New", "phone": "01711000003"},
+                format="json",
+            ).status_code,
+            status.HTTP_201_CREATED,
+        )
+        self.assertEqual(
+            self.client.patch(
+                other_url, {"notes": "Called"}, format="json"
+            ).status_code,
+            status.HTTP_200_OK,
+        )
+        self.assertEqual(
+            self.client.delete(other_url).status_code,
+            status.HTTP_204_NO_CONTENT,
+        )
+        self.other.refresh_from_db()
+        self.assertFalse(self.other.is_active)
+
+    def test_anonymous_is_refused(self):
+        self.assertEqual(
+            self.client.get(self.url).status_code,
+            status.HTTP_401_UNAUTHORIZED,
+        )

@@ -522,10 +522,29 @@ have no phone. Phones are not verified by SMS yet.
 count of `CustomerProfile` records created within a reporting period
 ending today (`days`, default `90`, max `365`), zero-filled for dates
 with no signups and grouped by `created_at` date. Soft-deleted
-(`is_active=False`) profiles are excluded. It is `IsAuthenticated`-only,
-not paginated, and does not honour the list endpoint's filters, search
+(`is_active=False`) profiles are excluded. It requires
+`customer_api.view_customerprofile` (issue #652), is not paginated, and does not honour the list endpoint's filters, search
 or ordering, since `days` already defines the window — mirroring
 `GET /api/v1/sales/reports/performance/`.
+
+### Customer profile access
+
+`/api/v1/customers/` (issue #652) uses Django model permissions for staff,
+as the endpoints fixed in #626 do, while a customer keeps access to their
+own profile only:
+
+| Action | Allowed |
+|---|---|
+| list, `reports/new-customers/` | `view_customerprofile` |
+| retrieve | `view_customerprofile`, or the customer's own profile |
+| update / partial update | `change_customerprofile`, or the customer's own profile |
+| create | `add_customerprofile` |
+| destroy (soft delete) | `delete_customerprofile` |
+
+Superusers hold every permission. Before #652 any signed-in user, including
+a storefront customer, could list every customer, while staff holding
+`view_customerprofile` could not view a single customer. The summary, cart
+and wishlist endpoints keep their own permissions (below).
 
 ### Customer summary
 
