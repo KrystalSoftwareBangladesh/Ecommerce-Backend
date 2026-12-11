@@ -11,6 +11,10 @@ from user_api.models import User
 from customer_api.models import CustomerProfile, CustomerAddress
 from shipping_api.models import ShippingZone
 from sale_api.models import Sale, SaleStatus
+from cart_api.models import Cart, CartItem
+from EcommerceBackend.core.choices import CartStatus
+from product_api.models import Product
+from wishlist_api.models import Wishlist
 
 
 class CustomerAddressAPITestCase(TestCase):
@@ -613,3 +617,120 @@ class CustomerSummaryAPITestCase(TestCase):
         # request-log insert: fixed, whatever the number of orders.
         with self.assertNumQueries(6):
             self.client.get(self.url)
+
+
+class CustomerCartWishlistAPITestCase(TestCase):
+    """GET /api/v1/customers/{id}/cart/ and /wishlist/"""
+
+    def setUp(self):
+        self.client = APIClient()
+        self.staff = User.objects.create_user(
+            username="activity-staff",
+            email="activity-staff@example.com",
+            password="pass12345",
+        )
+        self.staff.user_permissions.add(*Permission.objects.filter(
+            codename__in=[
+                "view_customerprofile", "view_cart", "view_wishlist",
+            ],
+        ))
+        self.buyer = User.objects.create_user(
+            username="activity-buyer",
+            email="activity-buyer@example.com",
+            password="pass12345",
+        )
+        self.customer = CustomerProfile.objects.create(
+            user=self.buyer, phone="01711000000", customer_type="WEBSITE"
+        )
+        self.widget = Product.objects.create(
+            name="Widget", slug="widget",
+            current_selling_price=Decimal("100.00"),
+        )
+        self.gadget = Product.objects.create(
+            name="Gadget", slug="gadget",
+            current_selling_price=Decimal("250.50"),
+        )
+        self.cart_url = f"/api/v1/customers/{self.customer.id}/cart/"
+        self.wishlist_url = (
+            f"/api/v1/customers/{self.customer.id}/wishlist/"
+        )
+        self.client.force_authenticate(self.staff)
+
+    def test_cart_shows_only_active_cart_and_items(self):
+        old = Cart.objects.create(
+            created_by=self.buyer, status=CartStatus.CHECKED_OUT
+        )
+        CartItem.objects.create(cart=old, product=self.gadget, quantity=9)
+        cart = Cart.objects.create(created_by=self.buyer)
+        CartItem.objects.create(cart=cart, product=self.widget, quantity=2)
+        CartItem.objects.create(cart=cart, product=self.gadget, quantity=1)
+        CartItem.objects.create(
+            cart=cart, product=self.gadget, quantity=5, is_active=False
+        )
+
+        resp = self.client.get(self.cart_url)
+
+        self.assertEqual(resp.status_code, status.HTTP_200_OK)
+        data = resp.json()
+        self.assertEqual(data["id"], cart.id)
+        self.assertEqual(
+            [item["product"]["name"] for item in data["items"]],
+            ["Widget", "Gadget"],
+        )
+        self.assertEqual(data["items"][0]["line_total"], "200.00")
+        self.assertEqual(data["total_quantity"], 3)
+        self.assertEqual(data["subtotal"], "450.50")
+        self.assertEqual(
+            set(data["items"][0]["product"]),
+            {"id", "name", "slug", "current_selling_price",
+             "default_image"},
+        )
+
+    def test_empty_cart_is_not_created(self):
+        resp = self.client.get(self.cart_url)
+
+        self.assertEqual(resp.status_code, status.HTTP_200_OK)
+        self.assertIsNone(resp.json()["id"])
+        self.assertEqual(resp.json()["items"], [])
+        self.assertEqual(resp.json()["subtotal"], "0.00")
+        self.assertFalse(Cart.objects.filter(created_by=self.buyer).exists())
+
+    def test_wishlist_lists_active_items_newest_first(self):
+        Wishlist.objects.create(created_by=self.buyer, product=self.widget)
+        Wishlist.objects.create(created_by=self.buyer, product=self.gadget)
+        Wishlist.objects.create(
+            created_by=self.staff, product=self.widget
+        )
+
+        resp = self.client.get(self.wishlist_url)
+
+        self.assertEqual(resp.status_code, status.HTTP_200_OK)
+        data = resp.json()
+        self.assertEqual(data["count"], 2)
+        self.assertEqual(
+            [item["product"]["name"] for item in data["results"]],
+            ["Gadget", "Widget"],
+        )
+
+    def test_each_endpoint_needs_its_own_permission(self):
+        self.staff.user_permissions.remove(*Permission.objects.filter(
+            codename="view_wishlist"
+        ))
+        staff = User.objects.get(pk=self.staff.pk)
+        self.client.force_authenticate(staff)
+        self.assertEqual(
+            self.client.get(self.wishlist_url).status_code,
+            status.HTTP_403_FORBIDDEN,
+        )
+        self.assertEqual(
+            self.client.get(self.cart_url).status_code,
+            status.HTTP_200_OK,
+        )
+
+        # The customer cannot read their own data through these.
+        self.client.force_authenticate(self.buyer)
+        for url in (self.cart_url, self.wishlist_url):
+            self.assertEqual(
+                self.client.get(url).status_code,
+                status.HTTP_403_FORBIDDEN,
+            )

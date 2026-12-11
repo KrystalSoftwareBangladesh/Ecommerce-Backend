@@ -7,6 +7,10 @@ from .customer_profile import (
     CustomerSignupReportQuerySerializer,
     CustomerSignupReportSerializer,
 )
+from .customer_activity import (  # noqa: F401
+    CustomerCartSerializer,
+    CustomerWishlistItemSerializer,
+)
 from .customer_summary import (  # noqa: F401
     CustomerSummarySerializer,
 )
