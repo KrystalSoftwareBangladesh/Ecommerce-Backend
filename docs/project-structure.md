@@ -206,8 +206,8 @@ Ecommerce-Backend/
 │
 ├── customer_api/
 │   ├── models/{customer.py,customer_address.py}
-│   ├── serializers/{customer_profile.py,customer_address.py}
-│   ├── services/customer_address.py
+│   ├── serializers/{customer_profile.py,customer_address.py,customer_summary.py}
+│   ├── services/{customer_address.py,customer_summary.py}
 │   ├── views/v1/{customer_profile.py,customer_address.py}
 │   ├── management/commands/import_customer_addresses.py
 │   ├── urls/{__init__.py,v1.py}
