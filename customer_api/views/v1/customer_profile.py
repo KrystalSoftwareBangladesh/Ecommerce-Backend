@@ -12,6 +12,8 @@ from django_filters.rest_framework import DjangoFilterBackend
 
 from drf_spectacular.utils import extend_schema, OpenApiParameter
 
+from EcommerceBackend.core.permission import ModelPermissionAccess
+
 from customer_api.models import CustomerProfile
 from customer_api.services import (
     get_customer_cart,
@@ -31,24 +33,33 @@ from customer_api.serializers import (
 )
 
 
-class CustomerProfilePermission(IsAuthenticated):
+class CustomerProfilePermission(ModelPermissionAccess):
+    """
+    Staff need the Django model permission of the action (view / add /
+    change / delete `customerprofile`). A customer may also view and edit
+    their own profile, and nothing else.
+    """
+
+    OWN_PROFILE_PERMS = {
+        "retrieve": "customer_api.view_customerprofile",
+        "update": "customer_api.change_customerprofile",
+        "partial_update": "customer_api.change_customerprofile",
+    }
+
     def has_permission(self, request, view):
-        # Only owner (superuser) can create new customers
-        if view.action == "create":
-            return request.user.is_superuser
-        return True
+        if view.action in self.OWN_PROFILE_PERMS:
+            # Decided per object: staff permission or own profile.
+            return bool(request.user and request.user.is_authenticated)
+        return super().has_permission(request, view)
 
     def has_object_permission(self, request, view, obj):
-        # Owner full access
-        if request.user.is_superuser:
+        permission = self.OWN_PROFILE_PERMS.get(view.action)
+        if permission is None:
             return True
-        # Customer can only touch their own profile (except delete)
-        if view.action in ["retrieve", "update", "partial_update"]:
-            return obj.user == request.user
-        # Delete (soft) only by owner
-        if view.action == "destroy":
-            return request.user.is_superuser
-        return False
+        return (
+            obj.user_id == request.user.id
+            or request.user.has_perm(permission)
+        )
 
 
 class CustomerDataPermission(IsAuthenticated):
@@ -129,7 +140,7 @@ class CustomerViewSet(viewsets.ModelViewSet):
             "Day-by-day count of customers created within a reporting "
             "period ending today, zero-filled for days with no "
             "signups. Soft-deleted (`is_active=False`) profiles are "
-            "excluded."
+            "excluded. Requires `customer_api.view_customerprofile`."
         ),
         parameters=[
             OpenApiParameter(
@@ -151,7 +162,6 @@ class CustomerViewSet(viewsets.ModelViewSet):
         url_path="reports/new-customers",
         filter_backends=[],
         pagination_class=None,
-        permission_classes=[IsAuthenticated],
     )
     def new_customers_report(self, request):
         query_serializer = CustomerSignupReportQuerySerializer(
