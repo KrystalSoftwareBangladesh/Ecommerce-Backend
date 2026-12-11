@@ -7,6 +7,9 @@ from .customer_profile import (
     CustomerSignupReportQuerySerializer,
     CustomerSignupReportSerializer,
 )
+from .customer_summary import (  # noqa: F401
+    CustomerSummarySerializer,
+)
 from .customer_address import (
     CustomerAddressListSerializer,
     CustomerAddressDetailSerializer,
