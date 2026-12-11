@@ -547,6 +547,28 @@ It requires both `customer_api.view_customerprofile` and
 cannot read their own summary. It runs a fixed number of queries
 whatever the number of orders. Store credit is not part of it.
 
+### Customer cart and wishlist (staff)
+
+Two read-only endpoints for the admin customer details page (issue
+#650). They are separate endpoints; the customer's own `/api/v1/cart/`
+and `/api/v1/wishlist/` responses are unchanged.
+
+- `GET /api/v1/customers/{id}/cart/` returns the customer's **current**
+  (active) cart only: each active item with a slim product (`id`,
+  `name`, `slug`, `current_selling_price`, `default_image`), its
+  `quantity` and `line_total` (current price × quantity), plus
+  `total_quantity` and `subtotal`. Checked-out and abandoned carts are
+  not shown. Without an active cart, `id` and `updated_at` are `null`
+  and `items` is empty: viewing never creates a cart (unlike the
+  customer's own cart endpoint). Requires
+  `customer_api.view_customerprofile` and `cart_api.view_cart`.
+- `GET /api/v1/customers/{id}/wishlist/` returns the customer's active
+  wishlist items, newest first, paginated, with the same slim product.
+  Requires `customer_api.view_customerprofile` and
+  `wishlist_api.view_wishlist`.
+
+The customer cannot read their own data through these endpoints.
+
 ---
 
 ## Content Security
