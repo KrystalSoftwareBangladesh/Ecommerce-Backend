@@ -878,6 +878,60 @@ class CustomerProfilePermissionTestCase(TestCase):
         self.other.refresh_from_db()
         self.assertFalse(self.other.is_active)
 
+    def test_customer_edit_ignores_type_and_staff_note(self):
+        self.own.notes = "Asked for a call back"
+        self.own.customer_type = "POS"
+        self.own.save()
+        self.client.force_authenticate(self.customer_user)
+
+        resp = self.client.patch(
+            f"{self.url}{self.own.id}/",
+            {
+                "first_name": "Renamed",
+                "notes": "",
+                "customer_type": "FACEBOOK",
+            },
+            format="json",
+        )
+
+        self.assertEqual(resp.status_code, status.HTTP_200_OK)
+        self.own.refresh_from_db()
+        self.assertEqual(self.own.user.first_name, "Renamed")
+        self.assertEqual(self.own.notes, "Asked for a call back")
+        self.assertEqual(self.own.customer_type, "POS")
+
+    def test_staff_edit_changes_note_but_never_type(self):
+        self.client.force_authenticate(
+            self.staff_with("change_customerprofile")
+        )
+
+        resp = self.client.patch(
+            f"{self.url}{self.other.id}/",
+            {"notes": "Prefers evening delivery",
+             "customer_type": "FACEBOOK"},
+            format="json",
+        )
+
+        self.assertEqual(resp.status_code, status.HTTP_200_OK)
+        self.other.refresh_from_db()
+        self.assertEqual(self.other.notes, "Prefers evening delivery")
+        self.assertEqual(self.other.customer_type, "POS")  # model default
+
+    def test_staff_sets_type_on_create(self):
+        self.client.force_authenticate(
+            self.staff_with("add_customerprofile")
+        )
+        resp = self.client.post(
+            self.url,
+            {"first_name": "Shop", "phone": "01711000009",
+             "customer_type": "POS"},
+            format="json",
+        )
+        self.assertEqual(resp.status_code, status.HTTP_201_CREATED)
+        self.assertTrue(CustomerProfile.objects.filter(
+            phone="01711000009", customer_type="POS"
+        ).exists())
+
     def test_anonymous_is_refused(self):
         self.assertEqual(
             self.client.get(self.url).status_code,

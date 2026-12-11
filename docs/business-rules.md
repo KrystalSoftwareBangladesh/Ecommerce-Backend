@@ -541,6 +541,21 @@ own profile only:
 | create | `add_customerprofile` |
 | destroy (soft delete) | `delete_customerprofile` |
 
+What an update may change (issue #654):
+
+- **`customer_type` is fixed after creation, for everyone.** It records how
+  the customer was created: signup, address provisioning and guest product
+  questions set `WEBSITE`, and staff choose it in `POST /api/v1/customers/`
+  (model default `POS`). No update changes it. A rare mistake can still be
+  corrected by a superuser in the Django admin.
+- **Staff** (`change_customerprofile`) can change the name, phone, Facebook
+  URL and the staff `notes`.
+- **A customer editing their own profile** can change only their name, phone
+  and Facebook URL.
+
+Fields the editor may not change are ignored (not rejected), so a client
+sending the whole profile keeps working.
+
 Superusers hold every permission. Before #652 any signed-in user, including
 a storefront customer, could list every customer, while staff holding
 `view_customerprofile` could not view a single customer. The summary, cart
