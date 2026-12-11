@@ -1,5 +1,7 @@
-from datetime import timedelta
+from datetime import date, timedelta
+from decimal import Decimal
 
+from django.contrib.auth.models import Permission
 from django.test import TestCase
 from django.utils import timezone
 from rest_framework.test import APIClient
@@ -8,6 +10,7 @@ from rest_framework import status
 from user_api.models import User
 from customer_api.models import CustomerProfile, CustomerAddress
 from shipping_api.models import ShippingZone
+from sale_api.models import Sale, SaleStatus
 
 
 class CustomerAddressAPITestCase(TestCase):
@@ -493,3 +496,120 @@ class CustomerSignupReportAPITestCase(TestCase):
     def test_rejects_days_over_max(self):
         resp = self.client.get(f"{self.url}?days=400")
         self.assertEqual(resp.status_code, status.HTTP_400_BAD_REQUEST)
+
+
+class CustomerSummaryAPITestCase(TestCase):
+    """GET /api/v1/customers/{id}/summary/"""
+
+    def setUp(self):
+        self.client = APIClient()
+        self.staff = User.objects.create_user(
+            username="summary-staff",
+            email="summary-staff@example.com",
+            password="pass12345",
+        )
+        self.staff.user_permissions.add(*Permission.objects.filter(
+            codename__in=["view_customerprofile", "view_sale"],
+            content_type__app_label__in=["customer_api", "sale_api"],
+        ))
+        buyer = User.objects.create_user(
+            username="summary-buyer",
+            email="summary-buyer@example.com",
+            password="pass12345",
+        )
+        self.customer = CustomerProfile.objects.create(
+            user=buyer, phone="01711000000", customer_type="WEBSITE"
+        )
+        self.url = f"/api/v1/customers/{self.customer.id}/summary/"
+
+    def make_sale(self, status_value, total, sale_date=None, **extra):
+        return Sale.objects.create(
+            customer=self.customer,
+            sale_date=sale_date or date(2026, 12, 1),
+            status=status_value,
+            channel=Sale.SaleChannel.WEBSITE,
+            subtotal_amount=Decimal(total),
+            total_amount=Decimal(total),
+            **extra,
+        )
+
+    def test_figures_follow_the_rules(self):
+        self.make_sale(SaleStatus.DELIVERED, "1000.00")
+        self.make_sale(SaleStatus.DELIVERED, "500.00")
+        self.make_sale(SaleStatus.DELIVERED, "250.50")
+        self.make_sale(SaleStatus.RETURNED, "900.00")
+        self.make_sale(SaleStatus.CANCELLED, "700.00")
+        latest = self.make_sale(
+            SaleStatus.PENDING, "300.00", sale_date=date(2026, 12, 9)
+        )
+        # Soft-deleted orders count nowhere.
+        self.make_sale(
+            SaleStatus.DELIVERED, "9999.00",
+            sale_date=date(2026, 12, 10), is_active=False,
+        )
+
+        self.client.force_authenticate(self.staff)
+        resp = self.client.get(self.url)
+
+        self.assertEqual(resp.status_code, status.HTTP_200_OK)
+        data = resp.json()
+        self.assertEqual(data["customer_id"], self.customer.id)
+        self.assertEqual(data["net_ltv"], "1750.50")
+        self.assertEqual(data["average_order_value"], "583.50")
+        self.assertEqual(data["total_orders"], 6)
+        self.assertEqual(data["cancelled_orders"], 1)
+        self.assertEqual(data["delivered_orders"], 3)
+        self.assertEqual(data["returned_orders"], 1)
+        self.assertEqual(data["return_rate"], "25.0")
+        self.assertEqual(data["last_order"]["id"], latest.id)
+        self.assertEqual(data["last_order"]["status"], "PENDING")
+        self.assertEqual(data["last_order"]["sale_date"], "2026-12-09")
+
+    def test_customer_without_orders(self):
+        self.client.force_authenticate(self.staff)
+        data = self.client.get(self.url).json()
+
+        self.assertEqual(data["net_ltv"], "0.00")
+        self.assertIsNone(data["average_order_value"])
+        self.assertEqual(data["total_orders"], 0)
+        self.assertIsNone(data["return_rate"])
+        self.assertIsNone(data["last_order"])
+
+    def test_requires_both_view_permissions(self):
+        self.client.force_authenticate(self.staff)
+        self.staff.user_permissions.remove(*Permission.objects.filter(
+            codename="view_sale"
+        ))
+        staff = User.objects.get(pk=self.staff.pk)
+        self.client.force_authenticate(staff)
+        self.assertEqual(
+            self.client.get(self.url).status_code,
+            status.HTTP_403_FORBIDDEN,
+        )
+
+        # The customer themselves cannot read it either.
+        self.client.force_authenticate(self.customer.user)
+        self.assertEqual(
+            self.client.get(self.url).status_code,
+            status.HTTP_403_FORBIDDEN,
+        )
+
+        self.client.force_authenticate(None)
+        self.assertEqual(
+            self.client.get(self.url).status_code,
+            status.HTTP_401_UNAUTHORIZED,
+        )
+
+    def test_unknown_customer_is_404(self):
+        self.client.force_authenticate(self.staff)
+        resp = self.client.get("/api/v1/customers/999999/summary/")
+        self.assertEqual(resp.status_code, status.HTTP_404_NOT_FOUND)
+
+    def test_query_count_is_fixed(self):
+        for _ in range(5):
+            self.make_sale(SaleStatus.DELIVERED, "100.00")
+        self.client.force_authenticate(self.staff)
+        # 2 permission lookups, profile, aggregate, last order, and the
+        # request-log insert: fixed, whatever the number of orders.
+        with self.assertNumQueries(6):
+            self.client.get(self.url)
