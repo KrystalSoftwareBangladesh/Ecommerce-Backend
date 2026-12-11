@@ -23,6 +23,7 @@ from customer_api.services import (
 from customer_api.serializers import (
     CustomerProfileCreateSerializer,
     CustomerProfileUpdateSerializer,
+    CustomerProfileSelfUpdateSerializer,
     CustomerProfileListSerializer,
     CustomerProfileDetailSerializer,
     CustomerSignupReportQuerySerializer,
@@ -124,7 +125,15 @@ class CustomerViewSet(viewsets.ModelViewSet):
         if self.action == "create":
             return CustomerProfileCreateSerializer
         if self.action in ["update", "partial_update"]:
-            return CustomerProfileUpdateSerializer
+            # Without the staff permission this is a customer editing
+            # their own profile (the object permission allows only that).
+            if getattr(self, "swagger_fake_view", False) or (
+                self.request.user.has_perm(
+                    "customer_api.change_customerprofile"
+                )
+            ):
+                return CustomerProfileUpdateSerializer
+            return CustomerProfileSelfUpdateSerializer
         if self.action == "list":
             return CustomerProfileListSerializer
         return CustomerProfileDetailSerializer
