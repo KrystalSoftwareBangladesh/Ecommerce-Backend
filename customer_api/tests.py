@@ -1,5 +1,7 @@
-from datetime import timedelta
+from datetime import date, timedelta
+from decimal import Decimal
 
+from django.contrib.auth.models import Permission
 from django.test import TestCase
 from django.utils import timezone
 from rest_framework.test import APIClient
@@ -8,6 +10,11 @@ from rest_framework import status
 from user_api.models import User
 from customer_api.models import CustomerProfile, CustomerAddress
 from shipping_api.models import ShippingZone
+from sale_api.models import Sale, SaleStatus
+from cart_api.models import Cart, CartItem
+from EcommerceBackend.core.choices import CartStatus
+from product_api.models import Product
+from wishlist_api.models import Wishlist
 
 
 class CustomerAddressAPITestCase(TestCase):
@@ -431,6 +438,9 @@ class CustomerSignupReportAPITestCase(TestCase):
             email="reporter@example.com",
             password="TestPass123!",
         )
+        self.user.user_permissions.add(Permission.objects.get(
+            codename="view_customerprofile"
+        ))
         self.client.force_authenticate(user=self.user)
         self.url = "/api/v1/customers/reports/new-customers/"
 
@@ -493,3 +503,437 @@ class CustomerSignupReportAPITestCase(TestCase):
     def test_rejects_days_over_max(self):
         resp = self.client.get(f"{self.url}?days=400")
         self.assertEqual(resp.status_code, status.HTTP_400_BAD_REQUEST)
+
+
+class CustomerSummaryAPITestCase(TestCase):
+    """GET /api/v1/customers/{id}/summary/"""
+
+    def setUp(self):
+        self.client = APIClient()
+        self.staff = User.objects.create_user(
+            username="summary-staff",
+            email="summary-staff@example.com",
+            password="pass12345",
+        )
+        self.staff.user_permissions.add(*Permission.objects.filter(
+            codename__in=["view_customerprofile", "view_sale"],
+            content_type__app_label__in=["customer_api", "sale_api"],
+        ))
+        buyer = User.objects.create_user(
+            username="summary-buyer",
+            email="summary-buyer@example.com",
+            password="pass12345",
+        )
+        self.customer = CustomerProfile.objects.create(
+            user=buyer, phone="01711000000", customer_type="WEBSITE"
+        )
+        self.url = f"/api/v1/customers/{self.customer.id}/summary/"
+
+    def make_sale(self, status_value, total, sale_date=None, **extra):
+        return Sale.objects.create(
+            customer=self.customer,
+            sale_date=sale_date or date(2026, 12, 1),
+            status=status_value,
+            channel=Sale.SaleChannel.WEBSITE,
+            subtotal_amount=Decimal(total),
+            total_amount=Decimal(total),
+            **extra,
+        )
+
+    def test_figures_follow_the_rules(self):
+        self.make_sale(SaleStatus.DELIVERED, "1000.00")
+        self.make_sale(SaleStatus.DELIVERED, "500.00")
+        self.make_sale(SaleStatus.DELIVERED, "250.50")
+        self.make_sale(SaleStatus.RETURNED, "900.00")
+        self.make_sale(SaleStatus.CANCELLED, "700.00")
+        latest = self.make_sale(
+            SaleStatus.PENDING, "300.00", sale_date=date(2026, 12, 9)
+        )
+        # Soft-deleted orders count nowhere.
+        self.make_sale(
+            SaleStatus.DELIVERED, "9999.00",
+            sale_date=date(2026, 12, 10), is_active=False,
+        )
+
+        self.client.force_authenticate(self.staff)
+        resp = self.client.get(self.url)
+
+        self.assertEqual(resp.status_code, status.HTTP_200_OK)
+        data = resp.json()
+        self.assertEqual(data["customer_id"], self.customer.id)
+        self.assertEqual(data["net_ltv"], "1750.50")
+        self.assertEqual(data["average_order_value"], "583.50")
+        self.assertEqual(data["total_orders"], 6)
+        self.assertEqual(data["cancelled_orders"], 1)
+        self.assertEqual(data["delivered_orders"], 3)
+        self.assertEqual(data["returned_orders"], 1)
+        self.assertEqual(data["return_rate"], "25.0")
+        self.assertEqual(data["last_order"]["id"], latest.id)
+        self.assertEqual(data["last_order"]["status"], "PENDING")
+        self.assertEqual(data["last_order"]["sale_date"], "2026-12-09")
+
+    def test_customer_without_orders(self):
+        self.client.force_authenticate(self.staff)
+        data = self.client.get(self.url).json()
+
+        self.assertEqual(data["net_ltv"], "0.00")
+        self.assertIsNone(data["average_order_value"])
+        self.assertEqual(data["total_orders"], 0)
+        self.assertIsNone(data["return_rate"])
+        self.assertIsNone(data["last_order"])
+
+    def test_requires_both_view_permissions(self):
+        self.client.force_authenticate(self.staff)
+        self.staff.user_permissions.remove(*Permission.objects.filter(
+            codename="view_sale"
+        ))
+        staff = User.objects.get(pk=self.staff.pk)
+        self.client.force_authenticate(staff)
+        self.assertEqual(
+            self.client.get(self.url).status_code,
+            status.HTTP_403_FORBIDDEN,
+        )
+
+        # The customer themselves cannot read it either.
+        self.client.force_authenticate(self.customer.user)
+        self.assertEqual(
+            self.client.get(self.url).status_code,
+            status.HTTP_403_FORBIDDEN,
+        )
+
+        self.client.force_authenticate(None)
+        self.assertEqual(
+            self.client.get(self.url).status_code,
+            status.HTTP_401_UNAUTHORIZED,
+        )
+
+    def test_unknown_customer_is_404(self):
+        self.client.force_authenticate(self.staff)
+        resp = self.client.get("/api/v1/customers/999999/summary/")
+        self.assertEqual(resp.status_code, status.HTTP_404_NOT_FOUND)
+
+    def test_query_count_is_fixed(self):
+        for _ in range(5):
+            self.make_sale(SaleStatus.DELIVERED, "100.00")
+        self.client.force_authenticate(self.staff)
+        # 2 permission lookups, profile, aggregate, last order, and the
+        # request-log insert: fixed, whatever the number of orders.
+        with self.assertNumQueries(6):
+            self.client.get(self.url)
+
+
+class CustomerCartWishlistAPITestCase(TestCase):
+    """GET /api/v1/customers/{id}/cart/ and /wishlist/"""
+
+    def setUp(self):
+        self.client = APIClient()
+        self.staff = User.objects.create_user(
+            username="activity-staff",
+            email="activity-staff@example.com",
+            password="pass12345",
+        )
+        self.staff.user_permissions.add(*Permission.objects.filter(
+            codename__in=[
+                "view_customerprofile", "view_cart", "view_wishlist",
+            ],
+        ))
+        self.buyer = User.objects.create_user(
+            username="activity-buyer",
+            email="activity-buyer@example.com",
+            password="pass12345",
+        )
+        self.customer = CustomerProfile.objects.create(
+            user=self.buyer, phone="01711000000", customer_type="WEBSITE"
+        )
+        self.widget = Product.objects.create(
+            name="Widget", slug="widget",
+            current_selling_price=Decimal("100.00"),
+        )
+        self.gadget = Product.objects.create(
+            name="Gadget", slug="gadget",
+            current_selling_price=Decimal("250.50"),
+        )
+        self.cart_url = f"/api/v1/customers/{self.customer.id}/cart/"
+        self.wishlist_url = (
+            f"/api/v1/customers/{self.customer.id}/wishlist/"
+        )
+        self.client.force_authenticate(self.staff)
+
+    def test_cart_shows_only_active_cart_and_items(self):
+        old = Cart.objects.create(
+            created_by=self.buyer, status=CartStatus.CHECKED_OUT
+        )
+        CartItem.objects.create(cart=old, product=self.gadget, quantity=9)
+        cart = Cart.objects.create(created_by=self.buyer)
+        CartItem.objects.create(cart=cart, product=self.widget, quantity=2)
+        CartItem.objects.create(cart=cart, product=self.gadget, quantity=1)
+        CartItem.objects.create(
+            cart=cart, product=self.gadget, quantity=5, is_active=False
+        )
+
+        resp = self.client.get(self.cart_url)
+
+        self.assertEqual(resp.status_code, status.HTTP_200_OK)
+        data = resp.json()
+        self.assertEqual(data["id"], cart.id)
+        self.assertEqual(
+            [item["product"]["name"] for item in data["items"]],
+            ["Widget", "Gadget"],
+        )
+        self.assertEqual(data["items"][0]["line_total"], "200.00")
+        self.assertEqual(data["total_quantity"], 3)
+        self.assertEqual(data["subtotal"], "450.50")
+        self.assertEqual(
+            set(data["items"][0]["product"]),
+            {"id", "name", "slug", "current_selling_price",
+             "default_image"},
+        )
+
+    def test_empty_cart_is_not_created(self):
+        resp = self.client.get(self.cart_url)
+
+        self.assertEqual(resp.status_code, status.HTTP_200_OK)
+        self.assertIsNone(resp.json()["id"])
+        self.assertEqual(resp.json()["items"], [])
+        self.assertEqual(resp.json()["subtotal"], "0.00")
+        self.assertFalse(Cart.objects.filter(created_by=self.buyer).exists())
+
+    def test_wishlist_lists_active_items_newest_first(self):
+        Wishlist.objects.create(created_by=self.buyer, product=self.widget)
+        Wishlist.objects.create(created_by=self.buyer, product=self.gadget)
+        Wishlist.objects.create(
+            created_by=self.staff, product=self.widget
+        )
+
+        resp = self.client.get(self.wishlist_url)
+
+        self.assertEqual(resp.status_code, status.HTTP_200_OK)
+        data = resp.json()
+        self.assertEqual(data["count"], 2)
+        self.assertEqual(
+            [item["product"]["name"] for item in data["results"]],
+            ["Gadget", "Widget"],
+        )
+
+    def test_each_endpoint_needs_its_own_permission(self):
+        self.staff.user_permissions.remove(*Permission.objects.filter(
+            codename="view_wishlist"
+        ))
+        staff = User.objects.get(pk=self.staff.pk)
+        self.client.force_authenticate(staff)
+        self.assertEqual(
+            self.client.get(self.wishlist_url).status_code,
+            status.HTTP_403_FORBIDDEN,
+        )
+        self.assertEqual(
+            self.client.get(self.cart_url).status_code,
+            status.HTTP_200_OK,
+        )
+
+        # The customer cannot read their own data through these.
+        self.client.force_authenticate(self.buyer)
+        for url in (self.cart_url, self.wishlist_url):
+            self.assertEqual(
+                self.client.get(url).status_code,
+                status.HTTP_403_FORBIDDEN,
+            )
+
+
+class CustomerProfilePermissionTestCase(TestCase):
+    """Who may list, view, edit, create and delete customer profiles."""
+
+    url = "/api/v1/customers/"
+
+    def setUp(self):
+        self.client = APIClient()
+        self.customer_user = User.objects.create_user(
+            username="perm-customer@example.com",
+            email="perm-customer@example.com",
+        )
+        self.own = CustomerProfile.objects.create(
+            user=self.customer_user, phone="01711000001"
+        )
+        other_user = User.objects.create_user(
+            username="perm-other@example.com",
+            email="perm-other@example.com",
+        )
+        self.other = CustomerProfile.objects.create(
+            user=other_user, phone="01711000002"
+        )
+
+    def staff_with(self, *codenames):
+        user = User.objects.create_user(
+            username=f"perm-staff-{'-'.join(codenames) or 'none'}",
+            email=f"perm-staff-{len(codenames)}@example.com",
+        )
+        user.user_permissions.add(*Permission.objects.filter(
+            content_type__app_label="customer_api",
+            codename__in=codenames,
+        ))
+        return User.objects.get(pk=user.pk)
+
+    def test_customer_cannot_list_or_read_the_report(self):
+        self.client.force_authenticate(self.customer_user)
+        for url in (self.url, f"{self.url}reports/new-customers/"):
+            self.assertEqual(
+                self.client.get(url).status_code,
+                status.HTTP_403_FORBIDDEN,
+            )
+
+    def test_customer_can_view_and_edit_only_their_own_profile(self):
+        self.client.force_authenticate(self.customer_user)
+        own_url = f"{self.url}{self.own.id}/"
+        other_url = f"{self.url}{self.other.id}/"
+
+        self.assertEqual(
+            self.client.get(own_url).status_code, status.HTTP_200_OK
+        )
+        self.assertEqual(
+            self.client.patch(
+                own_url, {"first_name": "Own"}, format="json"
+            ).status_code,
+            status.HTTP_200_OK,
+        )
+        self.assertEqual(
+            self.client.get(other_url).status_code,
+            status.HTTP_403_FORBIDDEN,
+        )
+        self.assertEqual(
+            self.client.patch(
+                other_url, {"first_name": "X"}, format="json"
+            ).status_code,
+            status.HTTP_403_FORBIDDEN,
+        )
+        self.assertEqual(
+            self.client.delete(own_url).status_code,
+            status.HTTP_403_FORBIDDEN,
+        )
+
+    def test_staff_view_permission_lists_and_views_any_customer(self):
+        self.client.force_authenticate(
+            self.staff_with("view_customerprofile")
+        )
+        resp = self.client.get(self.url)
+        self.assertEqual(resp.status_code, status.HTTP_200_OK)
+        self.assertEqual(resp.json()["count"], 2)
+        self.assertEqual(
+            self.client.get(f"{self.url}{self.other.id}/").status_code,
+            status.HTTP_200_OK,
+        )
+        # Viewing does not allow editing, creating or deleting.
+        other_url = f"{self.url}{self.other.id}/"
+        self.assertEqual(
+            self.client.patch(
+                other_url, {"notes": "x"}, format="json"
+            ).status_code,
+            status.HTTP_403_FORBIDDEN,
+        )
+        self.assertEqual(
+            self.client.post(
+                self.url, {"first_name": "New", "phone": "01711000003"},
+                format="json",
+            ).status_code,
+            status.HTTP_403_FORBIDDEN,
+        )
+        self.assertEqual(
+            self.client.delete(other_url).status_code,
+            status.HTTP_403_FORBIDDEN,
+        )
+
+    def test_staff_without_permission_is_refused(self):
+        self.client.force_authenticate(self.staff_with())
+        self.assertEqual(
+            self.client.get(self.url).status_code,
+            status.HTTP_403_FORBIDDEN,
+        )
+        self.assertEqual(
+            self.client.get(f"{self.url}{self.other.id}/").status_code,
+            status.HTTP_403_FORBIDDEN,
+        )
+
+    def test_staff_add_change_delete_permissions(self):
+        self.client.force_authenticate(self.staff_with(
+            "add_customerprofile",
+            "change_customerprofile",
+            "delete_customerprofile",
+        ))
+        other_url = f"{self.url}{self.other.id}/"
+        self.assertEqual(
+            self.client.post(
+                self.url, {"first_name": "New", "phone": "01711000003"},
+                format="json",
+            ).status_code,
+            status.HTTP_201_CREATED,
+        )
+        self.assertEqual(
+            self.client.patch(
+                other_url, {"notes": "Called"}, format="json"
+            ).status_code,
+            status.HTTP_200_OK,
+        )
+        self.assertEqual(
+            self.client.delete(other_url).status_code,
+            status.HTTP_204_NO_CONTENT,
+        )
+        self.other.refresh_from_db()
+        self.assertFalse(self.other.is_active)
+
+    def test_customer_edit_ignores_type_and_staff_note(self):
+        self.own.notes = "Asked for a call back"
+        self.own.customer_type = "POS"
+        self.own.save()
+        self.client.force_authenticate(self.customer_user)
+
+        resp = self.client.patch(
+            f"{self.url}{self.own.id}/",
+            {
+                "first_name": "Renamed",
+                "notes": "",
+                "customer_type": "FACEBOOK",
+            },
+            format="json",
+        )
+
+        self.assertEqual(resp.status_code, status.HTTP_200_OK)
+        self.own.refresh_from_db()
+        self.assertEqual(self.own.user.first_name, "Renamed")
+        self.assertEqual(self.own.notes, "Asked for a call back")
+        self.assertEqual(self.own.customer_type, "POS")
+
+    def test_staff_edit_changes_note_but_never_type(self):
+        self.client.force_authenticate(
+            self.staff_with("change_customerprofile")
+        )
+
+        resp = self.client.patch(
+            f"{self.url}{self.other.id}/",
+            {"notes": "Prefers evening delivery",
+             "customer_type": "FACEBOOK"},
+            format="json",
+        )
+
+        self.assertEqual(resp.status_code, status.HTTP_200_OK)
+        self.other.refresh_from_db()
+        self.assertEqual(self.other.notes, "Prefers evening delivery")
+        self.assertEqual(self.other.customer_type, "POS")  # model default
+
+    def test_staff_sets_type_on_create(self):
+        self.client.force_authenticate(
+            self.staff_with("add_customerprofile")
+        )
+        resp = self.client.post(
+            self.url,
+            {"first_name": "Shop", "phone": "01711000009",
+             "customer_type": "POS"},
+            format="json",
+        )
+        self.assertEqual(resp.status_code, status.HTTP_201_CREATED)
+        self.assertTrue(CustomerProfile.objects.filter(
+            phone="01711000009", customer_type="POS"
+        ).exists())
+
+    def test_anonymous_is_refused(self):
+        self.assertEqual(
+            self.client.get(self.url).status_code,
+            status.HTTP_401_UNAUTHORIZED,
+        )

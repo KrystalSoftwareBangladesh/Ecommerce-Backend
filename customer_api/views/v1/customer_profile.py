@@ -12,35 +12,92 @@ from django_filters.rest_framework import DjangoFilterBackend
 
 from drf_spectacular.utils import extend_schema, OpenApiParameter
 
+from EcommerceBackend.core.permission import ModelPermissionAccess
+
 from customer_api.models import CustomerProfile
+from customer_api.services import (
+    get_customer_cart,
+    get_customer_summary,
+    list_customer_wishlist,
+)
 from customer_api.serializers import (
     CustomerProfileCreateSerializer,
     CustomerProfileUpdateSerializer,
+    CustomerProfileSelfUpdateSerializer,
     CustomerProfileListSerializer,
     CustomerProfileDetailSerializer,
     CustomerSignupReportQuerySerializer,
     CustomerSignupReportSerializer,
+    CustomerSummarySerializer,
+    CustomerCartSerializer,
+    CustomerWishlistItemSerializer,
 )
 
 
-class CustomerProfilePermission(IsAuthenticated):
+class CustomerProfilePermission(ModelPermissionAccess):
+    """
+    Staff need the Django model permission of the action (view / add /
+    change / delete `customerprofile`). A customer may also view and edit
+    their own profile, and nothing else.
+    """
+
+    OWN_PROFILE_PERMS = {
+        "retrieve": "customer_api.view_customerprofile",
+        "update": "customer_api.change_customerprofile",
+        "partial_update": "customer_api.change_customerprofile",
+    }
+
     def has_permission(self, request, view):
-        # Only owner (superuser) can create new customers
-        if view.action == "create":
-            return request.user.is_superuser
-        return True
+        if view.action in self.OWN_PROFILE_PERMS:
+            # Decided per object: staff permission or own profile.
+            return bool(request.user and request.user.is_authenticated)
+        return super().has_permission(request, view)
 
     def has_object_permission(self, request, view, obj):
-        # Owner full access
-        if request.user.is_superuser:
+        permission = self.OWN_PROFILE_PERMS.get(view.action)
+        if permission is None:
             return True
-        # Customer can only touch their own profile (except delete)
-        if view.action in ["retrieve", "update", "partial_update"]:
-            return obj.user == request.user
-        # Delete (soft) only by owner
-        if view.action == "destroy":
-            return request.user.is_superuser
-        return False
+        return (
+            obj.user_id == request.user.id
+            or request.user.has_perm(permission)
+        )
+
+
+class CustomerDataPermission(IsAuthenticated):
+    """
+    Staff views of one customer's data: the customer view permission
+    plus the view permission of the data shown.
+    """
+
+    required_perms = ("customer_api.view_customerprofile",)
+
+    def has_permission(self, request, view):
+        return super().has_permission(request, view) and (
+            request.user.has_perms(self.required_perms)
+        )
+
+
+class CustomerSummaryPermission(CustomerDataPermission):
+    """The summary reveals order figures."""
+
+    required_perms = (
+        "customer_api.view_customerprofile",
+        "sale_api.view_sale",
+    )
+
+
+class CustomerCartPermission(CustomerDataPermission):
+    required_perms = (
+        "customer_api.view_customerprofile",
+        "cart_api.view_cart",
+    )
+
+
+class CustomerWishlistPermission(CustomerDataPermission):
+    required_perms = (
+        "customer_api.view_customerprofile",
+        "wishlist_api.view_wishlist",
+    )
 
 
 @extend_schema(tags=["Customers"])
@@ -68,7 +125,15 @@ class CustomerViewSet(viewsets.ModelViewSet):
         if self.action == "create":
             return CustomerProfileCreateSerializer
         if self.action in ["update", "partial_update"]:
-            return CustomerProfileUpdateSerializer
+            # Without the staff permission this is a customer editing
+            # their own profile (the object permission allows only that).
+            if getattr(self, "swagger_fake_view", False) or (
+                self.request.user.has_perm(
+                    "customer_api.change_customerprofile"
+                )
+            ):
+                return CustomerProfileUpdateSerializer
+            return CustomerProfileSelfUpdateSerializer
         if self.action == "list":
             return CustomerProfileListSerializer
         return CustomerProfileDetailSerializer
@@ -84,7 +149,7 @@ class CustomerViewSet(viewsets.ModelViewSet):
             "Day-by-day count of customers created within a reporting "
             "period ending today, zero-filled for days with no "
             "signups. Soft-deleted (`is_active=False`) profiles are "
-            "excluded."
+            "excluded. Requires `customer_api.view_customerprofile`."
         ),
         parameters=[
             OpenApiParameter(
@@ -106,7 +171,6 @@ class CustomerViewSet(viewsets.ModelViewSet):
         url_path="reports/new-customers",
         filter_backends=[],
         pagination_class=None,
-        permission_classes=[IsAuthenticated],
     )
     def new_customers_report(self, request):
         query_serializer = CustomerSignupReportQuerySerializer(
@@ -151,3 +215,90 @@ class CustomerViewSet(viewsets.ModelViewSet):
             },
         })
         return Response(serializer.data)
+
+    @extend_schema(
+        tags=["Customers"],
+        summary="Customer order summary",
+        description=(
+            "Order figures for one customer, from their active orders on "
+            "every channel: net LTV and average order value from "
+            "DELIVERED orders, return rate as RETURNED out of DELIVERED "
+            "+ RETURNED (null when both are zero), the total and "
+            "cancelled order counts, and the most recent order of any "
+            "status. Requires `customer_api.view_customerprofile` and "
+            "`sale_api.view_sale`."
+        ),
+        request=None,
+        responses={200: CustomerSummarySerializer},
+    )
+    @action(
+        detail=True,
+        methods=["get"],
+        url_path="summary",
+        filter_backends=[],
+        pagination_class=None,
+        permission_classes=[CustomerSummaryPermission],
+    )
+    def summary(self, request, pk=None):
+        customer = self.get_object()
+        serializer = CustomerSummarySerializer(
+            get_customer_summary(customer)
+        )
+        return Response(serializer.data)
+
+    @extend_schema(
+        tags=["Customers"],
+        summary="Customer's current cart",
+        description=(
+            "The customer's active cart, read-only: each item with a slim "
+            "product, quantity and line total (current price x quantity), "
+            "plus the total quantity and subtotal. Without an active cart "
+            "`id` is null and `items` empty; viewing never creates a "
+            "cart. Requires `customer_api.view_customerprofile` and "
+            "`cart_api.view_cart`."
+        ),
+        request=None,
+        responses={200: CustomerCartSerializer},
+    )
+    @action(
+        detail=True,
+        methods=["get"],
+        url_path="cart",
+        filter_backends=[],
+        pagination_class=None,
+        permission_classes=[CustomerCartPermission],
+    )
+    def cart(self, request, pk=None):
+        customer = self.get_object()
+        serializer = CustomerCartSerializer(
+            get_customer_cart(customer),
+            context=self.get_serializer_context(),
+        )
+        return Response(serializer.data)
+
+    @extend_schema(
+        tags=["Customers"],
+        summary="Customer's wishlist",
+        description=(
+            "The customer's active wishlist items, newest first, "
+            "paginated, each with a slim product. Requires "
+            "`customer_api.view_customerprofile` and "
+            "`wishlist_api.view_wishlist`."
+        ),
+        request=None,
+        responses={200: CustomerWishlistItemSerializer(many=True)},
+    )
+    @action(
+        detail=True,
+        methods=["get"],
+        url_path="wishlist",
+        filter_backends=[],
+        permission_classes=[CustomerWishlistPermission],
+    )
+    def wishlist(self, request, pk=None):
+        customer = self.get_object()
+        page = self.paginate_queryset(list_customer_wishlist(customer))
+        serializer = CustomerWishlistItemSerializer(
+            page, many=True, context=self.get_serializer_context()
+        )
+        return self.get_paginated_response(serializer.data)

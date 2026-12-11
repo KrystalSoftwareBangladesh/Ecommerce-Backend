@@ -47,6 +47,30 @@ resolution-based reads never open the stored file.
   and left unchanged. Run counters live in the default cache and expire
   after seven days.
 
+### Category slugs
+
+A category is looked up by its slug on its own (detail, update, delete,
+mark-as-menu and remove-from-menu by slug, `GET /api/v1/categories/path/?slug=`,
+storefront category URLs), so a slug identifies exactly one category
+(issue #657).
+
+- Slugs are unique across **all** categories, not per parent, ignoring
+  case. Deleted categories keep their slug reserved. The database enforces
+  this with the `unique_category_slug_ci` constraint (on `Lower(slug)`),
+  which replaced `unique_slug_per_parent`.
+- Create and update lowercase a submitted slug and reject one already used
+  by another category: `400` with
+  `slug: ["This slug is already used by another category."]`. A blank slug
+  is generated from the name on create and ignored on update.
+- A generated slug is `slugify(name)`, then `-1`, `-2`, … until unique across
+  all categories.
+- Existing duplicates were renamed once by migration `0013`: in each group
+  the oldest category (`created_at`, then id) kept the slug, and every later
+  one became `<parent-slug>-<slug>`. When it had no parent, or that slug was
+  taken, `-2`, `-3`, … was added. Blank slugs were rebuilt from the name.
+  The migration prints every rename. A renamed category's old storefront URL
+  no longer resolves; there is no redirect for categories.
+
 ### Brand
 
 Brand represents a product manufacturer or brand name.
@@ -522,10 +546,86 @@ have no phone. Phones are not verified by SMS yet.
 count of `CustomerProfile` records created within a reporting period
 ending today (`days`, default `90`, max `365`), zero-filled for dates
 with no signups and grouped by `created_at` date. Soft-deleted
-(`is_active=False`) profiles are excluded. It is `IsAuthenticated`-only,
-not paginated, and does not honour the list endpoint's filters, search
+(`is_active=False`) profiles are excluded. It requires
+`customer_api.view_customerprofile` (issue #652), is not paginated, and does not honour the list endpoint's filters, search
 or ordering, since `days` already defines the window — mirroring
 `GET /api/v1/sales/reports/performance/`.
+
+### Customer profile access
+
+`/api/v1/customers/` (issue #652) uses Django model permissions for staff,
+as the endpoints fixed in #626 do, while a customer keeps access to their
+own profile only:
+
+| Action | Allowed |
+|---|---|
+| list, `reports/new-customers/` | `view_customerprofile` |
+| retrieve | `view_customerprofile`, or the customer's own profile |
+| update / partial update | `change_customerprofile`, or the customer's own profile |
+| create | `add_customerprofile` |
+| destroy (soft delete) | `delete_customerprofile` |
+
+What an update may change (issue #654):
+
+- **`customer_type` is fixed after creation, for everyone.** It records how
+  the customer was created: signup, address provisioning and guest product
+  questions set `WEBSITE`, and staff choose it in `POST /api/v1/customers/`
+  (model default `POS`). No update changes it. A rare mistake can still be
+  corrected by a superuser in the Django admin.
+- **Staff** (`change_customerprofile`) can change the name, phone, Facebook
+  URL and the staff `notes`.
+- **A customer editing their own profile** can change only their name, phone
+  and Facebook URL.
+
+Fields the editor may not change are ignored (not rejected), so a client
+sending the whole profile keeps working.
+
+Superusers hold every permission. Before #652 any signed-in user, including
+a storefront customer, could list every customer, while staff holding
+`view_customerprofile` could not view a single customer. The summary, cart
+and wishlist endpoints keep their own permissions (below).
+
+### Customer summary
+
+`GET /api/v1/customers/{id}/summary/` (issue #647) returns order figures
+for one customer, for the admin customer details page. It is its own
+endpoint: no other customer response carries these figures. It counts
+the customer's active (not soft-deleted) orders on every channel:
+
+| Field | Rule |
+|---|---|
+| `net_ltv` | Sum of `total_amount` of `DELIVERED` orders. Pending, in-progress, cancelled and returned orders do not count. |
+| `average_order_value` | `net_ltv` ÷ number of `DELIVERED` orders; `null` when there are none. |
+| `total_orders` | Every order, any status. `cancelled_orders`, `delivered_orders` and `returned_orders` are given alongside. |
+| `return_rate` | `RETURNED` ÷ (`DELIVERED` + `RETURNED`) × 100, one decimal place; `null` when both are zero. Only an order that reached the customer can be returned. |
+| `last_order` | The most recent order of any status (`sale_date`, then creation time) as `{id, invoice_number, sale_date, status}`; `null` when there is none. |
+
+It requires both `customer_api.view_customerprofile` and
+`sale_api.view_sale`, since it reveals order figures; the customer
+cannot read their own summary. It runs a fixed number of queries
+whatever the number of orders. Store credit is not part of it.
+
+### Customer cart and wishlist (staff)
+
+Two read-only endpoints for the admin customer details page (issue
+#650). They are separate endpoints; the customer's own `/api/v1/cart/`
+and `/api/v1/wishlist/` responses are unchanged.
+
+- `GET /api/v1/customers/{id}/cart/` returns the customer's **current**
+  (active) cart only: each active item with a slim product (`id`,
+  `name`, `slug`, `current_selling_price`, `default_image`), its
+  `quantity` and `line_total` (current price × quantity), plus
+  `total_quantity` and `subtotal`. Checked-out and abandoned carts are
+  not shown. Without an active cart, `id` and `updated_at` are `null`
+  and `items` is empty: viewing never creates a cart (unlike the
+  customer's own cart endpoint). Requires
+  `customer_api.view_customerprofile` and `cart_api.view_cart`.
+- `GET /api/v1/customers/{id}/wishlist/` returns the customer's active
+  wishlist items, newest first, paginated, with the same slim product.
+  Requires `customer_api.view_customerprofile` and
+  `wishlist_api.view_wishlist`.
+
+The customer cannot read their own data through these endpoints.
 
 ---
 

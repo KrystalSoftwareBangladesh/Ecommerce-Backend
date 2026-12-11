@@ -822,3 +822,162 @@ class CategoryListFilterTests(APITestCase):
             )
 
         self.assertEqual(len(small), len(large))
+
+
+class CategorySlugUniquenessTests(APITestCase):
+    """Slugs are unique across all categories, ignoring case (#657)."""
+
+    def setUp(self):
+        self.user = User.objects.create_superuser(
+            username='slug-admin',
+            email='slug-admin@example.com',
+            password='test-pass-123',
+        )
+        self.client.force_authenticate(user=self.user)
+        self.desktop = Category.objects.create(name='Desktop', slug='desktop')
+        self.laptop = Category.objects.create(name='Laptop', slug='laptop')
+        self.hp = Category.objects.create(
+            name='HP', slug='hp', parent=self.desktop,
+        )
+
+    def _create(self, payload):
+        return self.client.post(
+            '/api/v1/categories/', payload, format='json',
+        )
+
+    def test_create_rejects_slug_used_under_another_parent(self):
+        response = self._create(
+            {'name': 'HP', 'slug': 'hp', 'parent': self.laptop.pk},
+        )
+
+        self.assertEqual(response.status_code, 400)
+        self.assertIn('slug', response.data['errors'])
+
+    def test_create_rejects_a_case_variant_of_a_taken_slug(self):
+        response = self._create(
+            {'name': 'HP', 'slug': 'HP', 'parent': self.laptop.pk},
+        )
+
+        self.assertEqual(response.status_code, 400)
+
+    def test_create_rejects_a_second_top_level_category_with_the_slug(self):
+        self.assertEqual(self._create({'name': 'Root', 'slug': 'root'})
+                         .status_code, 201)
+
+        response = self._create({'name': 'Root Two', 'slug': 'root'})
+
+        self.assertEqual(response.status_code, 400)
+
+    def test_create_rejects_a_slug_held_by_a_deleted_category(self):
+        self.hp.soft_delete()
+
+        response = self._create({'name': 'HP', 'slug': 'hp'})
+
+        self.assertEqual(response.status_code, 400)
+
+    def test_create_lowercases_the_slug(self):
+        response = self._create({'name': 'Apple', 'slug': 'Apple-Mac'})
+
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(response.data['slug'], 'apple-mac')
+
+    def test_generated_slug_is_unique_across_parents(self):
+        response = self._create({'name': 'HP', 'parent': self.laptop.pk})
+
+        self.assertEqual(response.status_code, 201)
+        self.assertNotEqual(response.data['slug'], 'hp')
+        self.assertTrue(response.data['slug'].startswith('hp-'))
+
+    def test_update_rejects_a_slug_used_by_another_category(self):
+        response = self.client.patch(
+            f'/api/v1/categories/{self.laptop.pk}/',
+            {'slug': 'HP'},
+            format='json',
+        )
+
+        self.assertEqual(response.status_code, 400)
+        self.laptop.refresh_from_db()
+        self.assertEqual(self.laptop.slug, 'laptop')
+
+    def test_update_accepts_the_category_own_slug(self):
+        response = self.client.patch(
+            f'/api/v1/categories/{self.hp.pk}/',
+            {'slug': 'hp', 'name': 'HP Desktop'},
+            format='json',
+        )
+
+        self.assertEqual(response.status_code, 200)
+
+    def test_mark_as_menu_by_slug_finds_the_one_category(self):
+        response = self.client.post('/api/v1/categories/hp/mark-as-menu/')
+
+        self.assertEqual(response.status_code, 200)
+        self.hp.refresh_from_db()
+        self.assertTrue(self.hp.show_in_menu)
+
+
+class RenameDuplicateCategorySlugsMigrationTests(TestCase):
+    """The 0013 rename plan for existing duplicate slugs (#657)."""
+
+    @staticmethod
+    def _plan(rows):
+        import importlib
+
+        module = importlib.import_module(
+            'category_api.migrations.0013_rename_duplicate_category_slugs'
+        )
+        return module.plan_slug_renames(rows)
+
+    @staticmethod
+    def _row(pk, slug, parent_id=None, name='Name'):
+        return {'id': pk, 'name': name, 'slug': slug, 'parent_id': parent_id}
+
+    def test_oldest_keeps_slug_and_later_gets_parent_prefix(self):
+        rows = [
+            self._row(1, 'desktop'),
+            self._row(2, 'server'),
+            self._row(3, 'ram', parent_id=1),
+            self._row(4, 'ram', parent_id=2),
+        ]
+
+        self.assertEqual(self._plan(rows), [(4, 'ram', 'server-ram')])
+
+    def test_top_level_duplicate_gets_a_number(self):
+        rows = [
+            self._row(1, 'desktop'),
+            self._row(2, 'ram', parent_id=1),
+            self._row(3, 'ram'),
+        ]
+
+        self.assertEqual(self._plan(rows), [(3, 'ram', 'ram-2')])
+
+    def test_taken_prefixed_slug_gets_a_number(self):
+        rows = [
+            self._row(1, 'server'),
+            self._row(2, 'server-ram', parent_id=1),
+            self._row(3, 'ram'),
+            self._row(4, 'ram', parent_id=1),
+        ]
+
+        self.assertEqual(self._plan(rows), [(4, 'ram', 'server-ram-2')])
+
+    def test_case_variants_are_duplicates(self):
+        rows = [self._row(1, 'hp'), self._row(2, 'HP')]
+
+        self.assertEqual(self._plan(rows), [(2, 'HP', 'hp-2')])
+
+    def test_blank_slugs_are_rebuilt_from_the_name(self):
+        rows = [
+            self._row(1, '', name='Gaming Mouse'),
+            self._row(2, '', name='Gaming Mouse'),
+        ]
+
+        self.assertEqual(
+            self._plan(rows),
+            [(1, '', 'gaming-mouse'), (2, '', 'gaming-mouse-2')],
+        )
+
+    def test_unique_slugs_are_left_alone(self):
+        rows = [self._row(1, 'desktop'), self._row(2, 'ram', parent_id=1)]
+
+        self.assertEqual(self._plan(rows), [])

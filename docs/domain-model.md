@@ -48,7 +48,7 @@ CustomerAddress ──> ShippingZone       (shipping_zone, FK, nullable, SET_NUL
                                         delivery area chosen at checkout)
 User *──* Group (roles)          User created_by/updated_by ──> almost every model
 
-Category ──┐ self-FK parent (hierarchy, display_order, show_in_menu)
+Category ──┐ self-FK parent (hierarchy, display_order, show_in_menu); slug unique across all categories, case-insensitive
 Origin   ──┘ self-FK parent
 
 Product *──* Category
