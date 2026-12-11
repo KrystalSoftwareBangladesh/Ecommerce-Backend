@@ -160,6 +160,35 @@ class SendTaskTest(TestCase):
         self.assertIn("blocked", log.error_message)
 
     @override_settings(**SONGBIRD)
+    def test_refused_message_error_includes_the_gateway_reason(self):
+        log = _log(provider="songbird")
+        with mock.patch(POST, return_value=_response({
+            "Status": "-59", "Text": "REJECTD", "Message_ID": "-1",
+            "StatusDescription": "IP Not Allowed",
+        })):
+            send_sms_task.apply(args=[log.id])
+        log.refresh_from_db()
+        self.assertEqual(log.status, SmsStatus.FAILED)
+        self.assertEqual(
+            log.error_message,
+            "Gateway refused the message: -59 REJECTD (IP Not Allowed)",
+        )
+
+    @override_settings(**SONGBIRD)
+    def test_a_blank_or_repeated_reason_is_left_out(self):
+        for description in ("", "REJECTD"):
+            log = _log(provider="songbird")
+            with mock.patch(POST, return_value=_response({
+                "Status": "-59", "Text": "REJECTD", "Message_ID": "-1",
+                "StatusDescription": description,
+            })):
+                send_sms_task.apply(args=[log.id])
+            log.refresh_from_db()
+            self.assertEqual(
+                log.error_message, "Gateway refused the message: -59 REJECTD",
+            )
+
+    @override_settings(**SONGBIRD)
     def test_retryable_error_goes_back_to_pending_for_a_retry(self):
         log = _log(provider="songbird")
         with mock.patch(POST, side_effect=requests.ConnectionError()), \
