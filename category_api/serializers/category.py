@@ -2,10 +2,34 @@
 from rest_framework import serializers
 from drf_spectacular.utils import extend_schema_field
 
+from EcommerceBackend.core.serializers.fields import LowercaseSlugField
+
 from category_api.validators.featured_icon import (
     validate_featured_icon,
 )
 from category_api.models import Category
+
+
+def validate_unique_category_slug(slug, instance=None):
+    """
+    Reject a slug another category already uses. Slugs are unique across
+    every category, deleted ones included, ignoring case (see the
+    ``unique_category_slug_ci`` constraint). A blank slug is left to the
+    caller: generated on create, ignored on update.
+    """
+    if not slug:
+        return slug
+
+    taken = Category.objects.filter(slug__iexact=slug)
+    if instance is not None:
+        taken = taken.exclude(pk=instance.pk)
+
+    if taken.exists():
+        raise serializers.ValidationError(
+            "This slug is already used by another category."
+        )
+
+    return slug
 
 
 class CategoryListSerializer(serializers.ModelSerializer):
@@ -88,10 +112,11 @@ class CategoryCreateSerializer(serializers.ModelSerializer):
     Create a category. A blank or omitted slug is generated from the name.
     """
 
-    # `slug` and `parent` both take part in the model's unique constraints,
+    # `parent` takes part in the model's (name, parent) unique constraint,
     # and UniqueTogetherValidator requires every constrained field to be
-    # present when there is no instance, so both need an explicit default.
-    slug = serializers.SlugField(
+    # present when there is no instance, so it needs an explicit default.
+    # Slugs are lowercased and must be unique across all categories.
+    slug = LowercaseSlugField(
         required=False,
         allow_blank=True,
         allow_null=True,
@@ -124,6 +149,9 @@ class CategoryCreateSerializer(serializers.ModelSerializer):
             "created_at",
             "updated_at",
         ]
+
+    def validate_slug(self, slug):
+        return validate_unique_category_slug(slug)
 
     def create(self, validated_data):
         if not validated_data.get("slug"):
@@ -142,7 +170,7 @@ class CategoryUpdateSerializer(serializers.ModelSerializer):
     # `default=None`. On an update UniqueTogetherValidator backfills missing
     # fields from the instance, so a default would only serve to null out a
     # stored value whenever a PUT omits the field.
-    slug = serializers.SlugField(
+    slug = LowercaseSlugField(
         required=False,
         allow_blank=True,
         allow_null=True,
@@ -173,6 +201,9 @@ class CategoryUpdateSerializer(serializers.ModelSerializer):
             "created_at",
             "updated_at",
         ]
+
+    def validate_slug(self, slug):
+        return validate_unique_category_slug(slug, self.instance)
 
     def validate_parent(self, parent):
         """

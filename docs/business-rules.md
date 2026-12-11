@@ -47,6 +47,30 @@ resolution-based reads never open the stored file.
   and left unchanged. Run counters live in the default cache and expire
   after seven days.
 
+### Category slugs
+
+A category is looked up by its slug on its own (detail, update, delete,
+mark-as-menu and remove-from-menu by slug, `GET /api/v1/categories/path/?slug=`,
+storefront category URLs), so a slug identifies exactly one category
+(issue #657).
+
+- Slugs are unique across **all** categories, not per parent, ignoring
+  case. Deleted categories keep their slug reserved. The database enforces
+  this with the `unique_category_slug_ci` constraint (on `Lower(slug)`),
+  which replaced `unique_slug_per_parent`.
+- Create and update lowercase a submitted slug and reject one already used
+  by another category: `400` with
+  `slug: ["This slug is already used by another category."]`. A blank slug
+  is generated from the name on create and ignored on update.
+- A generated slug is `slugify(name)`, then `-1`, `-2`, … until unique across
+  all categories.
+- Existing duplicates were renamed once by migration `0013`: in each group
+  the oldest category (`created_at`, then id) kept the slug, and every later
+  one became `<parent-slug>-<slug>`. When it had no parent, or that slug was
+  taken, `-2`, `-3`, … was added. Blank slugs were rebuilt from the name.
+  The migration prints every rename. A renamed category's old storefront URL
+  no longer resolves; there is no redirect for categories.
+
 ### Brand
 
 Brand represents a product manufacturer or brand name.
