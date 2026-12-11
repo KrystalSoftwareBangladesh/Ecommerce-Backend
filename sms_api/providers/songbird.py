@@ -96,6 +96,19 @@ class SongbirdSmsProvider(SmsProvider):
             )
         return data
 
+    @staticmethod
+    def _status_text(data):
+        """
+        ``Text`` plus Songbird's human-readable ``StatusDescription``
+        (e.g. "REJECTD (IP Not Allowed)"), so a refused send's error says
+        why. The description is left out when blank or the same as Text.
+        """
+        text = str(data.get("Text") or "").strip()
+        description = str(data.get("StatusDescription") or "").strip()
+        if description and description.lower() != text.lower():
+            return f"{text} ({description})" if text else description
+        return text
+
     def send(self, *, to, message):
         self._require(
             SONGBIRD_SMS_API_KEY_SETTINGS=self.api_key,
@@ -114,7 +127,7 @@ class SongbirdSmsProvider(SmsProvider):
             accepted=status_code == ACCEPTED,
             message_id=str(data.get("Message_ID") or ""),
             status_code=status_code,
-            status_text=str(data.get("Text", "")),
+            status_text=self._status_text(data),
             retryable=status_code in RETRYABLE_STATUSES,
             raw=data,
         )
