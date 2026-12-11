@@ -32,14 +32,11 @@ def _unique(base, taken):
         counter += 1
 
 
-def rename_duplicate_slugs(apps, schema_editor):
-    Category = apps.get_model("category_api", "Category")
-
-    rows = list(
-        Category.objects.order_by("created_at", "id").values(
-            "id", "name", "slug", "parent_id"
-        )
-    )
+def plan_slug_renames(rows):
+    """
+    Return ``[(id, old_slug, new_slug), ...]`` for ``rows`` (dicts with id,
+    name, slug and parent_id), which must be ordered oldest first.
+    """
     original_slugs = {row["id"]: row["slug"] for row in rows}
     taken = {row["slug"].lower() for row in rows if row["slug"]}
 
@@ -60,6 +57,19 @@ def rename_duplicate_slugs(apps, schema_editor):
             new_slug = _unique(base, taken)
             taken.add(new_slug)
             renames.append((row["id"], row["slug"], new_slug))
+
+    return renames
+
+
+def rename_duplicate_slugs(apps, schema_editor):
+    Category = apps.get_model("category_api", "Category")
+
+    rows = list(
+        Category.objects.order_by("created_at", "id").values(
+            "id", "name", "slug", "parent_id"
+        )
+    )
+    renames = plan_slug_renames(rows)
 
     for category_id, old_slug, new_slug in renames:
         Category.objects.filter(pk=category_id).update(slug=new_slug)
