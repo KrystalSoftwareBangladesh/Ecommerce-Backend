@@ -26,3 +26,6 @@ CACHES = {
         'BACKEND': 'django.core.cache.backends.dummy.DummyCache',
     },
 }
+
+# Tests never call a real SMS gateway.
+SMS_PROVIDER = "console"

@@ -30,6 +30,7 @@ repository. Business rules that govern these entities are in
 | `request_log_api` | API request logging and observability: one immutable record per HTTP request | `RequestLog` |
 | `blog_api` | Editorial content: posts with their publication lifecycle, blog tags, SEO metadata | `BlogPost`, `BlogTag` |
 | `email_api` | Transactional email delivery and its log, email verification, internal order notification recipients | `EmailLog`, `EmailVerification`, `OrderNotificationRecipient` |
+| `sms_api` | SMS delivery through a provider adapter (Songbird Telecom, or a logging console provider) and its log (issue #632) | `SmsLog` |
 | `cms_api` | Wagtail CMS: pages and global sections with draft/publish lifecycle, revisions and rollback (issue #463) | `CmsPage`, `CmsPageSection`, `CmsSection` |
 | `system_builder_api` | PC/CC system builder configuration: named builders, their ordered steps, and each step's mapping onto existing `category_api` categories (issue #604) | `Builder`, `BuilderStepGroup`, `BuilderStep`, `BuilderStepCategory` |
 
@@ -171,6 +172,8 @@ rule types are separate models.
 | `BlogPostStatus` | `blog_api/models/choices.py` | `DRAFT`, `PUBLISHED` |
 | `ProductQuestionStatus` | `product_question_api/models/product_question.py` | `PENDING`, `PUBLISHED`, `HIDDEN` |
 | `ProductQuestionSource` | `product_question_api/models/product_question.py` | `CUSTOMER`, `STAFF` |
+| `SmsStatus` | `sms_api/constants.py` | `PENDING`, `PROCESSING`, `SENT` (accepted by the gateway), `FAILED` |
+| `SmsType` | `sms_api/constants.py` | `TEST` |
 
 Enums surfaced in the OpenAPI schema are named via `ENUM_NAME_OVERRIDES` in
 `EcommerceBackend/settings.py`. Add an entry there when introducing a new
@@ -192,6 +195,7 @@ Declared in `Meta.permissions` and shipped with a migration:
   `view_request_log_traceback`
 - `blog_api.BlogPost` — `publish_blog_post`, `unpublish_blog_post`
 - `review_api.Review` — `approve_review`, `reject_review`
+- `sms_api.SmsLog` — `send_test_sms`, `check_sms_delivery`
 - `cms_api.CmsSection` — `publish_cms_section`,
   `unpublish_cms_section`, `archive_cms_section`
 - `cms_api.CmsPage` — `publish_cms_page`, `unpublish_cms_page`,

@@ -23,6 +23,7 @@ work. Workers can be scaled freely.
 |---|---|---|---|
 | `expire-pending-orders` | `checkout_api.tasks.expire_pending_orders_task` | 5 min | Cancels PENDING storefront orders whose stock reservation expired, releases their stock and emails the customer. Then releases any other expired reservations. |
 | `recover-stale-email-logs` | `email_api.tasks.recover_stale_email_logs_task` | 10 min | Re-dispatches emails stuck in PENDING for 15+ minutes (order emails only; at most 3 times) and marks emails stuck in PROCESSING as FAILED. |
+| `recover-stale-sms-logs` | `sms_api.tasks.recover_stale_sms_logs_task` | 10 min | Re-dispatches SMS stuck in PENDING for 15+ minutes (at most 3 times) and marks SMS stuck in PROCESSING as FAILED (never resent: the gateway may already have accepted it). |
 | `cms-publish-scheduled` | `cms_api.tasks.run_scheduled_publishing_task` | 5 min | Runs Wagtail's `publish_scheduled` sweep: publishes `CmsPage`/`CmsSection` revisions whose `go_live_at` is due and unpublishes live pages/sections whose `expire_at` has passed. Creates the same slug-change redirect an explicit API publish would for any `CmsPage` this moves (docs/cms-architecture.md §9, §12). |
 
 All three are safe to run concurrently and to rerun. The order/email work can
@@ -137,3 +138,22 @@ the same Redis *server* as `CELERY_BROKER_URL_SETTINGS`/
 `REDIS_CACHE_URL_SETTINGS`, only reachable from every process that
 serves or writes CMS content; using a different database index on the
 same server (as those two settings already do) is sufficient.
+
+## SMS gateway (`sms_api`, issue #632)
+
+Optional `env.py` settings (see `.env.example`); without them the
+deployment logs SMS instead of sending them:
+
+| Setting | Meaning |
+|---|---|
+| `SMS_PROVIDER_SETTINGS` | `console` (default, logs only) or `songbird` |
+| `SONGBIRD_SMS_BASE_URL_SETTINGS` | Defaults to `http://sms.songbirdtelecom.com:8746` |
+| `SONGBIRD_SMS_API_KEY_SETTINGS`, `SONGBIRD_SMS_SECRET_KEY_SETTINGS` | From the provider's interconnection mail. Never commit them. |
+| `SONGBIRD_SMS_CALLER_ID_SETTINGS` | The sender ID shown on the handset (operator-approved mask, or a number) |
+
+- The gateway refuses unknown IPs (status `5400`): each server's outbound
+  IP must be whitelisted by the provider before SMS can be sent from it.
+- The documented gateway URL is plain HTTP, so keys and message text are
+  not encrypted in transit; switch the base URL to HTTPS if the provider
+  offers it.
+- A Celery worker must be running for SMS to be sent.

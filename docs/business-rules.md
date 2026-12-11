@@ -1408,6 +1408,41 @@ navigation/configuration layer, not a new product or order system:
   since no structured per-product attribute data exists yet to validate
   against (`Product.specifications` is free-text, not key/value data).
 
+## SMS
+
+SMS goes through `sms_api` (issue #632). This first step is the gateway
+and a staff test send; login codes and order messages will use the same
+`SmsService.queue()` later.
+
+- Every SMS is one `SmsLog` (one recipient) created `PENDING` and sent by
+  the Celery worker after the transaction commits. The worker claims it
+  `PENDING -> PROCESSING`, so the task never sends one SMS twice.
+- `SENT` means the gateway **accepted** the message. Whether it reached
+  the handset is the gateway's delivery report:
+  `POST /api/v1/sms-logs/{id}/check-status/` (`check_sms_delivery`) fetches
+  it and stores it raw in `delivery_report`. Delivery reports are not
+  polled automatically yet, because the provider has not documented their
+  format.
+- Retries (3, a minute apart) happen only when a resend cannot deliver
+  the message twice: the request never reached the gateway, an HTTP 5xx,
+  or the Songbird statuses `101` (internal error) and `137` (TPS limit). A
+  read timeout is **never** retried, because the gateway may already have
+  accepted the message. Every other refusal fails the log with the
+  gateway's status and text.
+- A log stuck `PROCESSING` for 15 minutes is failed, never resent; a log
+  stuck `PENDING` is re-dispatched at most 3 times.
+- Recipients are stored in the normalised phone form
+  ([Phone numbers](#phone-numbers)); the Songbird adapter converts them to
+  `8801XXXXXXXXX` itself.
+- `POST /api/v1/sms-logs/send-test/` (`send_test_sms`) queues one `TEST`
+  SMS to the given phone (default text: "Test message from
+  <PROJECT_NAME>."). `GET /api/v1/sms-logs/` and `/{id}/` need
+  `view_smslog`. There is no create, update or delete.
+- The message is stored as sent. A future type that carries a secret (a
+  login code) must store a redacted copy.
+
+---
+
 ## Permissions
 
 Protected endpoints require authentication.
