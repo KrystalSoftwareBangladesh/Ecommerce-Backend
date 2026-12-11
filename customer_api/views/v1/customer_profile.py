@@ -13,6 +13,7 @@ from django_filters.rest_framework import DjangoFilterBackend
 from drf_spectacular.utils import extend_schema, OpenApiParameter
 
 from customer_api.models import CustomerProfile
+from customer_api.services import get_customer_summary
 from customer_api.serializers import (
     CustomerProfileCreateSerializer,
     CustomerProfileUpdateSerializer,
@@ -20,6 +21,7 @@ from customer_api.serializers import (
     CustomerProfileDetailSerializer,
     CustomerSignupReportQuerySerializer,
     CustomerSignupReportSerializer,
+    CustomerSummarySerializer,
 )
 
 
@@ -41,6 +43,20 @@ class CustomerProfilePermission(IsAuthenticated):
         if view.action == "destroy":
             return request.user.is_superuser
         return False
+
+
+class CustomerSummaryPermission(IsAuthenticated):
+    """The summary reveals order figures, so it needs both view perms."""
+
+    required_perms = (
+        "customer_api.view_customerprofile",
+        "sale_api.view_sale",
+    )
+
+    def has_permission(self, request, view):
+        return super().has_permission(request, view) and (
+            request.user.has_perms(self.required_perms)
+        )
 
 
 @extend_schema(tags=["Customers"])
@@ -150,4 +166,34 @@ class CustomerViewSet(viewsets.ModelViewSet):
                 "daily_trend": daily_trend,
             },
         })
+        return Response(serializer.data)
+
+    @extend_schema(
+        tags=["Customers"],
+        summary="Customer order summary",
+        description=(
+            "Order figures for one customer, from their active orders on "
+            "every channel: net LTV and average order value from "
+            "DELIVERED orders, return rate as RETURNED out of DELIVERED "
+            "+ RETURNED (null when both are zero), the total and "
+            "cancelled order counts, and the most recent order of any "
+            "status. Requires `customer_api.view_customerprofile` and "
+            "`sale_api.view_sale`."
+        ),
+        request=None,
+        responses={200: CustomerSummarySerializer},
+    )
+    @action(
+        detail=True,
+        methods=["get"],
+        url_path="summary",
+        filter_backends=[],
+        pagination_class=None,
+        permission_classes=[CustomerSummaryPermission],
+    )
+    def summary(self, request, pk=None):
+        customer = self.get_object()
+        serializer = CustomerSummarySerializer(
+            get_customer_summary(customer)
+        )
         return Response(serializer.data)

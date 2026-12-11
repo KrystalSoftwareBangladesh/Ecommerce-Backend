@@ -7,3 +7,4 @@ from .customer_address import (  # noqa: F401
     update_address,
     delete_address,
 )
+from .customer_summary import get_customer_summary  # noqa: F401

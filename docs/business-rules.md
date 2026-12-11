@@ -527,6 +527,26 @@ not paginated, and does not honour the list endpoint's filters, search
 or ordering, since `days` already defines the window — mirroring
 `GET /api/v1/sales/reports/performance/`.
 
+### Customer summary
+
+`GET /api/v1/customers/{id}/summary/` (issue #647) returns order figures
+for one customer, for the admin customer details page. It is its own
+endpoint: no other customer response carries these figures. It counts
+the customer's active (not soft-deleted) orders on every channel:
+
+| Field | Rule |
+|---|---|
+| `net_ltv` | Sum of `total_amount` of `DELIVERED` orders. Pending, in-progress, cancelled and returned orders do not count. |
+| `average_order_value` | `net_ltv` ÷ number of `DELIVERED` orders; `null` when there are none. |
+| `total_orders` | Every order, any status. `cancelled_orders`, `delivered_orders` and `returned_orders` are given alongside. |
+| `return_rate` | `RETURNED` ÷ (`DELIVERED` + `RETURNED`) × 100, one decimal place; `null` when both are zero. Only an order that reached the customer can be returned. |
+| `last_order` | The most recent order of any status (`sale_date`, then creation time) as `{id, invoice_number, sale_date, status}`; `null` when there is none. |
+
+It requires both `customer_api.view_customerprofile` and
+`sale_api.view_sale`, since it reveals order figures; the customer
+cannot read their own summary. It runs a fixed number of queries
+whatever the number of orders. Store credit is not part of it.
+
 ---
 
 ## Content Security
