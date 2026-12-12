@@ -1114,3 +1114,108 @@ class MigrateProfilePhoneToUserTestCase(TestCase):
                 rows = list(csv.DictReader(handle))
         self.assertEqual([r["status"] for r in rows], ["invalid"])
         self.assertEqual(rows[0]["email"], "bad@example.com")
+
+
+class ConvertCustomerToStaffTestCase(TestCase):
+    """`POST /api/v1/customers/{id}/convert-to-staff/` (issue #677)."""
+
+    def setUp(self):
+        self.client = APIClient()
+        self.user = User.objects.create_user(
+            username="to-staff", email="to-staff@example.com",
+            password="SecurePassword123!", phone="+8801711000001")
+        self.profile = CustomerProfile.objects.create(
+            user=self.user, phone="01711000001", customer_type="WEBSITE")
+        self.url = f"/api/v1/customers/{self.profile.id}/convert-to-staff/"
+
+    def _as(self, *codenames):
+        admin = User.objects.create_user(
+            username=f"admin-{'-'.join(codenames) or 'none'}",
+            email=f"admin-{len(codenames)}@example.com")
+        admin.user_permissions.add(*Permission.objects.filter(
+            content_type__app_label="customer_api",
+            codename__in=codenames))
+        self.client.force_authenticate(user=admin)
+
+    def test_needs_the_dedicated_permission(self):
+        # View/change rights on customers are not enough.
+        self._as("view_customerprofile", "change_customerprofile")
+        resp = self.client.post(self.url)
+        self.assertEqual(resp.status_code, status.HTTP_403_FORBIDDEN)
+        self.user.refresh_from_db()
+        self.assertEqual(self.user.role, "CUSTOMER")
+
+    def test_anonymous_and_the_customer_themself_are_refused(self):
+        resp = APIClient().post(self.url)
+        self.assertIn(resp.status_code, (401, 403))
+        self.client.force_authenticate(user=self.user)
+        self.assertEqual(
+            self.client.post(self.url).status_code,
+            status.HTTP_403_FORBIDDEN)
+
+    def test_converts_and_keeps_everything_else(self):
+        self.user.groups.clear()
+        self._as("convert_customer_to_staff")
+        resp = self.client.post(self.url)
+        self.assertEqual(resp.status_code, status.HTTP_200_OK)
+        self.assertEqual(resp.data["role"], "STAFF")
+        self.user.refresh_from_db()
+        self.profile.refresh_from_db()
+        self.assertEqual(self.user.role, "STAFF")
+        self.assertEqual(self.user.phone, "+8801711000001")
+        self.assertTrue(self.user.check_password("SecurePassword123!"))
+        self.assertEqual(self.user.groups.count(), 0)
+        self.assertTrue(self.profile.is_active)
+        self.assertEqual(self.profile.customer_type, "WEBSITE")
+
+    def test_the_new_staff_member_appears_in_the_users_list(self):
+        owner = User.objects.create_superuser(
+            username="convert-owner", email="convert-owner@example.com",
+            password="TestPass123!")
+        self.client.force_authenticate(user=owner)
+
+        def listed():
+            rows = self.client.get("/api/v1/users/").data["results"]
+            return {row["id"] for row in rows}
+
+        self.assertNotIn(self.user.id, listed())
+        self.assertEqual(
+            self.client.post(self.url).status_code, status.HTTP_200_OK)
+        self.assertIn(self.user.id, listed())
+
+    def test_refuses_staff_owner_and_inactive_accounts(self):
+        self._as("convert_customer_to_staff")
+        for role in ("STAFF", "OWNER"):
+            with self.subTest(role=role):
+                self.user.role = role
+                self.user.save()
+                resp = self.client.post(self.url)
+                self.assertEqual(
+                    resp.status_code, status.HTTP_400_BAD_REQUEST)
+        self.user.role = "CUSTOMER"
+        self.user.save()
+        self.profile.is_active = False
+        self.profile.save()
+        self.assertEqual(
+            self.client.post(self.url).status_code,
+            status.HTTP_400_BAD_REQUEST)
+        self.profile.is_active = True
+        self.profile.save()
+        self.user.is_active = False
+        self.user.save()
+        self.assertEqual(
+            self.client.post(self.url).status_code,
+            status.HTTP_400_BAD_REQUEST)
+
+    def test_an_unknown_customer_is_a_404(self):
+        self._as("convert_customer_to_staff")
+        resp = self.client.post("/api/v1/customers/999999/convert-to-staff/")
+        self.assertEqual(resp.status_code, status.HTTP_404_NOT_FOUND)
+
+    def test_customer_detail_returns_the_role(self):
+        owner = User.objects.create_superuser(
+            username="role-owner", email="role-owner@example.com",
+            password="TestPass123!")
+        self.client.force_authenticate(user=owner)
+        resp = self.client.get(f"/api/v1/customers/{self.profile.id}/")
+        self.assertEqual(resp.data["role"], "CUSTOMER")
