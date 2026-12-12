@@ -1515,6 +1515,15 @@ a code sent by SMS, like email verification.
 - `phone_verified` is returned by `/api/v1/users/me/`, the user list and
   detail, and the customer detail (for `User.phone`, not the profile's own
   phone), so the storefront and admin can show a badge.
+- **History for staff (issue #683).** `GET /api/v1/phone-verifications/`
+  (and `/{id}/`; read-only, paginated, newest first, `?user=<id>`) needs the
+  standard model permission `sms_api.view_phoneverification`, which an admin
+  assigns to a role. Each row has the user, the phone the code was sent to,
+  wrong attempts, expiry, `verified_at`, the sent time and a `status`:
+  `VERIFIED`, `LOCKED` (5 wrong attempts), `EXPIRED` or `PENDING`. The code
+  and its hash are never returned. The customer detail returns `user_id` so
+  the customer page can ask for that customer's history (customers are not
+  in `/api/v1/users/`).
 - Verification gates nothing (login, checkout, orders), like email today.
   Phone login and verifying address phones or `CustomerProfile.phone` are
   out of scope.
