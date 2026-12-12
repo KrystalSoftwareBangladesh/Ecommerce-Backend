@@ -10,7 +10,7 @@ repository. Business rules that govern these entities are in
 
 | App | Responsibility | Models |
 |---|---|---|
-| `user_api` | Accounts, authentication, roles (Django `Group`s), permissions | `User` |
+| `user_api` | Accounts, authentication, roles (Django `Group`s), permissions; `User.phone` is optional and unique (issue #669) | `User` |
 | `customer_api` | Customer profile attached to a user account, saved billing/shipping addresses | `CustomerProfile`, `CustomerAddress` |
 | `category_api` | Hierarchical product categorisation, storefront menu, bulk import | `Category` |
 | `product_api` | Catalogue: products, variants, price history, brands, images, structured attributes | `Product`, `ProductVariant`, `ProductPriceHistory`, `Brand`, `ProductImage`, `Attribute`, `AttributeValue`, `ProductAttributeValue` |

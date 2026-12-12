@@ -540,6 +540,29 @@ product-question guest is the one exception: they give an email **or** a
 phone (see [Product questions](#product-questions)), so their account may
 have no phone. Phones are not verified by SMS yet.
 
+#### User phone
+
+`User.phone` (issue #669) is the account's one canonical phone, meant to
+replace `CustomerProfile.phone` and later serve as a login credential.
+
+- **Optional and unique.** A user may have none; a number belongs to at most
+  one user (database unique constraint). A blank value is stored as `NULL`,
+  never `""`, so any number of users can have no phone. Existing users are
+  not backfilled.
+- **One stored form**, set by `USER_PHONE_PATTERN_SETTINGS` (default
+  `^\+88\d{11}$`: `+88` and 11 digits, e.g. `+8801712345678`, 14
+  characters) with the message `USER_PHONE_MESSAGE_SETTINGS`. Separators are
+  removed first, so `+88 01712-345678` is accepted and stored as
+  `+8801712345678`. A deployment in another country sets its own pattern;
+  no code changes.
+- **Where.** Writable through staff user create/update
+  (`/api/v1/users/`), the profile serializer and signup; returned by the
+  user list, detail and profile responses. Signup requires it in this form
+  (a number another user has is refused) and still also fills
+  `CustomerProfile.phone` until that field is migrated.
+- **Not yet:** login by phone, one-time codes, and keeping the two phone
+  fields in sync when a customer edits their profile.
+
 ### Customer signup report
 
 `GET /api/v1/customers/reports/new-customers/` returns a day-by-day
