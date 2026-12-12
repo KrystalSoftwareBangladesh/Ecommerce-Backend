@@ -17,6 +17,7 @@ from EcommerceBackend.core.permission import ModelPermissionAccess
 from customer_api.filters import CustomerFilter
 from customer_api.models import CustomerProfile
 from customer_api.services import (
+    convert_customer_to_staff,
     get_customer_cart,
     get_customer_summary,
     list_customer_wishlist,
@@ -76,6 +77,12 @@ class CustomerDataPermission(IsAuthenticated):
         return super().has_permission(request, view) and (
             request.user.has_perms(self.required_perms)
         )
+
+
+class CustomerConvertToStaffPermission(CustomerDataPermission):
+    """Turning a customer into staff has its own permission."""
+
+    required_perms = ("customer_api.convert_customer_to_staff",)
 
 
 class CustomerSummaryPermission(CustomerDataPermission):
@@ -142,6 +149,31 @@ class CustomerViewSet(viewsets.ModelViewSet):
     def perform_destroy(self, instance):
         instance.is_active = False
         instance.save()
+
+    @extend_schema(
+        tags=["Customers"],
+        summary="Convert a customer into staff",
+        description=(
+            "Changes the account's role from CUSTOMER to STAFF. The "
+            "customer profile, orders, cart and addresses are kept, no "
+            "role (group) is assigned, and it cannot be undone here. "
+            "Refused for an account that is already staff or owner, or "
+            "inactive. Requires `customer_api.convert_customer_to_staff`."
+        ),
+        request=None,
+        responses={200: CustomerProfileDetailSerializer},
+    )
+    @action(
+        detail=True,
+        methods=["post"],
+        url_path="convert-to-staff",
+        permission_classes=[CustomerConvertToStaffPermission],
+        filter_backends=[],
+        pagination_class=None,
+    )
+    def convert_to_staff(self, request, pk=None):
+        customer = convert_customer_to_staff(self.get_object())
+        return Response(CustomerProfileDetailSerializer(customer).data)
 
     @extend_schema(
         tags=["Customers"],
