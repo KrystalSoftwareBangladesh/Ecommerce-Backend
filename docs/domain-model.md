@@ -10,7 +10,7 @@ repository. Business rules that govern these entities are in
 
 | App | Responsibility | Models |
 |---|---|---|
-| `user_api` | Accounts, authentication, roles (Django `Group`s), permissions | `User` |
+| `user_api` | Accounts, authentication, roles (Django `Group`s), permissions; `User.phone` is optional and unique (issue #669) | `User` |
 | `customer_api` | Customer profile attached to a user account, saved billing/shipping addresses | `CustomerProfile`, `CustomerAddress` |
 | `category_api` | Hierarchical product categorisation, storefront menu, bulk import | `Category` |
 | `product_api` | Catalogue: products, variants, price history, brands, images, structured attributes | `Product`, `ProductVariant`, `ProductPriceHistory`, `Brand`, `ProductImage`, `Attribute`, `AttributeValue`, `ProductAttributeValue` |
@@ -30,7 +30,7 @@ repository. Business rules that govern these entities are in
 | `request_log_api` | API request logging and observability: one immutable record per HTTP request | `RequestLog` |
 | `blog_api` | Editorial content: posts with their publication lifecycle, blog tags, SEO metadata | `BlogPost`, `BlogTag` |
 | `email_api` | Transactional email delivery and its log, email verification, internal order notification recipients | `EmailLog`, `EmailVerification`, `OrderNotificationRecipient` |
-| `sms_api` | SMS delivery through a provider adapter (Songbird Telecom, or a logging console provider) and its log (issue #632) | `SmsLog` |
+| `sms_api` | SMS delivery through a provider adapter (Songbird Telecom, or a logging console provider) and its log (issue #632); phone verification codes (issue #681) | `SmsLog`, `PhoneVerification` |
 | `cms_api` | Wagtail CMS: pages and global sections with draft/publish lifecycle, revisions and rollback (issue #463) | `CmsPage`, `CmsPageSection`, `CmsSection` |
 | `system_builder_api` | PC/CC system builder configuration: named builders, their ordered steps, and each step's mapping onto existing `category_api` categories (issue #604) | `Builder`, `BuilderStepGroup`, `BuilderStep`, `BuilderStepCategory` |
 
@@ -173,7 +173,7 @@ rule types are separate models.
 | `ProductQuestionStatus` | `product_question_api/models/product_question.py` | `PENDING`, `PUBLISHED`, `HIDDEN` |
 | `ProductQuestionSource` | `product_question_api/models/product_question.py` | `CUSTOMER`, `STAFF` |
 | `SmsStatus` | `sms_api/constants.py` | `PENDING`, `PROCESSING`, `SENT` (accepted by the gateway), `FAILED` |
-| `SmsType` | `sms_api/constants.py` | `TEST` |
+| `SmsType` | `sms_api/constants.py` | `TEST`, `PHONE_VERIFICATION` |
 
 Enums surfaced in the OpenAPI schema are named via `ENUM_NAME_OVERRIDES` in
 `EcommerceBackend/settings.py`. Add an entry there when introducing a new

@@ -1016,3 +1016,281 @@ class CustomerDuplicateFilterTestCase(TestCase):
         ids = {row["id"] for row in resp.data["results"]}
         self.assertIn(first.id, ids)
         self.assertIn(second.id, ids)
+
+
+class MigrateProfilePhoneToUserTestCase(TestCase):
+    """`migrate_profile_phone_to_user` (issue #671)."""
+
+    def _customer(self, name, profile_phone, user_phone=None):
+        user = User.objects.create_user(
+            email=f"{name}@example.com", username=name,
+            password="SecurePassword123!", phone=user_phone)
+        profile = CustomerProfile.objects.create(
+            user=user, phone=profile_phone, customer_type="WEBSITE")
+        return user, profile
+
+    def _run(self, *args):
+        from io import StringIO
+
+        from django.core.management import call_command
+        out = StringIO()
+        call_command("migrate_profile_phone_to_user", *args, stdout=out)
+        return out.getvalue()
+
+    def test_to_user_phone_converts_common_forms(self):
+        from customer_api.services.profile_phone_migration import (
+            to_user_phone,
+        )
+        for raw in ("01712345678", "+8801712345678", "8801712345678",
+                    "+88 01712-345 678", "017 1234 5678"):
+            with self.subTest(raw=raw):
+                self.assertEqual(to_user_phone(raw), "+8801712345678")
+        for raw in ("", None, "12345", "+91 9876543210", "abc",
+                    "0171234567890"):
+            with self.subTest(raw=raw):
+                self.assertIsNone(to_user_phone(raw))
+
+    def test_fills_the_user_and_keeps_the_profile_phone(self):
+        user, profile = self._customer("amina", "01712345678")
+        self._run()
+        user.refresh_from_db()
+        profile.refresh_from_db()
+        self.assertEqual(user.phone, "+8801712345678")
+        self.assertEqual(profile.phone, "01712345678")
+
+    def test_dry_run_writes_nothing(self):
+        user, _ = self._customer("amina", "01712345678")
+        out = self._run("--dry-run")
+        user.refresh_from_db()
+        self.assertIsNone(user.phone)
+        self.assertIn("Dry run: 1 user(s)", out)
+
+    def test_never_overwrites_and_is_safe_to_run_again(self):
+        user, _ = self._customer(
+            "kept", "01712345678", user_phone="+8801722222222")
+        same, _ = self._customer(
+            "same", "01733333333", user_phone="+8801733333333")
+        self._run()
+        self._run()
+        user.refresh_from_db()
+        same.refresh_from_db()
+        self.assertEqual(user.phone, "+8801722222222")
+        self.assertEqual(same.phone, "+8801733333333")
+
+    def test_skips_invalid_taken_and_twice_claimed(self):
+        bad, _ = self._customer("bad", "12345")
+        _, _ = self._customer("owner", "01800000000",
+                              user_phone="+8801711111111")
+        taken, _ = self._customer("taken", "01711111111")
+        one, _ = self._customer("one", "01755555555")
+        two, _ = self._customer("two", "+8801755555555")
+        fine, _ = self._customer("fine", "01766666666")
+        self._run()
+        for user in (bad, taken, one, two, fine):
+            user.refresh_from_db()
+        self.assertIsNone(bad.phone)
+        self.assertIsNone(taken.phone)
+        self.assertIsNone(one.phone)
+        self.assertIsNone(two.phone)
+        self.assertEqual(fine.phone, "+8801766666666")
+
+    def test_blank_profile_phone_is_ignored(self):
+        user, _ = self._customer("blank", "")
+        out = self._run()
+        user.refresh_from_db()
+        self.assertIsNone(user.phone)
+        self.assertIn("Profiles with a phone: 0", out)
+
+    def test_report_lists_the_skipped_rows(self):
+        import csv
+        import tempfile
+
+        self._customer("bad", "12345")
+        self._customer("fine", "01766666666")
+        with tempfile.TemporaryDirectory() as folder:
+            path = f"{folder}/report.csv"
+            self._run("--dry-run", "--report", path)
+            with open(path, newline="") as handle:
+                rows = list(csv.DictReader(handle))
+        self.assertEqual([r["status"] for r in rows], ["invalid"])
+        self.assertEqual(rows[0]["email"], "bad@example.com")
+
+
+class ConvertCustomerToStaffTestCase(TestCase):
+    """`POST /api/v1/customers/{id}/convert-to-staff/` (issue #677)."""
+
+    def setUp(self):
+        self.client = APIClient()
+        self.user = User.objects.create_user(
+            username="to-staff", email="to-staff@example.com",
+            password="SecurePassword123!", phone="+8801711000001")
+        self.profile = CustomerProfile.objects.create(
+            user=self.user, phone="01711000001", customer_type="WEBSITE")
+        self.url = f"/api/v1/customers/{self.profile.id}/convert-to-staff/"
+
+    def _as(self, *codenames):
+        admin = User.objects.create_user(
+            username=f"admin-{'-'.join(codenames) or 'none'}",
+            email=f"admin-{len(codenames)}@example.com")
+        admin.user_permissions.add(*Permission.objects.filter(
+            content_type__app_label="customer_api",
+            codename__in=codenames))
+        self.client.force_authenticate(user=admin)
+
+    def test_needs_the_dedicated_permission(self):
+        # View/change rights on customers are not enough.
+        self._as("view_customerprofile", "change_customerprofile")
+        resp = self.client.post(self.url)
+        self.assertEqual(resp.status_code, status.HTTP_403_FORBIDDEN)
+        self.user.refresh_from_db()
+        self.assertEqual(self.user.role, "CUSTOMER")
+
+    def test_anonymous_and_the_customer_themself_are_refused(self):
+        resp = APIClient().post(self.url)
+        self.assertIn(resp.status_code, (401, 403))
+        self.client.force_authenticate(user=self.user)
+        self.assertEqual(
+            self.client.post(self.url).status_code,
+            status.HTTP_403_FORBIDDEN)
+
+    def test_converts_and_keeps_everything_else(self):
+        self.user.groups.clear()
+        self._as("convert_customer_to_staff")
+        resp = self.client.post(self.url)
+        self.assertEqual(resp.status_code, status.HTTP_200_OK)
+        self.assertEqual(resp.data["role"], "STAFF")
+        self.user.refresh_from_db()
+        self.profile.refresh_from_db()
+        self.assertEqual(self.user.role, "STAFF")
+        self.assertEqual(self.user.phone, "+8801711000001")
+        self.assertTrue(self.user.check_password("SecurePassword123!"))
+        self.assertEqual(self.user.groups.count(), 0)
+        self.assertTrue(self.profile.is_active)
+        self.assertEqual(self.profile.customer_type, "WEBSITE")
+
+    def test_the_new_staff_member_appears_in_the_users_list(self):
+        owner = User.objects.create_superuser(
+            username="convert-owner", email="convert-owner@example.com",
+            password="TestPass123!")
+        self.client.force_authenticate(user=owner)
+
+        def listed():
+            rows = self.client.get("/api/v1/users/").data["results"]
+            return {row["id"] for row in rows}
+
+        self.assertNotIn(self.user.id, listed())
+        self.assertEqual(
+            self.client.post(self.url).status_code, status.HTTP_200_OK)
+        self.assertIn(self.user.id, listed())
+
+    def test_refuses_staff_owner_and_inactive_accounts(self):
+        self._as("convert_customer_to_staff")
+        for role in ("STAFF", "OWNER"):
+            with self.subTest(role=role):
+                self.user.role = role
+                self.user.save()
+                resp = self.client.post(self.url)
+                self.assertEqual(
+                    resp.status_code, status.HTTP_400_BAD_REQUEST)
+        self.user.role = "CUSTOMER"
+        self.user.save()
+        self.profile.is_active = False
+        self.profile.save()
+        self.assertEqual(
+            self.client.post(self.url).status_code,
+            status.HTTP_400_BAD_REQUEST)
+        self.profile.is_active = True
+        self.profile.save()
+        self.user.is_active = False
+        self.user.save()
+        self.assertEqual(
+            self.client.post(self.url).status_code,
+            status.HTTP_400_BAD_REQUEST)
+
+    def test_an_unknown_customer_is_a_404(self):
+        self._as("convert_customer_to_staff")
+        resp = self.client.post("/api/v1/customers/999999/convert-to-staff/")
+        self.assertEqual(resp.status_code, status.HTTP_404_NOT_FOUND)
+
+    def test_customer_detail_returns_the_role(self):
+        owner = User.objects.create_superuser(
+            username="role-owner", email="role-owner@example.com",
+            password="TestPass123!")
+        self.client.force_authenticate(user=owner)
+        resp = self.client.get(f"/api/v1/customers/{self.profile.id}/")
+        self.assertEqual(resp.data["role"], "CUSTOMER")
+
+
+class CustomerAccountPhoneTestCase(TestCase):
+    """Customer endpoints show User.phone, else the profile phone (#675)."""
+
+    url = "/api/v1/customers/"
+
+    def setUp(self):
+        self.client = APIClient()
+        self.owner = User.objects.create_superuser(
+            username="acct-owner@example.com",
+            email="acct-owner@example.com",
+            password="TestPass123!",
+        )
+        self.client.force_authenticate(user=self.owner)
+
+    def _profile(self, name, *, user_phone=None, profile_phone=None):
+        user = User.objects.create_user(
+            username=name, email=f"{name}@example.com",
+            password="TestPass123!", phone=user_phone)
+        return CustomerProfile.objects.create(
+            user=user, phone=profile_phone, customer_type="WEBSITE")
+
+    def test_property_prefers_the_user_phone_then_the_profile(self):
+        both = self._profile(
+            "both", user_phone="+8801711000001", profile_phone="01722000002")
+        only_profile = self._profile("old", profile_phone="01722000003")
+        neither = self._profile("none")
+        self.assertEqual(both.account_phone, "+8801711000001")
+        self.assertEqual(only_profile.account_phone, "01722000003")
+        self.assertIsNone(neither.account_phone)
+
+    def test_list_and_detail_show_the_account_phone(self):
+        both = self._profile(
+            "both", user_phone="+8801711000001", profile_phone="01722000002")
+        old = self._profile("old", profile_phone="01722000003")
+
+        rows = {
+            row["id"]: row["phone"]
+            for row in self.client.get(self.url).data["results"]
+        }
+        self.assertEqual(rows[both.id], "+8801711000001")
+        self.assertEqual(rows[old.id], "01722000003")
+
+        detail = self.client.get(f"{self.url}{both.id}/")
+        self.assertEqual(detail.data["phone"], "+8801711000001")
+
+    def test_search_finds_a_customer_by_the_user_phone(self):
+        both = self._profile(
+            "both", user_phone="+8801711000001", profile_phone="01722000002")
+        self._profile("other", profile_phone="01733000003")
+        resp = self.client.get(f"{self.url}?search=%2B8801711000001")
+        self.assertEqual(
+            [row["id"] for row in resp.data["results"]], [both.id])
+
+    def test_duplicate_phone_compares_the_phone_staff_see(self):
+        # One holds the number in User.phone, the other only on the profile.
+        a = self._profile("a", user_phone="+8801711000010")
+        b = self._profile("b", profile_phone="+8801711000010")
+        c = self._profile("c", user_phone="+8801711000011")
+        resp = self.client.get(f"{self.url}?duplicate_phone=true")
+        self.assertEqual(
+            {row["id"] for row in resp.data["results"]}, {a.id, b.id})
+        resp = self.client.get(f"{self.url}?duplicate_phone=false")
+        ids = {row["id"] for row in resp.data["results"]}
+        self.assertEqual(ids, {c.id})
+
+    def test_order_customer_check_accepts_a_user_phone_only(self):
+        from rest_framework import serializers
+        from sale_api.serializers.sale import validate_customer_phone
+        ok = self._profile("ok", user_phone="+8801711000001")
+        none = self._profile("none")
+        self.assertEqual(validate_customer_phone(ok), ok)
+        with self.assertRaises(serializers.ValidationError):
+            validate_customer_phone(none)

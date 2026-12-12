@@ -5,5 +5,10 @@ from sms_api.views import v1
 
 router = DefaultRouter()
 router.register(r"sms-logs", v1.SmsLogViewSet, basename="sms-log")
+router.register(
+    r"phone-verifications",
+    v1.PhoneVerificationViewSet,
+    basename="phone-verification",
+)
 
 urlpatterns = router.urls

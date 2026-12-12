@@ -1,4 +1,5 @@
 # sms_api/tests.py
+import re
 from datetime import timedelta
 from unittest import mock
 
@@ -325,3 +326,326 @@ class ProviderSelectionTest(TestCase):
                 message="hi",
             )
         self.assertEqual(log.provider, "console")
+
+
+class PhoneVerificationTest(TestCase):
+    """SMS code verification of User.phone (issue #681)."""
+
+    REQUEST = "/api/v1/auth/phone-verification/request/"
+    CONFIRM = "/api/v1/auth/phone-verification/confirm/"
+    STATUS = "/api/v1/auth/phone-verification/status/"
+
+    def setUp(self):
+        from django.core.cache import cache
+        cache.clear()
+        self.user = User.objects.create_user(
+            username="verify-me", email="verify-me@example.com",
+            password="TestPass123!", phone="+8801711000001")
+        self.client = APIClient()
+        self.client.force_authenticate(user=self.user)
+
+    def _request(self):
+        resp = self.client.post(self.REQUEST)
+        self.assertEqual(resp.status_code, 200, resp.data)
+        log = SmsLog.objects.filter(
+            sms_type=SmsType.PHONE_VERIFICATION).order_by("-id").first()
+        return re.search(r"\b(\d{6})\b", log.message).group(1)
+
+    def _age_codes(self, seconds):
+        from sms_api.models import PhoneVerification
+        for row in PhoneVerification.objects.all():
+            PhoneVerification.objects.filter(pk=row.pk).update(
+                created_at=row.created_at - timedelta(seconds=seconds))
+
+    def test_login_is_required(self):
+        anon = APIClient()
+        for method, url in ((anon.post, self.REQUEST),
+                            (anon.post, self.CONFIRM),
+                            (anon.get, self.STATUS)):
+            self.assertIn(method(url).status_code, (401, 403))
+
+    def test_request_sends_an_sms_with_a_six_digit_code(self):
+        code = self._request()
+        log = SmsLog.objects.get(sms_type=SmsType.PHONE_VERIFICATION)
+        self.assertEqual(log.recipient, "+8801711000001")
+        self.assertEqual(log.related_user, self.user)
+        self.assertEqual(len(code), 6)
+        from sms_api.models import PhoneVerification
+        record = PhoneVerification.objects.get()
+        self.assertNotIn(code, record.code_hash)
+        self.assertEqual(record.phone, "+8801711000001")
+
+    def test_request_needs_a_phone(self):
+        self.user.phone = None
+        self.user.save()
+        resp = self.client.post(self.REQUEST)
+        self.assertEqual(resp.status_code, 400)
+        self.assertFalse(SmsLog.objects.exists())
+
+    def test_correct_code_verifies_the_phone(self):
+        self.assertFalse(self.client.get(self.STATUS).data["phone_verified"])
+        code = self._request()
+        resp = self.client.post(self.CONFIRM, {"code": code}, format="json")
+        self.assertEqual(resp.status_code, 200, resp.data)
+        info = self.client.get(self.STATUS).data
+        self.assertTrue(info["phone_verified"])
+        self.assertEqual(info["phone"], "+8801711000001")
+        me = self.client.get("/api/v1/users/me/")
+        self.assertTrue(me.data["phone_verified"])
+
+    def test_already_verified_cannot_request_again(self):
+        code = self._request()
+        self.client.post(self.CONFIRM, {"code": code}, format="json")
+        self._age_codes(600)
+        self.assertEqual(self.client.post(self.REQUEST).status_code, 400)
+
+    def test_wrong_code_is_counted_and_five_misses_lock_the_code(self):
+        code = self._request()
+        wrong = "000000" if code != "000000" else "111111"
+        for left in (4, 3, 2, 1):
+            resp = self.client.post(
+                self.CONFIRM, {"code": wrong}, format="json")
+            self.assertEqual(resp.status_code, 400)
+            self.assertIn(f"{left} attempt(s) left", str(resp.data))
+        resp = self.client.post(self.CONFIRM, {"code": wrong}, format="json")
+        self.assertEqual(resp.status_code, 400)
+        # Locked: even the right code is refused now.
+        resp = self.client.post(self.CONFIRM, {"code": code}, format="json")
+        self.assertEqual(resp.status_code, 400)
+        self.assertFalse(self.client.get(self.STATUS).data["phone_verified"])
+
+    def test_code_format_is_checked(self):
+        self._request()
+        for bad in ("12345", "1234567", "abcdef", ""):
+            resp = self.client.post(self.CONFIRM, {"code": bad}, format="json")
+            self.assertEqual(resp.status_code, 400, bad)
+
+    def test_expired_code_is_refused(self):
+        from sms_api.models import PhoneVerification
+        code = self._request()
+        PhoneVerification.objects.update(
+            expires_at=timezone.now() - timedelta(seconds=1))
+        resp = self.client.post(self.CONFIRM, {"code": code}, format="json")
+        self.assertEqual(resp.status_code, 400)
+
+    def test_no_code_requested_is_refused(self):
+        resp = self.client.post(self.CONFIRM, {"code": "123456"},
+                                format="json")
+        self.assertEqual(resp.status_code, 400)
+
+    def test_a_second_request_within_two_minutes_is_refused(self):
+        self._request()
+        resp = self.client.post(self.REQUEST)
+        self.assertEqual(resp.status_code, 429)
+        self.assertEqual(SmsLog.objects.count(), 1)
+
+    def test_a_new_code_replaces_the_old_one(self):
+        first = self._request()
+        self._age_codes(130)
+        second = self._request()
+        if first == second:
+            self.skipTest("the two random codes happened to match")
+        resp = self.client.post(self.CONFIRM, {"code": first}, format="json")
+        self.assertEqual(resp.status_code, 400)
+        resp = self.client.post(self.CONFIRM, {"code": second},
+                                format="json")
+        self.assertEqual(resp.status_code, 200)
+
+    def test_at_most_five_codes_an_hour(self):
+        for _ in range(5):
+            self._request()
+            self._age_codes(130)
+        resp = self.client.post(self.REQUEST)
+        self.assertEqual(resp.status_code, 429)
+
+    def test_changing_the_phone_makes_it_unverified_again(self):
+        code = self._request()
+        self.client.post(self.CONFIRM, {"code": code}, format="json")
+        self.assertTrue(self.client.get(self.STATUS).data["phone_verified"])
+        self.user.phone = "+8801722000002"
+        self.user.save()
+        self.assertFalse(self.client.get(self.STATUS).data["phone_verified"])
+        # Changing back finds the earlier verified record again.
+        self.user.phone = "+8801711000001"
+        self.user.save()
+        self.assertTrue(self.client.get(self.STATUS).data["phone_verified"])
+
+    def test_admin_user_list_and_detail_show_the_badge(self):
+        staff = User.objects.create_user(
+            username="vstaff", email="vstaff@example.com", role="STAFF",
+            password="TestPass123!", phone="+8801733000003")
+        other = User.objects.create_user(
+            username="vstaff2", email="vstaff2@example.com", role="STAFF",
+            password="TestPass123!", phone="+8801733000004")
+        from sms_api.models import PhoneVerification
+        PhoneVerification.objects.create(
+            user=staff, phone=staff.phone, code_hash="x",
+            expires_at=timezone.now(), verified_at=timezone.now())
+        owner = User.objects.create_superuser(
+            username="vowner", email="vowner@example.com",
+            password="TestPass123!")
+        self.client.force_authenticate(user=owner)
+        rows = {r["id"]: r["phone_verified"] for r in
+                self.client.get("/api/v1/users/").data["results"]}
+        self.assertTrue(rows[staff.id])
+        self.assertFalse(rows[other.id])
+        detail = self.client.get(f"/api/v1/users/{staff.id}/")
+        self.assertTrue(detail.data["phone_verified"])
+
+    def test_customer_detail_shows_the_badge(self):
+        from customer_api.models import CustomerProfile
+        from sms_api.models import PhoneVerification
+        profile = CustomerProfile.objects.create(
+            user=self.user, phone="01711000001", customer_type="WEBSITE")
+        owner = User.objects.create_superuser(
+            username="cowner", email="cowner@example.com",
+            password="TestPass123!")
+        self.client.force_authenticate(user=owner)
+        url = f"/api/v1/customers/{profile.id}/"
+        self.assertFalse(self.client.get(url).data["phone_verified"])
+        PhoneVerification.objects.create(
+            user=self.user, phone=self.user.phone, code_hash="x",
+            expires_at=timezone.now(), verified_at=timezone.now())
+        self.assertTrue(self.client.get(url).data["phone_verified"])
+
+    def test_the_code_is_never_shown_in_the_sms_log(self):
+        code = self._request()
+        log = SmsLog.objects.get(sms_type=SmsType.PHONE_VERIFICATION)
+        # Waiting to be sent: the real text is stored, the API hides it.
+        self.assertIn(code, log.message)
+        staff = User.objects.create_superuser(
+            username="log-viewer", email="log-viewer@example.com",
+            password="TestPass123!")
+        viewer = APIClient()
+        viewer.force_authenticate(user=staff)
+        shown = viewer.get(f"/api/v1/sms-logs/{log.id}/").data["message"]
+        self.assertNotIn(code, shown)
+        self.assertIn("******", shown)
+        # Once sent, the stored copy is redacted too.
+        send_sms_task.apply(args=[log.id])
+        log.refresh_from_db()
+        self.assertEqual(log.status, SmsStatus.SENT)
+        self.assertNotIn(code, log.message)
+        self.assertIn("******", log.message)
+
+    def test_a_failed_send_also_redacts_the_stored_code(self):
+        code = self._request()
+        log = SmsLog.objects.get(sms_type=SmsType.PHONE_VERIFICATION)
+        with mock.patch(
+            "sms_api.tasks.SmsService.send",
+            side_effect=SmsDeliveryError("refused"),
+        ):
+            send_sms_task.apply(args=[log.id])
+        log.refresh_from_db()
+        self.assertEqual(log.status, SmsStatus.FAILED)
+        self.assertNotIn(code, log.message)
+
+    def test_recovery_redacts_a_log_that_ended_without_the_task(self):
+        code = self._request()
+        SmsLog.objects.filter(sms_type=SmsType.PHONE_VERIFICATION).update(
+            status=SmsStatus.SENT)
+        recover_stale_sms_logs()
+        log = SmsLog.objects.get(sms_type=SmsType.PHONE_VERIFICATION)
+        self.assertNotIn(code, log.message)
+
+
+class PhoneVerificationHistoryTest(TestCase):
+    """Read-only history for staff (issue #683)."""
+
+    URL = "/api/v1/phone-verifications/"
+
+    def setUp(self):
+        self.user = User.objects.create_user(
+            username="hist-user", email="hist-user@example.com",
+            password="TestPass123!", phone="+8801711000001")
+        self.other = User.objects.create_user(
+            username="hist-other", email="hist-other@example.com",
+            password="TestPass123!", phone="+8801711000002")
+        self.client = APIClient()
+
+    def _staff(self, *codenames):
+        self._staff_count = getattr(self, "_staff_count", 0) + 1
+        name = f"hist-staff-{self._staff_count}"
+        staff = User.objects.create_user(
+            username=name, email=f"{name}@example.com",
+            password="TestPass123!", role="STAFF")
+        staff.user_permissions.add(*Permission.objects.filter(
+            content_type__app_label="sms_api", codename__in=codenames))
+        self.client.force_authenticate(user=staff)
+
+    def _record(self, user, **kwargs):
+        from sms_api.models import PhoneVerification
+        values = {
+            "user": user, "phone": user.phone, "code_hash": "secret-hash",
+            "expires_at": timezone.now() + timedelta(minutes=10),
+        }
+        values.update(kwargs)
+        return PhoneVerification.objects.create(**values)
+
+    def test_needs_the_view_permission(self):
+        self._record(self.user)
+        anon = APIClient().get(self.URL)
+        self.assertIn(anon.status_code, (401, 403))
+        self._staff("view_smslog")  # another SMS permission is not enough
+        self.assertEqual(self.client.get(self.URL).status_code, 403)
+        self._staff("view_phoneverification")
+        self.assertEqual(self.client.get(self.URL).status_code, 200)
+
+    def test_it_is_read_only(self):
+        record = self._record(self.user)
+        self._staff("view_phoneverification", "add_phoneverification",
+                    "change_phoneverification", "delete_phoneverification")
+        self.assertEqual(
+            self.client.post(self.URL, {}, format="json").status_code, 405)
+        url = f"{self.URL}{record.id}/"
+        self.assertEqual(self.client.get(url).status_code, 200)
+        self.assertEqual(
+            self.client.patch(url, {}, format="json").status_code, 405)
+        self.assertEqual(self.client.delete(url).status_code, 405)
+
+    def test_lists_newest_first_and_filters_by_user(self):
+        first = self._record(self.user)
+        second = self._record(self.user)
+        theirs = self._record(self.other)
+        self._staff("view_phoneverification")
+        everyone = self.client.get(self.URL).data["results"]
+        self.assertEqual(
+            [row["id"] for row in everyone],
+            [theirs.id, second.id, first.id])
+        mine = self.client.get(f"{self.URL}?user={self.user.id}")
+        self.assertEqual(
+            [row["id"] for row in mine.data["results"]],
+            [second.id, first.id])
+
+    def test_status_and_no_secret(self):
+        pending = self._record(self.user)
+        verified = self._record(
+            self.user, verified_at=timezone.now(), attempts=2)
+        expired = self._record(
+            self.user, expires_at=timezone.now() - timedelta(minutes=1))
+        locked = self._record(self.user, attempts=5)
+        self._staff("view_phoneverification")
+        rows = {
+            row["id"]: row for row in
+            self.client.get(f"{self.URL}?user={self.user.id}").data["results"]
+        }
+        self.assertEqual(rows[pending.id]["status"], "PENDING")
+        self.assertEqual(rows[verified.id]["status"], "VERIFIED")
+        self.assertEqual(rows[expired.id]["status"], "EXPIRED")
+        self.assertEqual(rows[locked.id]["status"], "LOCKED")
+        self.assertEqual(rows[verified.id]["attempts"], 2)
+        self.assertEqual(rows[pending.id]["phone"], "+8801711000001")
+        for row in rows.values():
+            self.assertNotIn("code_hash", row)
+            self.assertNotIn("secret-hash", str(row))
+
+    def test_customer_detail_returns_the_user_id(self):
+        from customer_api.models import CustomerProfile
+        profile = CustomerProfile.objects.create(
+            user=self.user, phone="01711000001", customer_type="WEBSITE")
+        owner = User.objects.create_superuser(
+            username="hist-owner", email="hist-owner@example.com",
+            password="TestPass123!")
+        self.client.force_authenticate(user=owner)
+        resp = self.client.get(f"/api/v1/customers/{profile.id}/")
+        self.assertEqual(resp.data["user_id"], self.user.id)

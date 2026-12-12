@@ -13,3 +13,4 @@ class SmsStatus(models.IntegerChoices):
 
 class SmsType(models.TextChoices):
     TEST = "TEST", "Test"
+    PHONE_VERIFICATION = "PHONE_VERIFICATION", "Phone verification"

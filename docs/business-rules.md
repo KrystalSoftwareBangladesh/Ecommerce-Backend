@@ -540,6 +540,49 @@ product-question guest is the one exception: they give an email **or** a
 phone (see [Product questions](#product-questions)), so their account may
 have no phone. Phones are not verified by SMS yet.
 
+#### User phone
+
+`User.phone` (issue #669) is the account's one canonical phone, meant to
+replace `CustomerProfile.phone` and later serve as a login credential.
+
+- **Optional and unique.** A user may have none; a number belongs to at most
+  one user (database unique constraint). A blank value is stored as `NULL`,
+  never `""`, so any number of users can have no phone. Existing users are
+  not backfilled.
+- **One stored form**, set by `USER_PHONE_PATTERN_SETTINGS` (default
+  `^\+88\d{11}$`: `+88` and 11 digits, e.g. `+8801712345678`, 14
+  characters) with the message `USER_PHONE_MESSAGE_SETTINGS`. Separators are
+  removed first, so `+88 01712-345678` is accepted and stored as
+  `+8801712345678`. A deployment in another country sets its own pattern;
+  no code changes.
+- **Where.** Writable through staff user create/update
+  (`/api/v1/users/`), the profile serializer and signup; returned by the
+  user list, detail and profile responses. Signup requires it in this form
+  (a number another user has is refused) and still also fills
+  `CustomerProfile.phone` until that field is migrated.
+- **Not yet:** login by phone, one-time codes, and keeping the two phone
+  fields in sync when a customer edits their profile.
+- **A customer's phone is read from `User.phone` first** (issue #675), else
+  from `CustomerProfile.phone` until that field is migrated and removed
+  (`CustomerProfile.account_phone`). That value is what the customer list
+  and detail (`/api/v1/customers/`, also the `customer` inside a staff
+  order) and the signup response return, what the customer search and the
+  `duplicate_phone` filter compare, and what the staff-order "customer
+  needs a phone" check accepts. Writing `CustomerProfile.phone` through
+  `/api/v1/customers/` is unchanged and does not update `User.phone`.
+- **Copying existing phones (issue #671).**
+  `python manage.py migrate_profile_phone_to_user --dry-run` reports, and
+  without `--dry-run` copies, each `CustomerProfile.phone` onto its user in
+  the stored form (`01712345678` and `+88 01712-345678` both become
+  `+8801712345678`). It only fills a user with no phone, never overwrites,
+  never touches `CustomerProfile.phone`, and is safe to run again. Rows it
+  cannot copy are skipped and listed by `--report file.csv`: a phone that
+  does not convert (`invalid`), a user who already has another phone
+  (`user_has_other_phone`), a number another user already has
+  (`taken_by_other_user`) and a number several profiles claim
+  (`claimed_by_several_profiles`, left for a person to decide). Resolve the
+  skipped rows, run it again, and only then remove `CustomerProfile.phone`.
+
 ### Customer signup report
 
 `GET /api/v1/customers/reports/new-customers/` returns a day-by-day
@@ -1441,8 +1484,49 @@ and a staff test send; login codes and order messages will use the same
   SMS to the given phone (default text: "Test message from
   <PROJECT_NAME>."). `GET /api/v1/sms-logs/` and `/{id}/` need
   `view_smslog`. There is no create, update or delete.
-- The message is stored as sent. A future type that carries a secret (a
-  login code) must store a redacted copy.
+- The message is stored as sent. A type that carries a secret (a
+  verification code) passes a `redacted_message` to `SmsService.queue`:
+  the real text is only used to send, the API (`/api/v1/sms-logs/`) shows
+  the redacted copy from the start, and once the log is `SENT` or `FAILED`
+  the stored message is replaced by it (a 10-minute sweep covers a log that
+  ended without the send task).
+
+### Phone verification
+
+Issue #681. A user verifies the phone on their account (`User.phone`) with
+a code sent by SMS, like email verification.
+
+- `POST /api/v1/auth/phone-verification/request/` (signed in) sends a
+  6-digit code to the user's phone; `POST .../confirm/` with `{code}`
+  verifies it; `GET .../status/` returns `{phone, phone_verified}`.
+- Only on request: nothing is sent at signup, because each SMS costs credit.
+- One `PhoneVerification` per code (`sms_api`): user, the phone it was sent
+  to, a keyed hash of the code (never the code), expiry, wrong-attempt
+  count and `verified_at`. Nothing is added to `User`: a phone is verified
+  when a verified record exists for the user's *current* `User.phone`, so
+  changing the phone makes it unverified again (changing it back finds the
+  earlier record).
+- The code is valid 10 minutes; 5 wrong attempts lock it and a new code is
+  needed; a new code can be requested after 2 minutes and at most 5 per
+  hour; a new code replaces the previous one. A phone that is already
+  verified cannot request a code. The endpoints are also throttled per user.
+- The code is a secret: the SMS log shows a redacted copy (see
+  [SMS](#sms)), never the code.
+- `phone_verified` is returned by `/api/v1/users/me/`, the user list and
+  detail, and the customer detail (for `User.phone`, not the profile's own
+  phone), so the storefront and admin can show a badge.
+- **History for staff (issue #683).** `GET /api/v1/phone-verifications/`
+  (and `/{id}/`; read-only, paginated, newest first, `?user=<id>`) needs the
+  standard model permission `sms_api.view_phoneverification`, which an admin
+  assigns to a role. Each row has the user, the phone the code was sent to,
+  wrong attempts, expiry, `verified_at`, the sent time and a `status`:
+  `VERIFIED`, `LOCKED` (5 wrong attempts), `EXPIRED` or `PENDING`. The code
+  and its hash are never returned. The customer detail returns `user_id` so
+  the customer page can ask for that customer's history (customers are not
+  in `/api/v1/users/`).
+- Verification gates nothing (login, checkout, orders), like email today.
+  Phone login and verifying address phones or `CustomerProfile.phone` are
+  out of scope.
 
 ---
 
@@ -1451,6 +1535,26 @@ and a staff test send; login codes and order messages will use the same
 Protected endpoints require authentication.
 
 Existing permission patterns should be reused.
+
+### Converting a customer to staff
+
+Issue #677. Customers, staff and owners share `User`; the role is
+`User.role`. `POST /api/v1/customers/{id}/convert-to-staff/` (permission
+`customer_api.convert_customer_to_staff`) changes `CUSTOMER` to `STAFF` and
+nothing else:
+
+- The customer profile, orders, cart, addresses, phone and password are
+  kept, so the person stays in `/admin/customers` and also appears in
+  `/admin/users`.
+- No role (group) is assigned: the new staff member has no access until an
+  admin assigns a role. A customer with no password (created by staff or as
+  a guest) keeps an unusable password and sets one through "forgot
+  password".
+- One-way: there is no staff to customer conversion.
+- Refused (400) when the account is already staff or owner, or when the
+  user or the customer profile is inactive or deleted.
+- The customer detail returns the account's `role`, so a client can hide the
+  action once converted.
 
 ### Custom model permissions
 
@@ -1463,6 +1567,10 @@ User (`user_api.User`):
 - `change_user_password`
 - `assign_user_role`
 - `remove_user_role`
+
+Customer profile (`customer_api.CustomerProfile`):
+
+- `convert_customer_to_staff` - required by `POST /api/v1/customers/{id}/convert-to-staff/`
 
 Category (`category_api.Category`):
 

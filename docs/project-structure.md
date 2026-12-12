@@ -207,9 +207,9 @@ Ecommerce-Backend/
 ├── customer_api/
 │   ├── models/{customer.py,customer_address.py}
 │   ├── serializers/{customer_profile.py,customer_address.py,customer_summary.py,customer_activity.py}
-│   ├── services/{customer_address.py,customer_summary.py,customer_activity.py}
+│   ├── services/{customer_address.py,customer_summary.py,customer_activity.py,profile_phone_migration.py,customer_staff.py}
 │   ├── views/v1/{customer_profile.py,customer_address.py}
-│   ├── management/commands/import_customer_addresses.py
+│   ├── management/commands/{import_customer_addresses.py,migrate_profile_phone_to_user.py}
 │   ├── urls/{__init__.py,v1.py}
 │   ├── admin.py
 │   └── tests.py
@@ -293,13 +293,17 @@ Ecommerce-Backend/
 │   └── tests.py
 │
 ├── sms_api/                          # SMS gateway and log (issue#632)
-│   ├── models/sms_log.py              # SmsLog (+ send_test_sms, check_sms_delivery)
+│   ├── models/{sms_log.py,phone_verification.py}  # SmsLog (+ send_test_sms,
+│   │                                 # check_sms_delivery); PhoneVerification
 │   ├── providers/                     # get_provider(); base.py, console.py,
 │   │                                 # songbird.py (Songbird Telecom adapter)
 │   ├── services/sms.py                # SmsService.queue/send, check_delivery,
-│   │                                 # stale-log recovery
-│   ├── serializers/sms_log.py
+│   │                                 # stale-log recovery, redaction
+│   ├── services/phone_verification.py # request_code, confirm_code,
+│   │                                 # is_phone_verified
+│   ├── serializers/{sms_log.py,phone_verification.py}
 │   ├── views/v1/sms_log.py            # /api/v1/sms-logs/ (+ send-test, check-status)
+│   ├── views/v1/phone_verification.py # /api/v1/phone-verifications/ (read-only history)
 │   ├── urls/{__init__.py,v1.py}
 │   ├── constants.py                   # SmsStatus, SmsType
 │   ├── tasks.py                       # Celery send + stale-log recovery
@@ -344,9 +348,10 @@ Ecommerce-Backend/
 ├── user_api/
 │   ├── models/user.py
 │   ├── serializers/{user.py,auth.py,group.py,permission.py}
-│   ├── views/v1/{user.py,auth.py,group.py,permission.py}
+│   ├── views/v1/{user.py,auth.py,group.py,permission.py,phone_verification.py}
 │   ├── urls/{__init__.py,v1.py}
 │   ├── backends.py                  # EmailOrUsernameBackend
+│   ├── phone.py                     # User.phone validation (format, unique)
 │   ├── admin.py
 │   └── tests.py
 │
