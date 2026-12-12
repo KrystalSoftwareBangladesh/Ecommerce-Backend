@@ -5,13 +5,18 @@ from django.utils import timezone
 from sms_api.constants import SmsStatus
 from sms_api.models import SmsLog
 from sms_api.providers import SmsDeliveryError
-from sms_api.services.sms import SmsService, recover_stale_sms_logs
+from sms_api.services.sms import (
+    SmsService,
+    recover_stale_sms_logs,
+    redact_finished_message,
+)
 
 
 def _fail(sms_log, error_message):
     sms_log.status = SmsStatus.FAILED
     sms_log.error_message = error_message
     sms_log.save(update_fields=["status", "error_message", "updated_at"])
+    redact_finished_message(sms_log)
 
 
 @shared_task(bind=True, max_retries=3)

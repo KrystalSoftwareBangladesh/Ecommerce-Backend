@@ -47,6 +47,15 @@ class SmsLogSerializer(serializers.ModelSerializer):
         ]
         read_only_fields = fields
 
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        # A message carrying a secret (a verification code) is never
+        # shown, even while it is still waiting to be sent.
+        redacted = instance.metadata.get("redacted_message")
+        if redacted:
+            data["message"] = redacted
+        return data
+
 
 class SendTestSmsSerializer(serializers.Serializer):
     phone = PhoneField()
