@@ -301,8 +301,9 @@ Ecommerce-Backend/
 │   │                                 # stale-log recovery, redaction
 │   ├── services/phone_verification.py # request_code, confirm_code,
 │   │                                 # is_phone_verified
-│   ├── serializers/sms_log.py
+│   ├── serializers/{sms_log.py,phone_verification.py}
 │   ├── views/v1/sms_log.py            # /api/v1/sms-logs/ (+ send-test, check-status)
+│   ├── views/v1/phone_verification.py # /api/v1/phone-verifications/ (read-only history)
 │   ├── urls/{__init__.py,v1.py}
 │   ├── constants.py                   # SmsStatus, SmsType
 │   ├── tasks.py                       # Celery send + stale-log recovery

@@ -127,6 +127,9 @@ class CustomerProfileDetailSerializer(serializers.ModelSerializer):
     role = serializers.CharField(source="user.role", read_only=True)
     phone = serializers.CharField(source="account_phone", read_only=True)
     phone_verified = serializers.SerializerMethodField()
+    # The account behind the profile, e.g. to read its phone verification
+    # history (`/api/v1/phone-verifications/?user=<id>`).
+    user_id = serializers.IntegerField(read_only=True)
 
     @extend_schema_field(serializers.BooleanField())
     def get_phone_verified(self, obj):
@@ -136,8 +139,8 @@ class CustomerProfileDetailSerializer(serializers.ModelSerializer):
     class Meta:
         model = CustomerProfile
         fields = [
-            "id", "full_name", "email", "first_name", "middle_name",
-            "last_name", "phone", "phone_verified", "role",
+            "id", "user_id", "full_name", "email", "first_name",
+            "middle_name", "last_name", "phone", "phone_verified", "role",
             "facebook_profile_url",
             "customer_type", "notes", "is_active", "created_at",
             "updated_at",
