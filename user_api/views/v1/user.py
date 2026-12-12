@@ -8,12 +8,14 @@ from rest_framework import generics, permissions
 from rest_framework import status
 from rest_framework import viewsets
 
+from django.db.models import Exists, OuterRef
 from django_filters.rest_framework import DjangoFilterBackend
 
 from drf_spectacular.utils import extend_schema, OpenApiResponse
 
 from EcommerceBackend.core.permission import ModelPermissionAccess
 
+from sms_api.models import PhoneVerification
 from user_api.filters import UserFilter
 from user_api.models import User
 from user_api.serializers import (
@@ -82,7 +84,14 @@ class UserViewSet(viewsets.ModelViewSet):
             queryset = queryset.filter(is_superuser=False)
 
         if self.action in ["list", "retrieve"]:
-            queryset = queryset.prefetch_related("groups")
+            queryset = queryset.prefetch_related("groups").annotate(
+                # One query for every row's "phone verified" badge.
+                phone_verified=Exists(PhoneVerification.objects.filter(
+                    user=OuterRef("pk"),
+                    phone=OuterRef("phone"),
+                    verified_at__isnull=False,
+                )),
+            )
 
         return queryset
 

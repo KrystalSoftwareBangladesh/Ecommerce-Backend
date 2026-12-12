@@ -8,7 +8,7 @@ from drf_spectacular.utils import extend_schema_field
 
 from email_api.models import EmailVerification
 from user_api.models import User
-from user_api.phone import UserPhoneValidationMixin
+from user_api.phone import PhoneVerifiedMixin, UserPhoneValidationMixin
 from .group import GroupSummarySerializer
 
 
@@ -20,9 +20,10 @@ class GroupPKRelatedField(serializers.PrimaryKeyRelatedField):
         }
 
 
-class UserProfileSerializer(UserPhoneValidationMixin,
+class UserProfileSerializer(UserPhoneValidationMixin, PhoneVerifiedMixin,
                             serializers.ModelSerializer):
     email_verified = serializers.SerializerMethodField()
+    phone_verified = serializers.SerializerMethodField()
     password = serializers.CharField(
         write_only=True,
         # required=True,
@@ -49,6 +50,7 @@ class UserProfileSerializer(UserPhoneValidationMixin,
             'email', 'phone', 'username', 'password', 'confirm_password',
             'groups',
             'permissions', 'is_superuser', 'role', 'email_verified',
+            'phone_verified',
         ]
         read_only_fields = ['id', 'is_superuser']
         write_only = ['password', 'confirm_password']
@@ -239,7 +241,8 @@ class UserUpdateSerializer(UserPhoneValidationMixin,
         return value
 
 
-class UserListSerializer(serializers.ModelSerializer):
+class UserListSerializer(PhoneVerifiedMixin, serializers.ModelSerializer):
+    phone_verified = serializers.SerializerMethodField()
     groups = GroupSummarySerializer(
         many=True,
         read_only=True,
@@ -252,12 +255,14 @@ class UserListSerializer(serializers.ModelSerializer):
             "full_name",
             "email",
             "phone",
+            "phone_verified",
             "username",
             "groups",
         ]
 
 
-class UserDetailSerializer(serializers.ModelSerializer):
+class UserDetailSerializer(PhoneVerifiedMixin, serializers.ModelSerializer):
+    phone_verified = serializers.SerializerMethodField()
     groups = GroupSummarySerializer(
         many=True,
         read_only=True,
@@ -273,6 +278,7 @@ class UserDetailSerializer(serializers.ModelSerializer):
             "last_name",
             "email",
             "phone",
+            "phone_verified",
             "username",
             "groups",
             "is_superuser",

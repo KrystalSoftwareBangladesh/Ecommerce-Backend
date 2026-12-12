@@ -6,6 +6,7 @@ Validation of ``User.phone``: one stored form, set by ``USER_PHONE_PATTERN``
 import re
 
 from django.conf import settings
+from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
 
 from EcommerceBackend.core.phone import normalize_phone
@@ -39,3 +40,20 @@ class UserPhoneValidationMixin:
     def validate_phone(self, value):
         pk = self.instance.pk if self.instance is not None else None
         return clean_user_phone(value, exclude_pk=pk)
+
+
+class PhoneVerifiedMixin:
+    """
+    ``get_phone_verified`` for a serializer declaring
+    ``phone_verified = serializers.SerializerMethodField()``. A list view
+    may annotate ``phone_verified`` on the queryset (one query for all
+    rows); otherwise it is looked up per object.
+    """
+
+    @extend_schema_field(serializers.BooleanField())
+    def get_phone_verified(self, obj):
+        annotated = getattr(obj, "phone_verified", None)
+        if annotated is not None:
+            return annotated
+        from sms_api.services.phone_verification import is_phone_verified
+        return is_phone_verified(obj)
