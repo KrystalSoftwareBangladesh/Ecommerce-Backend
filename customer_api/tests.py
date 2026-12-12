@@ -1294,3 +1294,28 @@ class CustomerAccountPhoneTestCase(TestCase):
         self.assertEqual(validate_customer_phone(ok), ok)
         with self.assertRaises(serializers.ValidationError):
             validate_customer_phone(none)
+
+
+class CustomerSelfProfilePhoneTest(TestCase):
+    """A customer editing their own profile cannot change the phone (#694)."""
+
+    def setUp(self):
+        self.user = User.objects.create_user(
+            username="own-profile", email="own-profile@example.com",
+            password="TestPass123!", phone="+8801711000321", role="CUSTOMER")
+        self.profile = CustomerProfile.objects.create(
+            user=self.user, phone="+8801711000321", customer_type="WEBSITE")
+        self.client = APIClient()
+        self.client.force_authenticate(user=self.user)
+
+    def test_name_changes_but_phone_is_ignored(self):
+        resp = self.client.patch(
+            f"/api/v1/customers/{self.profile.id}/",
+            {"first_name": "Renamed", "phone": "+8801711000999"},
+            format="json")
+        self.assertEqual(resp.status_code, 200)
+        self.profile.refresh_from_db()
+        self.user.refresh_from_db()
+        self.assertEqual(self.user.first_name, "Renamed")
+        self.assertEqual(self.profile.phone, "+8801711000321")
+        self.assertEqual(self.user.phone, "+8801711000321")

@@ -8,7 +8,7 @@ from .user import (
     UserProfileSerializer, UserExistenceCheckSerializer, UserSummarySerializer,
     UserCreateSerializer, UserUpdateSerializer, UserListSerializer,
     UserDetailSerializer, ChangeUserUsernameSerializer,
-    ChangeUserEmailSerializer,
+    ChangeUserEmailSerializer, UserSelfUpdateSerializer,
 )
 from .permission import PermissionSerializer
 from .group import (
@@ -24,7 +24,7 @@ __all__ = [
     UserProfileSerializer, UserSummarySerializer, UserCreateSerializer,
     UserUpdateSerializer, UserListSerializer, UserDetailSerializer,
     ChangeUserUsernameSerializer, ChangeUserEmailSerializer,
-    UserExistenceCheckSerializer,
+    UserExistenceCheckSerializer, UserSelfUpdateSerializer,
     PermissionSerializer, GroupSerializer, GroupSummarySerializer,
     AssignGroupSerializer, RemoveGroupSerializer,
 ]
