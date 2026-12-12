@@ -146,6 +146,7 @@ deployment logs SMS instead of sending them:
 
 | Setting | Meaning |
 |---|---|
+| `USER_PHONE_PATTERN_SETTINGS`, `USER_PHONE_MESSAGE_SETTINGS` | Optional. The stored form of `User.phone` (regex and its error message); defaults to `+88` and 11 digits. |
 | `SMS_PROVIDER_SETTINGS` | `console` (default, logs only) or `songbird` |
 | `SONGBIRD_SMS_BASE_URL_SETTINGS` | Defaults to `http://sms.songbirdtelecom.com:8746` |
 | `SONGBIRD_SMS_API_KEY_SETTINGS`, `SONGBIRD_SMS_SECRET_KEY_SETTINGS` | From the provider's interconnection mail. Never commit them. |

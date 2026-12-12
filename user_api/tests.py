@@ -270,6 +270,85 @@ class SignupPhoneRequiredTestCase(TestCase):
         self.assertEqual(profile.phone, '+8801711000000')
 
 
+class UserPhoneTestCase(TestCase):
+    """User.phone: +88 and 11 digits, unique, optional (issue #669)."""
+
+    url = '/api/v1/auth/register/'
+
+    def _signup(self, phone, email='user-phone@example.com'):
+        return APIClient().post(self.url, {
+            'email': email,
+            'password': 'SecurePassword123!',
+            'confirm_password': 'SecurePassword123!',
+            'first_name': 'Phone',
+            'phone': phone,
+        }, format='json')
+
+    def _user(self, username, phone=None):
+        return User.objects.create_user(
+            email=f'{username}@example.com', username=username,
+            password='SecurePassword123!', phone=phone)
+
+    def test_signup_stores_the_phone_on_the_user_and_the_profile(self):
+        response = self._signup('+88 01711-000000')
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        user = User.objects.get(email='user-phone@example.com')
+        self.assertEqual(user.phone, '+8801711000000')
+        self.assertEqual(user.customer_profile.phone, '+8801711000000')
+
+    def test_signup_refuses_a_wrong_format(self):
+        for bad in ('01711000000', '+8801711', '+880171100000012',
+                    '+91 9876543210', '+88017110000AB'):
+            with self.subTest(phone=bad):
+                response = self._signup(bad)
+                self.assertEqual(
+                    response.status_code, status.HTTP_400_BAD_REQUEST)
+                self.assertIn('phone', response.data['errors'])
+        self.assertFalse(
+            User.objects.filter(email='user-phone@example.com').exists())
+
+    def test_signup_refuses_a_phone_another_user_has(self):
+        self._user('first', phone='+8801711000000')
+        response = self._signup('+8801711000000')
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn('phone', response.data['errors'])
+
+    def test_phone_is_optional_and_blank_is_stored_as_none(self):
+        one = self._user('one', phone='')
+        two = self._user('two')
+        three = self._user('three', phone='   ')
+        for user in (one, two, three):
+            user.refresh_from_db()
+            self.assertIsNone(user.phone)
+
+    def test_the_database_refuses_a_duplicate_phone(self):
+        from django.db import IntegrityError, transaction
+        self._user('first', phone='+8801711000000')
+        with self.assertRaises(IntegrityError), transaction.atomic():
+            self._user('second', phone='+8801711000000')
+
+    def test_update_serializer_checks_format_and_uniqueness(self):
+        from user_api.serializers.user import UserUpdateSerializer
+        mine = self._user('mine', phone='+8801711000000')
+        self._user('other', phone='+8801722000000')
+
+        def check(phone):
+            serializer = UserUpdateSerializer(
+                mine, data={'phone': phone}, partial=True)
+            return serializer.is_valid(), serializer
+
+        valid, serializer = check('+8801711000000')  # keeps its own
+        self.assertTrue(valid, serializer.errors)
+        valid, serializer = check('+8801722000000')  # someone else's
+        self.assertFalse(valid)
+        self.assertIn('phone', serializer.errors)
+        valid, serializer = check('017')
+        self.assertFalse(valid)
+        valid, serializer = check('')  # clearing is allowed
+        self.assertTrue(valid, serializer.errors)
+        self.assertIsNone(serializer.validated_data['phone'])
+
+
 class RoleDeleteAPITestCase(TestCase):
     """Test cases for DELETE /api/v1/roles/{id}/."""
 

@@ -484,6 +484,18 @@ PASSWORD_RESET_TIMEOUT = 3600  # 1 hour, in seconds
 
 # SMS (sms_api). Optional in env.py: a deployment without these
 # settings logs messages ("console") instead of sending them.
+# The one stored form of User.phone. Defaults to Bangladesh: "+88" and 11
+# digits (e.g. +8801712345678). Another deployment sets its own.
+USER_PHONE_PATTERN = getattr(
+    env, "USER_PHONE_PATTERN_SETTINGS", r"^\+88\d{11}$"
+)
+USER_PHONE_MESSAGE = getattr(
+    env,
+    "USER_PHONE_MESSAGE_SETTINGS",
+    "Enter the phone number as +88 followed by 11 digits, "
+    "e.g. +8801712345678.",
+)
+
 SMS_PROVIDER = getattr(env, "SMS_PROVIDER_SETTINGS", "console")
 SONGBIRD_SMS_BASE_URL = getattr(
     env,
