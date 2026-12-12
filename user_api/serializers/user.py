@@ -8,6 +8,7 @@ from drf_spectacular.utils import extend_schema_field
 
 from email_api.models import EmailVerification
 from user_api.models import User
+from user_api.phone import UserPhoneValidationMixin
 from .group import GroupSummarySerializer
 
 
@@ -19,7 +20,8 @@ class GroupPKRelatedField(serializers.PrimaryKeyRelatedField):
         }
 
 
-class UserProfileSerializer(serializers.ModelSerializer):
+class UserProfileSerializer(UserPhoneValidationMixin,
+                            serializers.ModelSerializer):
     email_verified = serializers.SerializerMethodField()
     password = serializers.CharField(
         write_only=True,
@@ -44,7 +46,8 @@ class UserProfileSerializer(serializers.ModelSerializer):
         model = User
         fields = [
             'id', 'full_name', 'first_name', 'middle_name', 'last_name',
-            'email', 'username', 'password', 'confirm_password', 'groups',
+            'email', 'phone', 'username', 'password', 'confirm_password',
+            'groups',
             'permissions', 'is_superuser', 'role', 'email_verified',
         ]
         read_only_fields = ['id', 'is_superuser']
@@ -143,7 +146,8 @@ class UserProfileSerializer(serializers.ModelSerializer):
         return user
 
 
-class UserCreateSerializer(serializers.ModelSerializer):
+class UserCreateSerializer(UserPhoneValidationMixin,
+                           serializers.ModelSerializer):
     password = serializers.CharField(
         write_only=True,
         required=True,
@@ -164,6 +168,7 @@ class UserCreateSerializer(serializers.ModelSerializer):
             "middle_name",
             "last_name",
             "email",
+            "phone",
             "username",
             "password",
             "confirm_password",
@@ -205,7 +210,8 @@ class UserCreateSerializer(serializers.ModelSerializer):
         )
 
 
-class UserUpdateSerializer(serializers.ModelSerializer):
+class UserUpdateSerializer(UserPhoneValidationMixin,
+                           serializers.ModelSerializer):
     class Meta:
         model = User
         fields = [
@@ -215,6 +221,7 @@ class UserUpdateSerializer(serializers.ModelSerializer):
             "middle_name",
             "last_name",
             "email",
+            "phone",
             "username",
         ]
         read_only_fields = ["id"]
@@ -244,6 +251,7 @@ class UserListSerializer(serializers.ModelSerializer):
             "id",
             "full_name",
             "email",
+            "phone",
             "username",
             "groups",
         ]
@@ -264,6 +272,7 @@ class UserDetailSerializer(serializers.ModelSerializer):
             "middle_name",
             "last_name",
             "email",
+            "phone",
             "username",
             "groups",
             "is_superuser",

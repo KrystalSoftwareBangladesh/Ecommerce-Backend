@@ -14,6 +14,7 @@ from email_api.services import (
 from EcommerceBackend.core.serializers.fields import PhoneField
 
 from user_api.models import User
+from user_api.phone import clean_user_phone
 
 
 class TokenSerializer(serializers.Serializer):
@@ -129,6 +130,10 @@ class CustomerSignupSerializer(serializers.Serializer):
             )
         return value
 
+    def validate_phone(self, value):
+        """Same stored form as User.phone: format and one account each."""
+        return clean_user_phone(value)
+
     def validate(self, data):
         """Validate password confirmation."""
         password = data.get('password')
@@ -167,6 +172,7 @@ class CustomerSignupSerializer(serializers.Serializer):
             first_name=first_name,
             last_name=last_name,
             middle_name=middle_name,
+            phone=phone,
             role='CUSTOMER',
             is_active=True,
         )
