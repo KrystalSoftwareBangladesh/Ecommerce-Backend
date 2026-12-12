@@ -1,7 +1,7 @@
 # sms_api/admin.py
 from django.contrib import admin
 
-from sms_api.models import SmsLog
+from sms_api.models import PhoneVerification, SmsLog
 
 
 @admin.register(SmsLog)
@@ -25,4 +25,40 @@ class SmsLogAdmin(admin.ModelAdmin):
         return False
 
     def has_change_permission(self, request, obj=None):
+        return False
+
+
+@admin.register(PhoneVerification)
+class PhoneVerificationAdmin(admin.ModelAdmin):
+    """
+    Read-only phone verification history (issue #683). The code hash is
+    never shown.
+    """
+
+    list_display = (
+        "id",
+        "user",
+        "phone",
+        "attempts",
+        "is_verified",
+        "expires_at",
+        "verified_at",
+        "created_at",
+    )
+    list_filter = ("created_at",)
+    search_fields = ("phone", "user__email", "user__username")
+    exclude = ("code_hash",)
+    ordering = ("-created_at",)
+
+    @admin.display(boolean=True, description="Verified")
+    def is_verified(self, obj):
+        return obj.verified_at is not None
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
         return False

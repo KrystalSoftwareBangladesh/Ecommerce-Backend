@@ -1523,7 +1523,8 @@ a code sent by SMS, like email verification.
   `VERIFIED`, `LOCKED` (5 wrong attempts), `EXPIRED` or `PENDING`. The code
   and its hash are never returned. The customer detail returns `user_id` so
   the customer page can ask for that customer's history (customers are not
-  in `/api/v1/users/`).
+  in `/api/v1/users/`). The same records are listed read-only in the Django
+  admin (`/admin/` > Sms_Api > Phone verifications), without the hash.
 - Verification gates nothing (login, checkout, orders), like email today.
   Phone login and verifying address phones or `CustomerProfile.phone` are
   out of scope.
