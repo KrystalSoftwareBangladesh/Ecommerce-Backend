@@ -719,3 +719,58 @@ class PhoneVerificationDjangoAdminTest(TestCase):
         self.assertEqual(
             self.client.post(f"{base}{self.record.id}/delete/").status_code,
             403)
+
+
+class WelcomeSmsTest(TestCase):
+    """Welcome SMS at sign-up, like the welcome email (issue #692)."""
+
+    URL = "/api/v1/auth/register/"
+
+    def _payload(self, **extra):
+        data = {
+            "email": "welcome-sms@example.com",
+            "password": "SecurePassword123!",
+            "confirm_password": "SecurePassword123!",
+            "first_name": "Rima",
+            "phone": "+8801711000123",
+        }
+        data.update(extra)
+        return data
+
+    @override_settings(FRONTEND_BASE_URL="https://shop.example.com/")
+    def test_signup_queues_one_welcome_sms(self):
+        resp = APIClient().post(self.URL, self._payload(), format="json")
+        self.assertEqual(resp.status_code, 201)
+        logs = SmsLog.objects.filter(sms_type=SmsType.WELCOME)
+        self.assertEqual(logs.count(), 1)
+        log = logs.get()
+        self.assertEqual(log.recipient, "+8801711000123")
+        self.assertEqual(
+            log.message,
+            "Welcome to https://shop.example.com, Rima! "
+            "Your account is ready.")
+        self.assertEqual(log.related_user.email, "welcome-sms@example.com")
+
+    def test_a_failed_sms_never_fails_the_signup(self):
+        with mock.patch(
+            "sms_api.services.welcome.SmsService.queue",
+            side_effect=RuntimeError("boom"),
+        ):
+            resp = APIClient().post(self.URL, self._payload(), format="json")
+        self.assertEqual(resp.status_code, 201)
+        self.assertFalse(SmsLog.objects.filter(
+            sms_type=SmsType.WELCOME).exists())
+
+    def test_an_invalid_signup_sends_nothing(self):
+        resp = APIClient().post(
+            self.URL, self._payload(phone="12"), format="json")
+        self.assertEqual(resp.status_code, 400)
+        self.assertFalse(SmsLog.objects.filter(
+            sms_type=SmsType.WELCOME).exists())
+
+    def test_no_phone_no_sms(self):
+        from sms_api.services import queue_welcome_sms
+        user = User.objects.create_user(
+            username="no-phone", email="no-phone@example.com",
+            password="TestPass123!")
+        self.assertIsNone(queue_welcome_sms(user))

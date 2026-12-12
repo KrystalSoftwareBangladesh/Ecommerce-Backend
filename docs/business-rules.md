@@ -1484,6 +1484,11 @@ and a staff test send; login codes and order messages will use the same
   SMS to the given phone (default text: "Test message from
   <FRONTEND_BASE_URL>."). `GET /api/v1/sms-logs/` and `/{id}/` need
   `view_smslog`. There is no create, update or delete.
+- **Welcome SMS (issue #692).** A self sign-up (`POST /api/v1/auth/register/`)
+  queues one `WELCOME` SMS to the signup phone: "Welcome to <store address>,
+  <first name>! Your account is ready.", exactly where the welcome email is
+  sent. Staff-created customers and checkout send none (they get no welcome
+  email either). Queueing it never fails the sign-up.
 - An SMS starts with the store address, `FRONTEND_BASE_URL_SETTINGS` (the
   same setting the signup email links use, trailing slash removed; falls
   back to `PROJECT_NAME_SETTINGS` when blank), through `sms_sender_label()`.

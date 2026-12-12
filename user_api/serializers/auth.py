@@ -12,6 +12,7 @@ from email_api.services import (
     EmailVerificationService, EmailService,
 )
 from EcommerceBackend.core.serializers.fields import PhoneField
+from sms_api.services import queue_welcome_sms
 
 from user_api.models import User
 from user_api.phone import clean_user_phone
@@ -222,6 +223,9 @@ class CustomerSignupSerializer(serializers.Serializer):
             related_user=user,
             idempotency_key=f"WELCOME:signup:{user.id}",
         )
+
+        # Queue welcome SMS (never fails the sign-up)
+        queue_welcome_sms(user)
 
         # Generate JWT tokens
         refresh = RefreshToken.for_user(user)
