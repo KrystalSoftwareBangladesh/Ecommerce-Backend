@@ -14,6 +14,7 @@ from drf_spectacular.utils import extend_schema, OpenApiParameter
 
 from EcommerceBackend.core.permission import ModelPermissionAccess
 
+from customer_api.filters import CustomerFilter
 from customer_api.models import CustomerProfile
 from customer_api.services import (
     get_customer_cart,
@@ -106,7 +107,7 @@ class CustomerViewSet(viewsets.ModelViewSet):
     permission_classes = [CustomerProfilePermission]
     filter_backends = [DjangoFilterBackend,
                        filters.SearchFilter, filters.OrderingFilter]
-    filterset_fields = ["customer_type", "is_active"]
+    filterset_class = CustomerFilter
     search_fields = [
         "user__first_name", "user__middle_name", "user__last_name",
         "user__email", "phone", "facebook_profile_url",
