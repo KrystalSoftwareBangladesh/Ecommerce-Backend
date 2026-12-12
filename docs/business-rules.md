@@ -1487,6 +1487,26 @@ Protected endpoints require authentication.
 
 Existing permission patterns should be reused.
 
+### Converting a customer to staff
+
+Issue #677. Customers, staff and owners share `User`; the role is
+`User.role`. `POST /api/v1/customers/{id}/convert-to-staff/` (permission
+`customer_api.convert_customer_to_staff`) changes `CUSTOMER` to `STAFF` and
+nothing else:
+
+- The customer profile, orders, cart, addresses, phone and password are
+  kept, so the person stays in `/admin/customers` and also appears in
+  `/admin/users`.
+- No role (group) is assigned: the new staff member has no access until an
+  admin assigns a role. A customer with no password (created by staff or as
+  a guest) keeps an unusable password and sets one through "forgot
+  password".
+- One-way: there is no staff to customer conversion.
+- Refused (400) when the account is already staff or owner, or when the
+  user or the customer profile is inactive or deleted.
+- The customer detail returns the account's `role`, so a client can hide the
+  action once converted.
+
 ### Custom model permissions
 
 Some actions require a dedicated permission on top of authentication.
@@ -1498,6 +1518,10 @@ User (`user_api.User`):
 - `change_user_password`
 - `assign_user_role`
 - `remove_user_role`
+
+Customer profile (`customer_api.CustomerProfile`):
+
+- `convert_customer_to_staff` - required by `POST /api/v1/customers/{id}/convert-to-staff/`
 
 Category (`category_api.Category`):
 

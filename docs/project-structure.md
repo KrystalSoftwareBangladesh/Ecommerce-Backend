@@ -207,7 +207,7 @@ Ecommerce-Backend/
 ├── customer_api/
 │   ├── models/{customer.py,customer_address.py}
 │   ├── serializers/{customer_profile.py,customer_address.py,customer_summary.py,customer_activity.py}
-│   ├── services/{customer_address.py,customer_summary.py,customer_activity.py,profile_phone_migration.py}
+│   ├── services/{customer_address.py,customer_summary.py,customer_activity.py,profile_phone_migration.py,customer_staff.py}
 │   ├── views/v1/{customer_profile.py,customer_address.py}
 │   ├── management/commands/{import_customer_addresses.py,migrate_profile_phone_to_user.py}
 │   ├── urls/{__init__.py,v1.py}
