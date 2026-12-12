@@ -293,11 +293,14 @@ Ecommerce-Backend/
 │   └── tests.py
 │
 ├── sms_api/                          # SMS gateway and log (issue#632)
-│   ├── models/sms_log.py              # SmsLog (+ send_test_sms, check_sms_delivery)
+│   ├── models/{sms_log.py,phone_verification.py}  # SmsLog (+ send_test_sms,
+│   │                                 # check_sms_delivery); PhoneVerification
 │   ├── providers/                     # get_provider(); base.py, console.py,
 │   │                                 # songbird.py (Songbird Telecom adapter)
 │   ├── services/sms.py                # SmsService.queue/send, check_delivery,
-│   │                                 # stale-log recovery
+│   │                                 # stale-log recovery, redaction
+│   ├── services/phone_verification.py # request_code, confirm_code,
+│   │                                 # is_phone_verified
 │   ├── serializers/sms_log.py
 │   ├── views/v1/sms_log.py            # /api/v1/sms-logs/ (+ send-test, check-status)
 │   ├── urls/{__init__.py,v1.py}
@@ -344,7 +347,7 @@ Ecommerce-Backend/
 ├── user_api/
 │   ├── models/user.py
 │   ├── serializers/{user.py,auth.py,group.py,permission.py}
-│   ├── views/v1/{user.py,auth.py,group.py,permission.py}
+│   ├── views/v1/{user.py,auth.py,group.py,permission.py,phone_verification.py}
 │   ├── urls/{__init__.py,v1.py}
 │   ├── backends.py                  # EmailOrUsernameBackend
 │   ├── phone.py                     # User.phone validation (format, unique)
