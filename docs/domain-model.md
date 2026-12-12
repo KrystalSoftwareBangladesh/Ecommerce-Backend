@@ -173,7 +173,7 @@ rule types are separate models.
 | `ProductQuestionStatus` | `product_question_api/models/product_question.py` | `PENDING`, `PUBLISHED`, `HIDDEN` |
 | `ProductQuestionSource` | `product_question_api/models/product_question.py` | `CUSTOMER`, `STAFF` |
 | `SmsStatus` | `sms_api/constants.py` | `PENDING`, `PROCESSING`, `SENT` (accepted by the gateway), `FAILED` |
-| `SmsType` | `sms_api/constants.py` | `TEST`, `PHONE_VERIFICATION` |
+| `SmsType` | `sms_api/constants.py` | `TEST`, `PHONE_VERIFICATION`, `WELCOME` |
 
 Enums surfaced in the OpenAPI schema are named via `ENUM_NAME_OVERRIDES` in
 `EcommerceBackend/settings.py`. Add an entry there when introducing a new

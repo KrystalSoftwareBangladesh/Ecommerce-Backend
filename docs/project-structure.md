@@ -301,6 +301,7 @@ Ecommerce-Backend/
 │   │                                 # stale-log recovery, redaction
 │   ├── services/phone_verification.py # request_code, confirm_code,
 │   │                                 # is_phone_verified
+│   ├── services/welcome.py            # queue_welcome_sms (sign-up)
 │   ├── serializers/{sms_log.py,phone_verification.py}
 │   ├── views/v1/sms_log.py            # /api/v1/sms-logs/ (+ send-test, check-status)
 │   ├── views/v1/phone_verification.py # /api/v1/phone-verifications/ (read-only history)
