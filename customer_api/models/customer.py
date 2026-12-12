@@ -28,6 +28,15 @@ class CustomerProfile(models.Model):
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
+    @property
+    def account_phone(self):
+        """
+        The customer's phone: ``User.phone`` (the canonical one, issue #669)
+        when set, else this profile's own ``phone`` until that field is
+        migrated and removed. None when neither is set.
+        """
+        return self.user.phone or self.phone or None
+
     class Meta:
         indexes = [models.Index(fields=["phone"]),
                    models.Index(fields=["created_at"])]

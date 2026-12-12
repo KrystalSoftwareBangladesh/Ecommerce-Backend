@@ -562,6 +562,14 @@ replace `CustomerProfile.phone` and later serve as a login credential.
   `CustomerProfile.phone` until that field is migrated.
 - **Not yet:** login by phone, one-time codes, and keeping the two phone
   fields in sync when a customer edits their profile.
+- **A customer's phone is read from `User.phone` first** (issue #675), else
+  from `CustomerProfile.phone` until that field is migrated and removed
+  (`CustomerProfile.account_phone`). That value is what the customer list
+  and detail (`/api/v1/customers/`, also the `customer` inside a staff
+  order) and the signup response return, what the customer search and the
+  `duplicate_phone` filter compare, and what the staff-order "customer
+  needs a phone" check accepts. Writing `CustomerProfile.phone` through
+  `/api/v1/customers/` is unchanged and does not update `User.phone`.
 - **Copying existing phones (issue #671).**
   `python manage.py migrate_profile_phone_to_user --dry-run` reports, and
   without `--dry-run` copies, each `CustomerProfile.phone` onto its user in

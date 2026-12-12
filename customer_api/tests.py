@@ -1219,3 +1219,78 @@ class ConvertCustomerToStaffTestCase(TestCase):
         self.client.force_authenticate(user=owner)
         resp = self.client.get(f"/api/v1/customers/{self.profile.id}/")
         self.assertEqual(resp.data["role"], "CUSTOMER")
+
+
+class CustomerAccountPhoneTestCase(TestCase):
+    """Customer endpoints show User.phone, else the profile phone (#675)."""
+
+    url = "/api/v1/customers/"
+
+    def setUp(self):
+        self.client = APIClient()
+        self.owner = User.objects.create_superuser(
+            username="acct-owner@example.com",
+            email="acct-owner@example.com",
+            password="TestPass123!",
+        )
+        self.client.force_authenticate(user=self.owner)
+
+    def _profile(self, name, *, user_phone=None, profile_phone=None):
+        user = User.objects.create_user(
+            username=name, email=f"{name}@example.com",
+            password="TestPass123!", phone=user_phone)
+        return CustomerProfile.objects.create(
+            user=user, phone=profile_phone, customer_type="WEBSITE")
+
+    def test_property_prefers_the_user_phone_then_the_profile(self):
+        both = self._profile(
+            "both", user_phone="+8801711000001", profile_phone="01722000002")
+        only_profile = self._profile("old", profile_phone="01722000003")
+        neither = self._profile("none")
+        self.assertEqual(both.account_phone, "+8801711000001")
+        self.assertEqual(only_profile.account_phone, "01722000003")
+        self.assertIsNone(neither.account_phone)
+
+    def test_list_and_detail_show_the_account_phone(self):
+        both = self._profile(
+            "both", user_phone="+8801711000001", profile_phone="01722000002")
+        old = self._profile("old", profile_phone="01722000003")
+
+        rows = {
+            row["id"]: row["phone"]
+            for row in self.client.get(self.url).data["results"]
+        }
+        self.assertEqual(rows[both.id], "+8801711000001")
+        self.assertEqual(rows[old.id], "01722000003")
+
+        detail = self.client.get(f"{self.url}{both.id}/")
+        self.assertEqual(detail.data["phone"], "+8801711000001")
+
+    def test_search_finds_a_customer_by_the_user_phone(self):
+        both = self._profile(
+            "both", user_phone="+8801711000001", profile_phone="01722000002")
+        self._profile("other", profile_phone="01733000003")
+        resp = self.client.get(f"{self.url}?search=%2B8801711000001")
+        self.assertEqual(
+            [row["id"] for row in resp.data["results"]], [both.id])
+
+    def test_duplicate_phone_compares_the_phone_staff_see(self):
+        # One holds the number in User.phone, the other only on the profile.
+        a = self._profile("a", user_phone="+8801711000010")
+        b = self._profile("b", profile_phone="+8801711000010")
+        c = self._profile("c", user_phone="+8801711000011")
+        resp = self.client.get(f"{self.url}?duplicate_phone=true")
+        self.assertEqual(
+            {row["id"] for row in resp.data["results"]}, {a.id, b.id})
+        resp = self.client.get(f"{self.url}?duplicate_phone=false")
+        ids = {row["id"] for row in resp.data["results"]}
+        self.assertEqual(ids, {c.id})
+
+    def test_order_customer_check_accepts_a_user_phone_only(self):
+        from rest_framework import serializers
+        from sale_api.serializers.sale import validate_customer_phone
+        ok = self._profile("ok", user_phone="+8801711000001")
+        none = self._profile("none")
+        self.assertEqual(validate_customer_phone(ok), ok)
+        with self.assertRaises(serializers.ValidationError):
+            validate_customer_phone(none)

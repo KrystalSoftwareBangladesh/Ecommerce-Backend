@@ -234,7 +234,7 @@ class CustomerSignupSerializer(serializers.Serializer):
             'first_name': user.first_name,
             'last_name': user.last_name,
             'middle_name': user.middle_name,
-            'phone': profile.phone,
+            'phone': user.phone,
             'customer_type': profile.customer_type,
             'created_at': profile.created_at,
             'refresh': str(refresh),
