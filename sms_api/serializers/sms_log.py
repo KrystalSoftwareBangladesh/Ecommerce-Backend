@@ -1,11 +1,10 @@
 # sms_api/serializers/sms_log.py
-from django.conf import settings
-
 from rest_framework import serializers
 
 from EcommerceBackend.core.serializers.fields import PhoneField
 
 from sms_api.models import SmsLog
+from sms_api.services.sms import sms_sender_label
 
 
 MAX_TEST_MESSAGE_LENGTH = 480
@@ -74,6 +73,6 @@ class SendTestSmsSerializer(serializers.Serializer):
     def validate(self, attrs):
         attrs.setdefault(
             "message",
-            f"Test message from {settings.PROJECT_NAME}.",
+            f"Test message from {sms_sender_label()}.",
         )
         return attrs

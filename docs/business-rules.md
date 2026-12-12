@@ -1482,8 +1482,11 @@ and a staff test send; login codes and order messages will use the same
   `8801XXXXXXXXX` itself.
 - `POST /api/v1/sms-logs/send-test/` (`send_test_sms`) queues one `TEST`
   SMS to the given phone (default text: "Test message from
-  <PROJECT_NAME>."). `GET /api/v1/sms-logs/` and `/{id}/` need
+  <FRONTEND_BASE_URL>."). `GET /api/v1/sms-logs/` and `/{id}/` need
   `view_smslog`. There is no create, update or delete.
+- An SMS starts with the store address, `FRONTEND_BASE_URL_SETTINGS` (the
+  same setting the signup email links use, trailing slash removed; falls
+  back to `PROJECT_NAME_SETTINGS` when blank), through `sms_sender_label()`.
 - The message is stored as sent. A type that carries a secret (a
   verification code) passes a `redacted_message` to `SmsService.queue`:
   the real text is only used to send, the API (`/api/v1/sms-logs/`) shows

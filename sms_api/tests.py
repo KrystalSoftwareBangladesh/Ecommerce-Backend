@@ -561,6 +561,33 @@ class PhoneVerificationTest(TestCase):
         self.assertNotIn(code, log.message)
 
 
+class SmsSenderLabelTest(TestCase):
+    """SMS text starts with FRONTEND_BASE_URL, as the signup email links do."""
+
+    def setUp(self):
+        self.user = User.objects.create_user(
+            username="label-user", email="label-user@example.com",
+            password="TestPass123!", phone="+8801711000077")
+
+    @override_settings(
+        FRONTEND_BASE_URL="https://shop.example.com/",
+        PROJECT_NAME="Some Project",
+    )
+    def test_verification_sms_uses_the_frontend_url(self):
+        from sms_api.services.phone_verification import request_code
+        request_code(self.user)
+        log = SmsLog.objects.filter(
+            sms_type=SmsType.PHONE_VERIFICATION).latest("id")
+        self.assertTrue(log.message.startswith(
+            "https://shop.example.com: your verification code is "))
+        self.assertNotIn("Some Project", log.message)
+
+    @override_settings(FRONTEND_BASE_URL="", PROJECT_NAME="Some Project")
+    def test_falls_back_to_the_project_name_when_the_url_is_blank(self):
+        from sms_api.services import sms_sender_label
+        self.assertEqual(sms_sender_label(), "Some Project")
+
+
 class PhoneVerificationHistoryTest(TestCase):
     """Read-only history for staff (issue #683)."""
 
