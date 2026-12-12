@@ -37,7 +37,7 @@ class SongbirdSmsProvider(SmsProvider):
     name = "songbird"
 
     def __init__(self):
-        self.base_url = settings.SONGBIRD_SMS_BASE_URL.rstrip("/")
+        self.base_url = (settings.SONGBIRD_SMS_BASE_URL or "").rstrip("/")
         self.api_key = settings.SONGBIRD_SMS_API_KEY
         self.secret_key = settings.SONGBIRD_SMS_SECRET_KEY
         self.caller_id = settings.SONGBIRD_SMS_CALLER_ID
@@ -111,6 +111,7 @@ class SongbirdSmsProvider(SmsProvider):
 
     def send(self, *, to, message):
         self._require(
+            SONGBIRD_SMS_BASE_URL_SETTINGS=self.base_url,
             SONGBIRD_SMS_API_KEY_SETTINGS=self.api_key,
             SONGBIRD_SMS_SECRET_KEY_SETTINGS=self.secret_key,
             SONGBIRD_SMS_CALLER_ID_SETTINGS=self.caller_id,
@@ -134,6 +135,7 @@ class SongbirdSmsProvider(SmsProvider):
 
     def get_status(self, message_id):
         self._require(
+            SONGBIRD_SMS_BASE_URL_SETTINGS=self.base_url,
             SONGBIRD_SMS_API_KEY_SETTINGS=self.api_key,
             SONGBIRD_SMS_SECRET_KEY_SETTINGS=self.secret_key,
         )
