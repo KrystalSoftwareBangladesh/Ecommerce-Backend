@@ -295,6 +295,7 @@ class UserPhoneTestCase(TestCase):
         user = User.objects.get(email='user-phone@example.com')
         self.assertEqual(user.phone, '+8801711000000')
         self.assertEqual(user.customer_profile.phone, '+8801711000000')
+        self.assertEqual(response.data['data']['phone'], '+8801711000000')
 
     def test_signup_refuses_a_wrong_format(self):
         for bad in ('01711000000', '+8801711', '+880171100000012',

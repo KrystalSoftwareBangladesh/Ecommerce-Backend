@@ -24,7 +24,8 @@ CUSTOMER_PHONE_REQUIRED_MESSAGE = (
 
 def validate_customer_phone(customer):
     """Every order needs a customer phone (issue #630)."""
-    if customer is not None and not is_valid_phone(customer.phone):
+    if customer is not None and not is_valid_phone(
+            customer.account_phone):
         raise serializers.ValidationError(CUSTOMER_PHONE_REQUIRED_MESSAGE)
     return customer
 

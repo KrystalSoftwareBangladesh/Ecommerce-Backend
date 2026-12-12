@@ -110,7 +110,7 @@ class CustomerViewSet(viewsets.ModelViewSet):
     filterset_class = CustomerFilter
     search_fields = [
         "user__first_name", "user__middle_name", "user__last_name",
-        "user__email", "phone", "facebook_profile_url",
+        "user__email", "phone", "user__phone", "facebook_profile_url",
     ]
     ordering_fields = ["created_at", "user__first_name", "id"]
     ordering = ["-created_at", "-id"]

@@ -1,8 +1,8 @@
 # customer_api/filters.py
 import django_filters
 
-from django.db.models import Count, Q
-from django.db.models.functions import Lower
+from django.db.models import Count, Q, Value
+from django.db.models.functions import Coalesce, Lower, NullIf
 
 from customer_api.models import CustomerProfile
 
@@ -26,25 +26,34 @@ class CustomerFilter(django_filters.FilterSet):
         if value is None:
             return queryset
 
+        # The phone staff see: User.phone, else the profile's own phone
+        # (CustomerProfile.account_phone). Compared by that value, so a
+        # number held in either field counts.
+        effective = Coalesce(
+            NullIf("user__phone", Value("")),
+            NullIf("phone", Value("")),
+        )
         duplicate_phones = (
             CustomerProfile.objects
-            .exclude(phone__isnull=True)
-            .exclude(phone__exact="")
-            .values("phone")
+            .annotate(effective_phone=effective)
+            .exclude(effective_phone__isnull=True)
+            .values("effective_phone")
             .annotate(count=Count("id"))
             .filter(count__gt=1)
-            .values_list("phone", flat=True)
+            .values_list("effective_phone", flat=True)
         )
 
+        queryset = queryset.annotate(effective_phone=effective)
         if value:
-            return queryset.filter(phone__in=duplicate_phones)
+            return queryset.filter(effective_phone__in=duplicate_phones)
 
         # A blank/null phone is never "a duplicate", so it belongs in the
-        # false branch too. `phone__in=...` alone would silently drop it:
-        # SQL's `NULL IN (...)` is neither true nor false, so a plain
-        # `.exclude()` would match nothing for those rows.
+        # false branch too. `effective_phone__in=...` alone would silently
+        # drop it: SQL's `NULL IN (...)` is neither true nor false, so a
+        # plain `.exclude()` would match nothing for those rows.
         return queryset.filter(
-            Q(phone__isnull=True) | ~Q(phone__in=duplicate_phones)
+            Q(effective_phone__isnull=True)
+            | ~Q(effective_phone__in=duplicate_phones)
         )
 
     def filter_duplicate_email(self, queryset, name, value):

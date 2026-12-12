@@ -106,6 +106,7 @@ class CustomerProfileSelfUpdateSerializer(CustomerProfileUpdateSerializer):
 class CustomerProfileListSerializer(serializers.ModelSerializer):
     full_name = serializers.CharField(source="user.full_name", read_only=True)
     email = serializers.EmailField(source="user.email", read_only=True)
+    phone = serializers.CharField(source="account_phone", read_only=True)
 
     class Meta:
         model = CustomerProfile
@@ -121,6 +122,7 @@ class CustomerProfileDetailSerializer(serializers.ModelSerializer):
     middle_name = serializers.CharField(
         source="user.middle_name", read_only=True)
     last_name = serializers.CharField(source="user.last_name", read_only=True)
+    phone = serializers.CharField(source="account_phone", read_only=True)
 
     class Meta:
         model = CustomerProfile
