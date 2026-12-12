@@ -520,3 +520,79 @@ class UserDuplicateEmailFilterAPITestCase(TestCase):
         response = self.client.get(f'{self.url}?duplicate_email=false')
         ids = {row['id'] for row in response.data['results']}
         self.assertIn(blank.id, ids)
+
+
+class SelfProfileUpdateTest(TestCase):
+    """`PATCH /api/v1/users/me/` changes the name and username only (#694)."""
+
+    URL = "/api/v1/users/me/"
+
+    def setUp(self):
+        self.user = User.objects.create_user(
+            username="self-edit@example.com", email="self-edit@example.com",
+            password="TestPass123!", first_name="Old", phone="+8801711000555",
+            role="CUSTOMER")
+        self.client = APIClient()
+        self.client.force_authenticate(user=self.user)
+
+    def test_name_and_username_can_be_changed(self):
+        resp = self.client.patch(self.URL, {
+            "first_name": "New", "middle_name": "M", "last_name": "Name",
+            "username": "new-name"}, format="json")
+        self.assertEqual(resp.status_code, 200)
+        self.user.refresh_from_db()
+        self.assertEqual(
+            (self.user.first_name, self.user.middle_name,
+             self.user.last_name, self.user.username),
+            ("New", "M", "Name", "new-name"))
+        # The response is still the full profile.
+        self.assertEqual(resp.data["email"], "self-edit@example.com")
+        self.assertIn("phone_verified", resp.data)
+
+    def test_email_and_phone_are_ignored(self):
+        resp = self.client.patch(self.URL, {
+            "first_name": "New", "email": "changed@example.com",
+            "phone": "+8801711000666"}, format="json")
+        self.assertEqual(resp.status_code, 200)
+        self.user.refresh_from_db()
+        self.assertEqual(self.user.first_name, "New")
+        self.assertEqual(self.user.email, "self-edit@example.com")
+        self.assertEqual(self.user.phone, "+8801711000555")
+
+    def test_role_and_groups_cannot_be_self_assigned(self):
+        group = Group.objects.create(name="self-edit-group")
+        group.permissions.add(Permission.objects.get(codename="view_sale"))
+        self.assertEqual(self.client.get("/api/v1/sales/").status_code, 403)
+        resp = self.client.patch(
+            self.URL, {"role": "OWNER", "groups": [group.id]}, format="json")
+        self.assertEqual(resp.status_code, 200)
+        self.user.refresh_from_db()
+        self.assertEqual(self.user.role, "CUSTOMER")
+        self.assertFalse(self.user.groups.exists())
+        again = APIClient()
+        again.force_authenticate(user=User.objects.get(pk=self.user.pk))
+        self.assertEqual(again.get("/api/v1/sales/").status_code, 403)
+
+    def test_put_is_restricted_the_same_way(self):
+        resp = self.client.put(
+            self.URL, {"email": "changed@example.com"}, format="json")
+        self.assertEqual(resp.status_code, 200)
+        self.user.refresh_from_db()
+        self.assertEqual(self.user.email, "self-edit@example.com")
+
+    def test_a_taken_username_is_refused(self):
+        User.objects.create_user(
+            username="taken", email="taken@example.com",
+            password="TestPass123!")
+        resp = self.client.patch(
+            self.URL, {"username": "taken"}, format="json")
+        self.assertEqual(resp.status_code, 400)
+
+    def test_requires_authentication(self):
+        resp = APIClient().patch(self.URL, {"first_name": "X"}, format="json")
+        self.assertIn(resp.status_code, (401, 403))
+
+    def test_reading_the_profile_is_unchanged(self):
+        resp = self.client.get(self.URL)
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp.data["phone"], "+8801711000555")
