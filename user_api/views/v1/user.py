@@ -23,6 +23,7 @@ from user_api.serializers import (
     UserExistenceCheckSerializer, UserListSerializer, UserDetailSerializer,
     UserCreateSerializer, UserUpdateSerializer, ChangeUserPasswordSerializer,
     ChangeUserUsernameSerializer, ChangeUserEmailSerializer,
+    UserSelfUpdateSerializer,
 )
 
 
@@ -44,8 +45,35 @@ class UserProfileView(generics.RetrieveUpdateAPIView):
             'groups__permissions',
         ).first()
 
+    def get_serializer_class(self):
+        if self.request and self.request.method in ("PUT", "PATCH"):
+            return UserSelfUpdateSerializer
+        return UserProfileSerializer
+
+    @extend_schema(
+        request=UserSelfUpdateSerializer,
+        responses={200: UserProfileSerializer},
+        description=(
+            "Update your own name and username. Email, phone, role and "
+            "groups are not changed from here (issue #694): any such field "
+            "is ignored."
+        ),
+    )
+    def update(self, request, *args, **kwargs):
+        # Always partial: a PUT missing a field leaves it as it is.
+        serializer = self.get_serializer(
+            self.get_object(), data=request.data, partial=True,
+        )
+        serializer.is_valid(raise_exception=True)
+        serializer.save()
+        return Response(
+            UserProfileSerializer(
+                self.get_object(), context=self.get_serializer_context(),
+            ).data
+        )
+
     def patch(self, request, *args, **kwargs):
-        return self.partial_update(request, *args, **kwargs)
+        return self.update(request, *args, **kwargs)
 
 
 @extend_schema(tags=["Users"])

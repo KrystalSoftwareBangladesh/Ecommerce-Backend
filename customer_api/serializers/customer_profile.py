@@ -94,14 +94,15 @@ class CustomerProfileUpdateSerializer(serializers.ModelSerializer):
 
 class CustomerProfileSelfUpdateSerializer(CustomerProfileUpdateSerializer):
     """
-    A customer editing their own profile: name, phone and Facebook URL
-    only. The staff note and the customer type are ignored if sent.
+    A customer editing their own profile: name and Facebook URL only
+    (issue #694). The phone, the staff note and the customer type are
+    ignored if sent: a phone is changed by staff.
     """
 
     class Meta(CustomerProfileUpdateSerializer.Meta):
         fields = [
             "first_name", "middle_name", "last_name",
-            "phone", "facebook_profile_url",
+            "facebook_profile_url",
         ]
 
 

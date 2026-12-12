@@ -20,6 +20,19 @@ class GroupPKRelatedField(serializers.PrimaryKeyRelatedField):
         }
 
 
+class UserSelfUpdateSerializer(serializers.ModelSerializer):
+    """
+    What a signed-in user may change about their own account through
+    `PATCH /api/v1/users/me/` (issue #694): the name and the username only.
+    Email and phone are changed by staff, and role, groups and permissions
+    never from here. Any other field sent is ignored.
+    """
+
+    class Meta:
+        model = User
+        fields = ['first_name', 'middle_name', 'last_name', 'username']
+
+
 class UserProfileSerializer(UserPhoneValidationMixin, PhoneVerifiedMixin,
                             serializers.ModelSerializer):
     email_verified = serializers.SerializerMethodField()
