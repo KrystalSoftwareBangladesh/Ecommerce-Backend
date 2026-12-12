@@ -111,6 +111,7 @@ LOCAL_APPS = [
     'cms_api',
     'system_builder_api',
     'product_question_api',
+    'sms_api',
 ]
 INSTALLED_APPS = BUILD_IN_APPS + THIRD_PARTY_APPS + LOCAL_APPS
 
@@ -452,6 +453,10 @@ CELERY_BEAT_SCHEDULE = {
         "task": "email_api.tasks.recover_stale_email_logs_task",
         "schedule": 10 * 60,
     },
+    "recover-stale-sms-logs": {
+        "task": "sms_api.tasks.recover_stale_sms_logs_task",
+        "schedule": 10 * 60,
+    },
     "cms-publish-scheduled": {
         "task": "cms_api.tasks.run_scheduled_publishing_task",
         "schedule": 5 * 60,
@@ -476,3 +481,20 @@ EMAIL_USE_TLS = SMTP_USE_TLS_SETTINGS
 DEFAULT_FROM_EMAIL = EMAIL_FROM_SETTINGS
 EMAIL_TIMEOUT = 30
 PASSWORD_RESET_TIMEOUT = 3600  # 1 hour, in seconds
+
+# SMS (sms_api). Optional in env.py: a deployment without these
+# settings logs messages ("console") instead of sending them.
+SMS_PROVIDER = getattr(env, "SMS_PROVIDER_SETTINGS", "console")
+SONGBIRD_SMS_BASE_URL = getattr(
+    env,
+    "SONGBIRD_SMS_BASE_URL_SETTINGS",
+    "http://sms.songbirdtelecom.com:8746",
+)
+SONGBIRD_SMS_API_KEY = getattr(env, "SONGBIRD_SMS_API_KEY_SETTINGS", "")
+SONGBIRD_SMS_SECRET_KEY = getattr(
+    env, "SONGBIRD_SMS_SECRET_KEY_SETTINGS", ""
+)
+SONGBIRD_SMS_CALLER_ID = getattr(
+    env, "SONGBIRD_SMS_CALLER_ID_SETTINGS", ""
+)
+SMS_TIMEOUT = 15  # seconds

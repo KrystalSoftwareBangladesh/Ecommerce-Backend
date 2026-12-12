@@ -937,3 +937,82 @@ class CustomerProfilePermissionTestCase(TestCase):
             self.client.get(self.url).status_code,
             status.HTTP_401_UNAUTHORIZED,
         )
+
+
+class CustomerDuplicateFilterTestCase(TestCase):
+    """`duplicate_phone` / `duplicate_email` on GET /api/v1/customers/."""
+
+    url = "/api/v1/customers/"
+
+    def setUp(self):
+        self.client = APIClient()
+        self.owner = User.objects.create_superuser(
+            username="dup-owner@example.com",
+            email="dup-owner@example.com",
+            password="TestPass123!",
+        )
+        self.client.force_authenticate(user=self.owner)
+
+    def _profile(self, suffix, *, phone=None, email=None):
+        email = email or f"dup-{suffix}@example.com"
+        user = User.objects.create_user(
+            username=email, email=email, password="TestPass123!",
+        )
+        return CustomerProfile.objects.create(user=user, phone=phone)
+
+    def test_duplicate_phone_true_returns_only_shared_numbers(self):
+        shared = self._profile("a", phone="01711000010")
+        shared2 = self._profile("b", phone="01711000010")
+        unique = self._profile("c", phone="01711000011")
+
+        resp = self.client.get(f"{self.url}?duplicate_phone=true")
+
+        ids = {row["id"] for row in resp.data["results"]}
+        self.assertEqual(ids, {shared.id, shared2.id})
+        self.assertNotIn(unique.id, ids)
+
+    def test_duplicate_phone_false_excludes_shared_but_keeps_blank(self):
+        shared = self._profile("d", phone="01711000012")
+        self._profile("e", phone="01711000012")
+        unique = self._profile("f", phone="01711000013")
+        blank = self._profile("g", phone=None)
+
+        resp = self.client.get(f"{self.url}?duplicate_phone=false")
+
+        ids = {row["id"] for row in resp.data["results"]}
+        self.assertNotIn(shared.id, ids)
+        self.assertIn(unique.id, ids)
+        self.assertIn(blank.id, ids)
+
+    def test_blank_phones_are_not_duplicates_of_each_other(self):
+        first_blank = self._profile("h", phone=None)
+        second_blank = self._profile("i", phone="")
+
+        resp = self.client.get(f"{self.url}?duplicate_phone=true")
+
+        ids = {row["id"] for row in resp.data["results"]}
+        self.assertNotIn(first_blank.id, ids)
+        self.assertNotIn(second_blank.id, ids)
+
+    def test_duplicate_email_true_is_empty_when_emails_are_unique(self):
+        # `User` already enforces case-insensitive email uniqueness
+        # (`unique_user_email_ci`), so two profiles can never legitimately
+        # share an email through this API. This filter exists for legacy
+        # data that predates that constraint; here it should simply find
+        # nothing rather than error.
+        self._profile("j", email="unique-one@example.com")
+        self._profile("k", email="unique-two@example.com")
+
+        resp = self.client.get(f"{self.url}?duplicate_email=true")
+
+        self.assertEqual(resp.data["results"], [])
+
+    def test_duplicate_email_false_returns_everyone_when_unique(self):
+        first = self._profile("l", email="unique-three@example.com")
+        second = self._profile("m", email="unique-four@example.com")
+
+        resp = self.client.get(f"{self.url}?duplicate_email=false")
+
+        ids = {row["id"] for row in resp.data["results"]}
+        self.assertIn(first.id, ids)
+        self.assertIn(second.id, ids)

@@ -48,6 +48,13 @@ Its storefront endpoints are served by `ProductViewSet`
 manage questions at `/api/v1/product-questions/`. Asking as a guest creates
 a password-less customer account through `customer_api.CustomerProfile`.
 
+`sms_api` (issue #632) sends SMS through a provider adapter
+(`sms_api/providers/`) chosen by `SMS_PROVIDER`: `console` (logs only, the
+default and the test setting) or `songbird` (Songbird Telecom SMSServer,
+outbound HTTP with `requests`). Every SMS is an `SmsLog` row sent by the
+Celery worker after commit, like email. Other apps will send through
+`SmsService.queue()`; for now only the staff test send uses it.
+
 `system_builder_api` (issue #604) is a thin configuration/navigation layer
 on top of the existing catalog: `Builder` → `BuilderStep` →
 `BuilderStepCategory` (a step maps to one or more existing `category_api`
@@ -259,6 +266,9 @@ Full specification: [api-request-logging-plan.md](api-request-logging-plan.md).
   [deployment.md](deployment.md).
 - **Email**: SMTP backend; every email is an `EmailLog` row sent by the
   worker after commit.
+- **SMS**: same pattern — `sms_api.tasks.send_sms_task` sends one
+  `SmsLog`, and `sms_api.tasks.recover_stale_sms_logs_task` (every 10 min)
+  recovers stuck logs.
 - No cache backend and no Django signal handlers. Adding either is an
   architectural change — ask first.
 

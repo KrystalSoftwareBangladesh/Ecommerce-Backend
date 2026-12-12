@@ -292,6 +292,20 @@ Ecommerce-Backend/
 │   ├── admin.py
 │   └── tests.py
 │
+├── sms_api/                          # SMS gateway and log (issue#632)
+│   ├── models/sms_log.py              # SmsLog (+ send_test_sms, check_sms_delivery)
+│   ├── providers/                     # get_provider(); base.py, console.py,
+│   │                                 # songbird.py (Songbird Telecom adapter)
+│   ├── services/sms.py                # SmsService.queue/send, check_delivery,
+│   │                                 # stale-log recovery
+│   ├── serializers/sms_log.py
+│   ├── views/v1/sms_log.py            # /api/v1/sms-logs/ (+ send-test, check-status)
+│   ├── urls/{__init__.py,v1.py}
+│   ├── constants.py                   # SmsStatus, SmsType
+│   ├── tasks.py                       # Celery send + stale-log recovery
+│   ├── admin.py                       # read-only log
+│   └── tests.py
+│
 ├── review_api/
 │   ├── models/review.py
 │   ├── serializers/review.py
