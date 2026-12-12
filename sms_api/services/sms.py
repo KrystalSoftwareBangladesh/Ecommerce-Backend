@@ -163,6 +163,16 @@ def check_delivery(sms_log):
     return sms_log
 
 
+def sms_sender_label():
+    """
+    The store address shown at the start of an SMS: `FRONTEND_BASE_URL`
+    (env.py), as in the signup email. Falls back to `PROJECT_NAME` when it
+    is blank.
+    """
+    base_url = (getattr(settings, "FRONTEND_BASE_URL", "") or "").strip()
+    return base_url.rstrip("/") or settings.PROJECT_NAME
+
+
 def dispatch_send_task(sms_log_id, raise_errors=True):
     """
     Hand an SMS to Celery. If the broker is unreachable the log stays

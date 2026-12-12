@@ -5,6 +5,7 @@ from .sms import (
     check_delivery,
     dispatch_send_task,
     recover_stale_sms_logs,
+    sms_sender_label,
 )
 
 
@@ -14,4 +15,5 @@ __all__ = [
     "check_delivery",
     "dispatch_send_task",
     "recover_stale_sms_logs",
+    "sms_sender_label",
 ]

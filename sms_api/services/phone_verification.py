@@ -6,7 +6,6 @@ normal SMS gateway (``SmsService``); only a keyed hash of it is stored.
 import secrets
 from datetime import timedelta
 
-from django.conf import settings
 from django.db import transaction
 from django.utils import timezone
 from django.utils.crypto import constant_time_compare, salted_hmac
@@ -14,7 +13,7 @@ from rest_framework.exceptions import Throttled, ValidationError
 
 from sms_api.constants import SmsType
 from sms_api.models import PhoneVerification
-from sms_api.services.sms import SmsService
+from sms_api.services.sms import SmsService, sms_sender_label
 
 CODE_LENGTH = 6
 CODE_EXPIRY_MINUTES = 10
@@ -76,12 +75,12 @@ def request_code(user):
         sms_type=SmsType.PHONE_VERIFICATION,
         recipient=phone,
         message=(
-            f"{settings.PROJECT_NAME}: your verification code is {code}. "
+            f"{sms_sender_label()}: your verification code is {code}. "
             f"It expires in {CODE_EXPIRY_MINUTES} minutes."
         ),
         # The code is a secret: staff reading the SMS log never see it.
         redacted_message=(
-            f"{settings.PROJECT_NAME}: your verification code is "
+            f"{sms_sender_label()}: your verification code is "
             f"{'*' * CODE_LENGTH}. It expires in {CODE_EXPIRY_MINUTES} "
             "minutes."
         ),
