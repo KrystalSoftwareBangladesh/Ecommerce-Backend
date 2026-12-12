@@ -1484,8 +1484,40 @@ and a staff test send; login codes and order messages will use the same
   SMS to the given phone (default text: "Test message from
   <PROJECT_NAME>."). `GET /api/v1/sms-logs/` and `/{id}/` need
   `view_smslog`. There is no create, update or delete.
-- The message is stored as sent. A future type that carries a secret (a
-  login code) must store a redacted copy.
+- The message is stored as sent. A type that carries a secret (a
+  verification code) passes a `redacted_message` to `SmsService.queue`:
+  the real text is only used to send, the API (`/api/v1/sms-logs/`) shows
+  the redacted copy from the start, and once the log is `SENT` or `FAILED`
+  the stored message is replaced by it (a 10-minute sweep covers a log that
+  ended without the send task).
+
+### Phone verification
+
+Issue #681. A user verifies the phone on their account (`User.phone`) with
+a code sent by SMS, like email verification.
+
+- `POST /api/v1/auth/phone-verification/request/` (signed in) sends a
+  6-digit code to the user's phone; `POST .../confirm/` with `{code}`
+  verifies it; `GET .../status/` returns `{phone, phone_verified}`.
+- Only on request: nothing is sent at signup, because each SMS costs credit.
+- One `PhoneVerification` per code (`sms_api`): user, the phone it was sent
+  to, a keyed hash of the code (never the code), expiry, wrong-attempt
+  count and `verified_at`. Nothing is added to `User`: a phone is verified
+  when a verified record exists for the user's *current* `User.phone`, so
+  changing the phone makes it unverified again (changing it back finds the
+  earlier record).
+- The code is valid 10 minutes; 5 wrong attempts lock it and a new code is
+  needed; a new code can be requested after 2 minutes and at most 5 per
+  hour; a new code replaces the previous one. A phone that is already
+  verified cannot request a code. The endpoints are also throttled per user.
+- The code is a secret: the SMS log shows a redacted copy (see
+  [SMS](#sms)), never the code.
+- `phone_verified` is returned by `/api/v1/users/me/`, the user list and
+  detail, and the customer detail (for `User.phone`, not the profile's own
+  phone), so the storefront and admin can show a badge.
+- Verification gates nothing (login, checkout, orders), like email today.
+  Phone login and verifying address phones or `CustomerProfile.phone` are
+  out of scope.
 
 ---
 

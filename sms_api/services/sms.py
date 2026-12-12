@@ -43,8 +43,16 @@ class SmsService:
         related_user=None,
         created_by=None,
         metadata=None,
+        redacted_message=None,
     ):
-        """Create an SmsLog and send it through Celery after commit."""
+        """
+        Create an SmsLog and send it through Celery after commit.
+
+        A message that carries a secret (a verification code) passes a
+        ``redacted_message``: the real text is only used to send, the API
+        shows the redacted copy, and once the log is SENT or FAILED the
+        stored message is replaced by it (``redact_finished_message``).
+        """
         phone = normalize_phone(recipient)
         if not is_valid_phone(phone):
             raise ValidationError({"phone": [INVALID_PHONE_MESSAGE]})
@@ -60,7 +68,11 @@ class SmsService:
             provider=settings.SMS_PROVIDER,
             related_user=related_user,
             created_by=created_by,
-            metadata=metadata or {},
+            metadata={
+                **(metadata or {}),
+                **({"redacted_message": redacted_message}
+                   if redacted_message else {}),
+            },
         )
         transaction.on_commit(lambda: dispatch_send_task(sms_log.id))
         return sms_log
@@ -101,6 +113,7 @@ class SmsService:
             sms_log.error_message = ""
             update_fields += ["status", "sent_at", "error_message"]
             sms_log.save(update_fields=update_fields)
+            redact_finished_message(sms_log)
             return sms_log
 
         sms_log.save(update_fields=update_fields)
@@ -109,6 +122,14 @@ class SmsService:
             f"{result.status_text}".strip(),
             retryable=result.retryable,
         )
+
+
+def redact_finished_message(sms_log):
+    """Replace a secret message by its redacted copy once it is final."""
+    redacted = sms_log.metadata.get("redacted_message")
+    if redacted and sms_log.message != redacted:
+        sms_log.message = redacted
+        sms_log.save(update_fields=["message", "updated_at"])
 
 
 def check_delivery(sms_log):
@@ -236,5 +257,13 @@ def recover_stale_sms_logs(
             sms_log.save(update_fields=["metadata", "updated_at"])
         dispatch_send_task(log_id, raise_errors=False)
         redispatched += 1
+
+    # Safety net: a log that ended without going through the send task
+    # (a stale one failed above) still holds its secret message.
+    for sms_log in SmsLog.objects.filter(
+        status__in=[SmsStatus.SENT, SmsStatus.FAILED],
+        metadata__has_key="redacted_message",
+    ).order_by("id")[:batch_size]:
+        redact_finished_message(sms_log)
 
     return {"redispatched": redispatched, "failed": failed}

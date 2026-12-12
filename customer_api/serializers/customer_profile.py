@@ -1,5 +1,6 @@
 from django.contrib.auth import get_user_model
 
+from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
 
 import uuid
@@ -7,6 +8,7 @@ import uuid
 from EcommerceBackend.core.serializers.fields import PhoneField
 
 from customer_api.models import CustomerProfile
+from sms_api.services.phone_verification import is_phone_verified
 
 User = get_user_model()
 
@@ -124,12 +126,19 @@ class CustomerProfileDetailSerializer(serializers.ModelSerializer):
     last_name = serializers.CharField(source="user.last_name", read_only=True)
     role = serializers.CharField(source="user.role", read_only=True)
     phone = serializers.CharField(source="account_phone", read_only=True)
+    phone_verified = serializers.SerializerMethodField()
+
+    @extend_schema_field(serializers.BooleanField())
+    def get_phone_verified(self, obj):
+        # Verification belongs to User.phone, not the profile's own phone.
+        return is_phone_verified(obj.user)
 
     class Meta:
         model = CustomerProfile
         fields = [
             "id", "full_name", "email", "first_name", "middle_name",
-            "last_name", "phone", "role", "facebook_profile_url",
+            "last_name", "phone", "phone_verified", "role",
+            "facebook_profile_url",
             "customer_type", "notes", "is_active", "created_at",
             "updated_at",
         ]
