@@ -594,6 +594,19 @@ with no signups and grouped by `created_at` date. Soft-deleted
 or ordering, since `days` already defines the window — mirroring
 `GET /api/v1/sales/reports/performance/`.
 
+### Self-service account update
+
+`PATCH`/`PUT /api/v1/users/me/` (issue #694) lets a signed-in user change
+only their `first_name`, `middle_name`, `last_name` and `username`
+(`UserSelfUpdateSerializer`). Any other field sent (`email`, `phone`,
+`role`, `groups`, ...) is ignored, not rejected, so a client sending the
+whole profile keeps working; the response is still the full profile. Email
+and phone are changed by staff (`change_user_email`, `change_customerprofile`);
+role and groups only through the staff user endpoints. Before #694 this
+endpoint used the full profile serializer, so any signed-in user could
+change their own email, phone and role and assign themselves any group,
+and so its permissions.
+
 ### Customer profile access
 
 `/api/v1/customers/` (issue #652) uses Django model permissions for staff,
@@ -617,8 +630,9 @@ What an update may change (issue #654):
   corrected by a superuser in the Django admin.
 - **Staff** (`change_customerprofile`) can change the name, phone, Facebook
   URL and the staff `notes`.
-- **A customer editing their own profile** can change only their name, phone
-  and Facebook URL.
+- **A customer editing their own profile** can change only their name and
+  Facebook URL. Not the phone (issue #694): the storefront does not let a
+  customer change their email or phone, staff do.
 
 Fields the editor may not change are ignored (not rejected), so a client
 sending the whole profile keeps working.
