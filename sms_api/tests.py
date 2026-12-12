@@ -649,3 +649,34 @@ class PhoneVerificationHistoryTest(TestCase):
         self.client.force_authenticate(user=owner)
         resp = self.client.get(f"/api/v1/customers/{profile.id}/")
         self.assertEqual(resp.data["user_id"], self.user.id)
+
+
+class PhoneVerificationDjangoAdminTest(TestCase):
+    """Django admin shows the history read-only and never the hash."""
+
+    def setUp(self):
+        from sms_api.models import PhoneVerification
+        self.admin_user = User.objects.create_superuser(
+            username="dj-admin", email="dj-admin@example.com",
+            password="TestPass123!")
+        user = User.objects.create_user(
+            username="dj-user", email="dj-user@example.com",
+            password="TestPass123!", phone="+8801711000009")
+        self.record = PhoneVerification.objects.create(
+            user=user, phone=user.phone, code_hash="secret-hash",
+            expires_at=timezone.now() + timedelta(minutes=10))
+        self.client.force_login(self.admin_user)
+
+    def test_list_and_detail_hide_the_hash_and_are_read_only(self):
+        base = "/admin/sms_api/phoneverification/"
+        listing = self.client.get(base)
+        self.assertEqual(listing.status_code, 200)
+        self.assertContains(listing, "+8801711000009")
+        self.assertNotContains(listing, "secret-hash")
+        detail = self.client.get(f"{base}{self.record.id}/change/")
+        self.assertEqual(detail.status_code, 200)
+        self.assertNotContains(detail, "secret-hash")
+        self.assertEqual(self.client.get(f"{base}add/").status_code, 403)
+        self.assertEqual(
+            self.client.post(f"{base}{self.record.id}/delete/").status_code,
+            403)
