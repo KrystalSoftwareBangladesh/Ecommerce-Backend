@@ -1016,3 +1016,101 @@ class CustomerDuplicateFilterTestCase(TestCase):
         ids = {row["id"] for row in resp.data["results"]}
         self.assertIn(first.id, ids)
         self.assertIn(second.id, ids)
+
+
+class MigrateProfilePhoneToUserTestCase(TestCase):
+    """`migrate_profile_phone_to_user` (issue #671)."""
+
+    def _customer(self, name, profile_phone, user_phone=None):
+        user = User.objects.create_user(
+            email=f"{name}@example.com", username=name,
+            password="SecurePassword123!", phone=user_phone)
+        profile = CustomerProfile.objects.create(
+            user=user, phone=profile_phone, customer_type="WEBSITE")
+        return user, profile
+
+    def _run(self, *args):
+        from io import StringIO
+
+        from django.core.management import call_command
+        out = StringIO()
+        call_command("migrate_profile_phone_to_user", *args, stdout=out)
+        return out.getvalue()
+
+    def test_to_user_phone_converts_common_forms(self):
+        from customer_api.services.profile_phone_migration import (
+            to_user_phone,
+        )
+        for raw in ("01712345678", "+8801712345678", "8801712345678",
+                    "+88 01712-345 678", "017 1234 5678"):
+            with self.subTest(raw=raw):
+                self.assertEqual(to_user_phone(raw), "+8801712345678")
+        for raw in ("", None, "12345", "+91 9876543210", "abc",
+                    "0171234567890"):
+            with self.subTest(raw=raw):
+                self.assertIsNone(to_user_phone(raw))
+
+    def test_fills_the_user_and_keeps_the_profile_phone(self):
+        user, profile = self._customer("amina", "01712345678")
+        self._run()
+        user.refresh_from_db()
+        profile.refresh_from_db()
+        self.assertEqual(user.phone, "+8801712345678")
+        self.assertEqual(profile.phone, "01712345678")
+
+    def test_dry_run_writes_nothing(self):
+        user, _ = self._customer("amina", "01712345678")
+        out = self._run("--dry-run")
+        user.refresh_from_db()
+        self.assertIsNone(user.phone)
+        self.assertIn("Dry run: 1 user(s)", out)
+
+    def test_never_overwrites_and_is_safe_to_run_again(self):
+        user, _ = self._customer(
+            "kept", "01712345678", user_phone="+8801722222222")
+        same, _ = self._customer(
+            "same", "01733333333", user_phone="+8801733333333")
+        self._run()
+        self._run()
+        user.refresh_from_db()
+        same.refresh_from_db()
+        self.assertEqual(user.phone, "+8801722222222")
+        self.assertEqual(same.phone, "+8801733333333")
+
+    def test_skips_invalid_taken_and_twice_claimed(self):
+        bad, _ = self._customer("bad", "12345")
+        _, _ = self._customer("owner", "01800000000",
+                              user_phone="+8801711111111")
+        taken, _ = self._customer("taken", "01711111111")
+        one, _ = self._customer("one", "01755555555")
+        two, _ = self._customer("two", "+8801755555555")
+        fine, _ = self._customer("fine", "01766666666")
+        self._run()
+        for user in (bad, taken, one, two, fine):
+            user.refresh_from_db()
+        self.assertIsNone(bad.phone)
+        self.assertIsNone(taken.phone)
+        self.assertIsNone(one.phone)
+        self.assertIsNone(two.phone)
+        self.assertEqual(fine.phone, "+8801766666666")
+
+    def test_blank_profile_phone_is_ignored(self):
+        user, _ = self._customer("blank", "")
+        out = self._run()
+        user.refresh_from_db()
+        self.assertIsNone(user.phone)
+        self.assertIn("Profiles with a phone: 0", out)
+
+    def test_report_lists_the_skipped_rows(self):
+        import csv
+        import tempfile
+
+        self._customer("bad", "12345")
+        self._customer("fine", "01766666666")
+        with tempfile.TemporaryDirectory() as folder:
+            path = f"{folder}/report.csv"
+            self._run("--dry-run", "--report", path)
+            with open(path, newline="") as handle:
+                rows = list(csv.DictReader(handle))
+        self.assertEqual([r["status"] for r in rows], ["invalid"])
+        self.assertEqual(rows[0]["email"], "bad@example.com")

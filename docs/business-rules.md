@@ -562,6 +562,18 @@ replace `CustomerProfile.phone` and later serve as a login credential.
   `CustomerProfile.phone` until that field is migrated.
 - **Not yet:** login by phone, one-time codes, and keeping the two phone
   fields in sync when a customer edits their profile.
+- **Copying existing phones (issue #671).**
+  `python manage.py migrate_profile_phone_to_user --dry-run` reports, and
+  without `--dry-run` copies, each `CustomerProfile.phone` onto its user in
+  the stored form (`01712345678` and `+88 01712-345678` both become
+  `+8801712345678`). It only fills a user with no phone, never overwrites,
+  never touches `CustomerProfile.phone`, and is safe to run again. Rows it
+  cannot copy are skipped and listed by `--report file.csv`: a phone that
+  does not convert (`invalid`), a user who already has another phone
+  (`user_has_other_phone`), a number another user already has
+  (`taken_by_other_user`) and a number several profiles claim
+  (`claimed_by_several_profiles`, left for a person to decide). Resolve the
+  skipped rows, run it again, and only then remove `CustomerProfile.phone`.
 
 ### Customer signup report
 
