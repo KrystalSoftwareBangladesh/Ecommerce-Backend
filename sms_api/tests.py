@@ -131,6 +131,18 @@ class SongbirdProviderTest(TestCase):
         post.assert_not_called()
         self.assertIn("SONGBIRD_SMS_API_KEY_SETTINGS", str(ctx.exception))
 
+    @override_settings(SONGBIRD_SMS_BASE_URL="")
+    def test_a_blank_gateway_url_is_refused_not_defaulted(self):
+        """The address comes only from env.py; there is no code default."""
+        with mock.patch(POST) as post:
+            with self.assertRaises(SmsDeliveryError) as ctx:
+                SongbirdSmsProvider().send(to="01521000000", message="hi")
+            with self.assertRaises(SmsDeliveryError):
+                SongbirdSmsProvider().get_status("123")
+        post.assert_not_called()
+        self.assertIn("SONGBIRD_SMS_BASE_URL_SETTINGS", str(ctx.exception))
+        self.assertFalse(ctx.exception.retryable)
+
 
 class SendTaskTest(TestCase):
     def test_console_send_marks_the_log_sent(self):

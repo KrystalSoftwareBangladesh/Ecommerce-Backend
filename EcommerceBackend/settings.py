@@ -497,11 +497,8 @@ USER_PHONE_MESSAGE = getattr(
 )
 
 SMS_PROVIDER = getattr(env, "SMS_PROVIDER_SETTINGS", "console")
-SONGBIRD_SMS_BASE_URL = getattr(
-    env,
-    "SONGBIRD_SMS_BASE_URL_SETTINGS",
-    "http://sms.songbirdtelecom.com:8746",
-)
+# The gateway address has no default in code: it comes from env.py.
+SONGBIRD_SMS_BASE_URL = getattr(env, "SONGBIRD_SMS_BASE_URL_SETTINGS", "")
 SONGBIRD_SMS_API_KEY = getattr(env, "SONGBIRD_SMS_API_KEY_SETTINGS", "")
 SONGBIRD_SMS_SECRET_KEY = getattr(
     env, "SONGBIRD_SMS_SECRET_KEY_SETTINGS", ""

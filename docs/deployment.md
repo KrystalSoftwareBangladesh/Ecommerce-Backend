@@ -148,7 +148,7 @@ deployment logs SMS instead of sending them:
 |---|---|
 | `USER_PHONE_PATTERN_SETTINGS`, `USER_PHONE_MESSAGE_SETTINGS` | Optional. The stored form of `User.phone` (regex and its error message); defaults to `+88` and 11 digits. |
 | `SMS_PROVIDER_SETTINGS` | `console` (default, logs only) or `songbird` |
-| `SONGBIRD_SMS_BASE_URL_SETTINGS` | Defaults to `http://sms.songbirdtelecom.com:8746` |
+| `SONGBIRD_SMS_BASE_URL_SETTINGS` | Required with `songbird`; no default in code (`.env.example` has the provider's address). Sending is refused with a "not configured" error while it is blank. |
 | `SONGBIRD_SMS_API_KEY_SETTINGS`, `SONGBIRD_SMS_SECRET_KEY_SETTINGS` | From the provider's interconnection mail. Never commit them. |
 | `SONGBIRD_SMS_CALLER_ID_SETTINGS` | The sender ID shown on the handset (operator-approved mask, or a number) |
 
