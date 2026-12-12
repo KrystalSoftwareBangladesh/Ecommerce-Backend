@@ -122,14 +122,16 @@ class CustomerProfileDetailSerializer(serializers.ModelSerializer):
     middle_name = serializers.CharField(
         source="user.middle_name", read_only=True)
     last_name = serializers.CharField(source="user.last_name", read_only=True)
+    role = serializers.CharField(source="user.role", read_only=True)
     phone = serializers.CharField(source="account_phone", read_only=True)
 
     class Meta:
         model = CustomerProfile
         fields = [
             "id", "full_name", "email", "first_name", "middle_name",
-            "last_name", "phone", "facebook_profile_url", "customer_type",
-            "notes", "is_active", "created_at", "updated_at",
+            "last_name", "phone", "role", "facebook_profile_url",
+            "customer_type", "notes", "is_active", "created_at",
+            "updated_at",
         ]
 
 

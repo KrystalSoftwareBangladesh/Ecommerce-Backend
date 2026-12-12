@@ -42,6 +42,9 @@ class CustomerProfile(models.Model):
                    models.Index(fields=["created_at"])]
         ordering = ["-created_at"]
         verbose_name = 'Customer Profile'
+        permissions = [
+            ("convert_customer_to_staff", "Can convert a customer to staff"),
+        ]
         verbose_name_plural = 'Customer Profiles'
 
     def __str__(self):
