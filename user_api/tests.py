@@ -376,3 +376,67 @@ class UserRoleFilterAPITestCase(TestCase):
 
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.assertEqual(response.data['results'], [])
+
+
+class UserDuplicateEmailFilterAPITestCase(TestCase):
+    """Test cases for GET /api/v1/users/?duplicate_email={bool}."""
+
+    url = '/api/v1/users/'
+
+    def setUp(self):
+        self.client = APIClient()
+        self.admin = User.objects.create_user(
+            email='dup-admin@example.com',
+            username='dup-admin',
+            password='SecurePassword123!',
+            is_superuser=True,
+            is_staff=True,
+        )
+        self.client.force_authenticate(user=self.admin)
+
+    def _staff(self, username, *, email=None):
+        return User.objects.create_user(
+            email=email or f'{username}@example.com',
+            username=username,
+            password='SecurePassword123!',
+            role='STAFF',
+            is_staff=True,
+        )
+
+    def test_duplicate_email_true_is_empty_when_emails_are_unique(self):
+        # `User` already enforces case-insensitive email uniqueness
+        # (`unique_user_email_ci`), so two users can never legitimately
+        # share an email through this API. This filter exists for legacy
+        # data that predates that constraint; here it should simply find
+        # nothing rather than error.
+        self._staff('dup-staff-a', email='unique-staff-one@example.com')
+        self._staff('dup-staff-b', email='unique-staff-two@example.com')
+
+        response = self.client.get(f'{self.url}?duplicate_email=true')
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data['results'], [])
+
+    def test_duplicate_email_false_returns_everyone_when_unique(self):
+        first = self._staff(
+            'dup-staff-c', email='unique-staff-three@example.com')
+        second = self._staff(
+            'dup-staff-d', email='unique-staff-four@example.com')
+
+        response = self.client.get(f'{self.url}?duplicate_email=false')
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        ids = {row['id'] for row in response.data['results']}
+        self.assertIn(first.id, ids)
+        self.assertIn(second.id, ids)
+
+    def test_blank_email_is_not_a_duplicate_and_is_kept_in_false_results(self):
+        blank = self._staff('dup-staff-e', email='')
+
+        response = self.client.get(f'{self.url}?duplicate_email=true')
+        ids = {row['id'] for row in response.data['results']}
+        self.assertNotIn(blank.id, ids)
+
+        response = self.client.get(f'{self.url}?duplicate_email=false')
+        ids = {row['id'] for row in response.data['results']}
+        self.assertIn(blank.id, ids)
