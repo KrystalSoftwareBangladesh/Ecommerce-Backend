@@ -14,13 +14,27 @@ class CustomerFilter(django_filters.FilterSet):
     duplicate_email = django_filters.BooleanFilter(
         method="filter_duplicate_email",
     )
+    has_phone = django_filters.BooleanFilter(
+        method="filter_has_phone",
+        help_text=(
+            "true: the customer's user account has a phone; false: it has "
+            "none. Reads User.phone only, never CustomerProfile.phone."),
+    )
 
     class Meta:
         model = CustomerProfile
         fields = [
             "customer_type", "is_active", "sms_marketing_opt_out",
-            "duplicate_phone", "duplicate_email",
+            "duplicate_phone", "duplicate_email", "has_phone",
         ]
+
+    def filter_has_phone(self, queryset, name, value):
+        if value is None:
+            return queryset
+        # User.phone is stored as NULL when blank; "" is covered too.
+        no_phone = Q(user__phone__isnull=True) | Q(user__phone="")
+        return queryset.exclude(no_phone) if value else queryset.filter(
+            no_phone)
 
     def filter_duplicate_phone(self, queryset, name, value):
         if value is None:
