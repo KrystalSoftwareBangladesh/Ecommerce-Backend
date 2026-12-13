@@ -1803,6 +1803,26 @@ Protected endpoints require authentication.
 
 Existing permission patterns should be reused.
 
+### Customers overview
+
+Issue #733. `GET /api/v1/customers/reports/overview/` feeds the summary
+cards on `/admin/customers` and needs `customer_api.view_customerprofile`
+and `sale_api.view_sale` (it reveals order counts). It covers the active
+customer profiles (`is_active`), every channel, and does not follow the
+list's filters.
+
+- **Total** and **new** in the last 7 and 30 days, by creation time.
+- **Ordering customers**: at least one *qualifying* order, an active order
+  in any status except `CANCELLED` and `RETURNED` (the same definition as
+  the product-review rule). **Conversion rate** = ordering / total.
+- **Repeat customers**: two or more qualifying orders. **Repeat rate** =
+  repeat / *ordering* customers, not / all customers.
+- **Reachable**: a valid phone (`User.phone`, the shared phone rule, as in
+  the list's `phone_valid` filter) **or** a valid email (`name@domain.tld`
+  shape). The valid-phone and valid-email counts and rates are returned too.
+- Rates are percentages with one decimal, out of all customers unless noted,
+  and `null` when there is nothing to divide by.
+
 ### Converting a customer to staff
 
 Issue #677. Customers, staff and owners share `User`; the role is
