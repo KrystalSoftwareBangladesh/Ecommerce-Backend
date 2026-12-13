@@ -570,6 +570,16 @@ replace `CustomerProfile.phone` and later serve as a login credential.
   `duplicate_phone` filter compare, and what the staff-order "customer
   needs a phone" check accepts. Writing `CustomerProfile.phone` through
   `/api/v1/customers/` is unchanged and does not update `User.phone`.
+- **Duplicate phones on the users list (issue #700).**
+  `GET /api/v1/users/?duplicate_phone=true|false`, like `duplicate_email`
+  and the customers list filters. `User.phone` is unique in the database, so
+  it alone can never be duplicated: the filter uses the same effective phone
+  as the customer list (`User.phone`, else `CustomerProfile.phone`), counted
+  over every account (staff, owners and customers) even though the list
+  shows only staff and owners. `true` is the accounts that share a phone;
+  `false` is everything else, including accounts with no phone. Numbers are
+  compared exactly as stored, so one number in two formats is not matched.
+  The list still shows `User.phone` only.
 - **Copying existing phones (issue #671).**
   `python manage.py migrate_profile_phone_to_user --dry-run` reports, and
   without `--dry-run` copies, each `CustomerProfile.phone` onto its user in

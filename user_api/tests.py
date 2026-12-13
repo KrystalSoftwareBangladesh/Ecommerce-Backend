@@ -831,3 +831,84 @@ class LoginCredentialTest(TestCase):
             self.user)
         self.assertIsNone(
             authenticate(username="01711000001", password="bad"))
+
+
+class UserDuplicatePhoneFilterTest(TestCase):
+    """`duplicate_phone` on the users list (issue #700)."""
+
+    URL = "/api/v1/users/"
+
+    def _user(self, name, phone=None, profile_phone=None, role="STAFF"):
+        user = User(username=name, email=f"{name}@example.com",
+                    phone=phone, role=role)
+        user.set_unusable_password()
+        user.save()
+        if profile_phone is not None or role == "CUSTOMER":
+            CustomerProfile.objects.create(
+                user=user, phone=profile_phone, customer_type="WEBSITE")
+        return user
+
+    def setUp(self):
+        # a (staff) and b (customer, number only on the profile) share one.
+        self.a = self._user("dup-a", phone="+8801711000100")
+        self.b = self._user("dup-b", profile_phone="+8801711000100",
+                            role="CUSTOMER")
+        # c and d are customers sharing a number only on their profiles.
+        self.c = self._user("dup-c", profile_phone="+8801711000200",
+                            role="CUSTOMER")
+        self.d = self._user("dup-d", profile_phone="+8801711000200",
+                            role="CUSTOMER")
+        # e has its own User.phone, so its profile phone is not its phone.
+        self.e = self._user("dup-e", phone="+8801711000300",
+                            profile_phone="+8801711000200", role="CUSTOMER")
+        self.unique = self._user("uniq", phone="+8801711000400")
+        self.no_phone = self._user("nophone")
+        self.blank_profile = self._user("blank", profile_phone="",
+                                        role="CUSTOMER")
+
+    def _ids(self, value):
+        from user_api.filters import UserFilter
+        qs = UserFilter(
+            {"duplicate_phone": value}, queryset=User.objects.all()).qs
+        return {user.pk for user in qs}
+
+    def test_true_returns_accounts_sharing_their_effective_phone(self):
+        self.assertEqual(
+            self._ids("true"), {self.a.pk, self.b.pk, self.c.pk, self.d.pk})
+
+    def test_false_returns_everything_else_including_no_phone(self):
+        expected = {
+            self.e.pk, self.unique.pk, self.no_phone.pk,
+            self.blank_profile.pk,
+        }
+        self.assertTrue(expected <= self._ids("false"))
+        self.assertFalse(
+            self._ids("false") & {self.a.pk, self.b.pk, self.c.pk,
+                                   self.d.pk})
+
+    def test_true_and_false_partition_all_users(self):
+        everyone = set(User.objects.values_list("pk", flat=True))
+        self.assertEqual(self._ids("true") | self._ids("false"), everyone)
+        self.assertFalse(self._ids("true") & self._ids("false"))
+
+    def test_the_filter_omitted_changes_nothing(self):
+        from user_api.filters import UserFilter
+        qs = UserFilter({}, queryset=User.objects.all()).qs
+        self.assertEqual(qs.count(), User.objects.count())
+
+    def test_users_list_endpoint(self):
+        owner = User.objects.create_superuser(
+            username="dup-owner", email="dup-owner@example.com",
+            password="TestPass123!")
+        client = APIClient()
+        client.force_authenticate(user=owner)
+        resp = client.get(f"{self.URL}?duplicate_phone=true&page_size=100")
+        self.assertEqual(resp.status_code, 200)
+        results = resp.data["results"] if "results" in resp.data \
+            else resp.data["data"]["results"]
+        usernames = {row["username"] for row in results}
+        # The list shows staff and owners only; the duplicates it finds
+        # include a collision with a customer's profile phone.
+        self.assertIn("dup-a", usernames)
+        self.assertNotIn("uniq", usernames)
+        self.assertNotIn("dup-b", usernames)
