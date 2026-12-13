@@ -146,6 +146,7 @@ deployment logs SMS instead of sending them:
 
 | Setting | Meaning |
 |---|---|
+| `USER_PHONE_LOGIN_PREFIX_SETTINGS` | Optional, default `+88`. Completes a local number typed at login (`01712345678`) into the stored form. |
 | `USER_PHONE_PATTERN_SETTINGS`, `USER_PHONE_MESSAGE_SETTINGS` | Optional. The stored form of `User.phone` (regex and its error message); defaults to `+88` and 11 digits. |
 | `SMS_PROVIDER_SETTINGS` | `console` (default, logs only) or `songbird` |
 | `SONGBIRD_SMS_BASE_URL_SETTINGS` | Required with `songbird`; no default in code (`.env.example` has the provider's address). Sending is refused with a "not configured" error while it is blank. |

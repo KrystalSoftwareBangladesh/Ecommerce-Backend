@@ -352,6 +352,7 @@ Ecommerce-Backend/
 │   ├── views/v1/{user.py,auth.py,group.py,permission.py,phone_verification.py}
 │   ├── urls/{__init__.py,v1.py}
 │   ├── backends.py                  # EmailOrUsernameBackend
+│   ├── credentials.py               # find_user_by_credential (login lookup)
 │   ├── phone.py                     # User.phone validation (format, unique)
 │   ├── admin.py
 │   └── tests.py
