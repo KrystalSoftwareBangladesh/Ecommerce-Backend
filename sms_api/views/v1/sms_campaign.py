@@ -59,7 +59,8 @@ class SmsCampaignViewSet(
 
     def get_queryset(self):
         return campaign_service.with_progress(
-            SmsCampaign.objects.prefetch_related("customers"))
+            SmsCampaign.objects.prefetch_related(
+                "customers", "contact_lists"))
 
     def perform_create(self, serializer):
         serializer.save(

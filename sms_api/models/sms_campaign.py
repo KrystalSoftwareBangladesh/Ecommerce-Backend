@@ -41,6 +41,12 @@ class SmsCampaign(TimeStampedModel, UserStampedModel):
         related_name="sms_campaigns",
         help_text="The chosen customers when audience_type is SELECTED.",
     )
+    contact_lists = models.ManyToManyField(
+        "sms_api.SmsContactList",
+        blank=True,
+        related_name="campaigns",
+        help_text="Imported contact lists added to the audience.",
+    )
     status = models.CharField(
         max_length=20,
         choices=CampaignStatus.choices,
@@ -94,6 +100,18 @@ class SmsCampaignRecipient(models.Model):
         related_name="sms_campaign_recipients",
     )
     phone = models.CharField(max_length=30)
+    # Copied at snapshot time, so sent history survives a deleted list or
+    # contact. Only imported contacts have a name here; customers use
+    # their account's name.
+    is_imported = models.BooleanField(default=False)
+    name = models.CharField(max_length=120, blank=True)
+    contact_list = models.ForeignKey(
+        "sms_api.SmsContactList",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="campaign_recipients",
+    )
     status = models.CharField(
         max_length=20,
         choices=RecipientStatus.choices,

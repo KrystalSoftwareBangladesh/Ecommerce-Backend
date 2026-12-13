@@ -29,6 +29,8 @@ class CampaignStatus(models.TextChoices):
 class AudienceType(models.TextChoices):
     ALL = "ALL", "All customers"
     SELECTED = "SELECTED", "Selected customers"
+    # No customers: the audience is the imported contact lists only.
+    NONE = "NONE", "No customers (imported lists only)"
 
 
 class RecipientStatus(models.TextChoices):
@@ -44,4 +46,5 @@ class SkipReason(models.TextChoices):
     INACTIVE = "INACTIVE", "Inactive customer"
     NO_PHONE = "NO_PHONE", "No phone number"
     INVALID_PHONE = "INVALID_PHONE", "Invalid phone number"
-    DUPLICATE = "DUPLICATE", "Same number as another customer"
+    DUPLICATE = "DUPLICATE", "Same number as another recipient"
+    DO_NOT_MESSAGE = "DO_NOT_MESSAGE", "On the do-not-message list"

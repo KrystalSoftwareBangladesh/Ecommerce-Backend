@@ -11,7 +11,7 @@ the database (`next_batch_at`, recipient status), it resumes by itself after
 a restart and never sends a number twice.
 """
 import logging
-from collections import Counter
+from collections import Counter, namedtuple
 from datetime import timedelta
 from zoneinfo import ZoneInfo
 
@@ -34,7 +34,13 @@ from sms_api.constants import (
     SmsStatus,
     SmsType,
 )
-from sms_api.models import SmsCampaign, SmsCampaignRecipient, SmsLog
+from sms_api.models import (
+    SmsCampaign,
+    SmsCampaignRecipient,
+    SmsContact,
+    SmsDoNotMessage,
+    SmsLog,
+)
 from sms_api.services import templates
 from sms_api.services.sms import SmsService, dispatch_send_task
 
@@ -72,25 +78,48 @@ def opted_out_phones():
     return phones
 
 
+def do_not_message_phones():
+    """Every number on the do-not-message list (canonical)."""
+    return set(SmsDoNotMessage.objects.values_list("phone", flat=True))
+
+
 # --- audience ---------------------------------------------------------
+
+# One person to message. `user` is None for an imported contact.
+AudienceEntry = namedtuple(
+    "AudienceEntry",
+    ["user", "phone", "first_name", "full_name", "contact_list_id"])
+
 
 def _profiles(campaign):
     profiles = CustomerProfile.objects.select_related("user").order_by("id")
     if campaign.audience_type == AudienceType.SELECTED:
         return profiles.filter(sms_campaigns=campaign)
+    if campaign.audience_type == AudienceType.NONE:
+        return profiles.none()
     return profiles.filter(
         is_active=True, user__is_active=True, user__is_deleted=False)
 
 
+def _split_name(name):
+    """An imported contact's name as (first, full): first word, whole."""
+    full = " ".join((name or "").split())
+    return (full.split(" ")[0] if full else ""), full
+
+
 def iter_audience(campaign, skipped):
     """
-    Yield `(user, phone)` for every customer who may be messaged, one per
-    distinct number (the lowest customer id wins), and count the others in
-    `skipped` (a Counter keyed by `SkipReason`). Everyone chosen by hand is
+    Yield an `AudienceEntry` for everyone who may be messaged, one per
+    distinct number, and count the others in `skipped` (a Counter keyed by
+    `SkipReason`). Customers come first (the lowest customer id wins), then
+    the imported contacts, so a customer always wins over a contact with the
+    same number. A number whose customer opted out, or that is on the
+    do-not-message list, is never included. Everyone chosen by hand is
     accounted for; for "all customers", inactive accounts are simply not
     part of the audience.
     """
     opted_out = opted_out_phones()
+    blocked = do_not_message_phones()
     seen = set()
     for profile in _profiles(campaign).iterator(chunk_size=500):
         user = profile.user
@@ -109,11 +138,43 @@ def iter_audience(campaign, skipped):
         if profile.sms_marketing_opt_out or phone in opted_out:
             skipped[SkipReason.OPTED_OUT] += 1
             continue
+        if phone in blocked:
+            skipped[SkipReason.DO_NOT_MESSAGE] += 1
+            continue
         if phone in seen:
             skipped[SkipReason.DUPLICATE] += 1
             continue
         seen.add(phone)
-        yield user, phone
+        yield AudienceEntry(
+            user, phone, user.first_name or "", user.full_name, None)
+
+    list_ids = list(campaign.contact_lists.filter(
+        is_active=True).values_list("pk", flat=True))
+    if not list_ids:
+        return
+    contacts = SmsContact.objects.filter(
+        contact_list_id__in=list_ids).order_by("contact_list_id", "id")
+    for contact in contacts.iterator(chunk_size=1000):
+        phone = contact.phone
+        if phone in opted_out:
+            skipped[SkipReason.OPTED_OUT] += 1
+            continue
+        if phone in blocked:
+            skipped[SkipReason.DO_NOT_MESSAGE] += 1
+            continue
+        if phone in seen:
+            skipped[SkipReason.DUPLICATE] += 1
+            continue
+        seen.add(phone)
+        first, full = _split_name(contact.name)
+        yield AudienceEntry(
+            None, phone, first, full, contact.contact_list_id)
+
+
+def render_entry(message, entry):
+    """Fill the placeholders for one audience entry."""
+    return templates.render_message(
+        message, first_name=entry.first_name, full_name=entry.full_name)
 
 
 def campaign_warnings(message, when=None):
@@ -148,21 +209,26 @@ def preview_campaign(campaign):
             "This campaign has already started; read its progress instead.")
     skipped = Counter()
     recipients = 0
+    from_lists = 0
     total_parts = 0
     samples = []
-    for user, phone in iter_audience(campaign, skipped):
-        message = templates.render_for_user(campaign.message, user)
+    for entry in iter_audience(campaign, skipped):
+        message = render_entry(campaign.message, entry)
         size = templates.describe_sms(message)
         recipients += 1
+        from_lists += entry.user is None
         total_parts += size["parts"]
         if len(samples) < 3:
-            samples.append({"phone": phone, "message": message, **size})
+            samples.append(
+                {"phone": entry.phone, "message": message, **size})
     warnings = campaign_warnings(
         campaign.message, campaign.scheduled_at or timezone.now())
     if recipients == 0:
         warnings.append("No customer would receive this message.")
     return {
         "recipients": recipients,
+        "from_customers": recipients - from_lists,
+        "from_lists": from_lists,
         "skipped": dict(skipped),
         "skipped_total": sum(skipped.values()),
         "total_parts": total_parts,
@@ -178,9 +244,14 @@ def _snapshot(campaign):
     skipped = Counter()
     chunk = []
     total = 0
-    for user, phone in iter_audience(campaign, skipped):
+    for entry in iter_audience(campaign, skipped):
         chunk.append(SmsCampaignRecipient(
-            campaign=campaign, user=user, phone=phone))
+            campaign=campaign,
+            user=entry.user,
+            phone=entry.phone,
+            is_imported=entry.user is None,
+            name=entry.full_name if entry.user is None else "",
+            contact_list_id=entry.contact_list_id))
         if len(chunk) >= SNAPSHOT_CHUNK:
             SmsCampaignRecipient.objects.bulk_create(chunk)
             total += len(chunk)
@@ -237,6 +308,9 @@ def start_campaign(campaign_id, user, scheduled_at=None, now=None):
     if campaign.audience_type == AudienceType.SELECTED \
             and not campaign.customers.exists():
         raise ValidationError("Choose at least one customer.")
+    if campaign.audience_type == AudienceType.NONE \
+            and not campaign.contact_lists.filter(is_active=True).exists():
+        raise ValidationError("Choose at least one imported list.")
     campaign.updated_by = user
     if scheduled_at is not None:
         if scheduled_at < now + MIN_SCHEDULE_LEAD:
@@ -328,10 +402,11 @@ def _dispatch_batch(campaign_id, now):
             .order_by("id")[:batch_size])
 
         opted_out = opted_out_phones()
+        blocked = do_not_message_phones()
         logs = []
         sendable = []
         for recipient in pending:
-            reason = _skip_reason(recipient, opted_out)
+            reason = _skip_reason(recipient, opted_out, blocked)
             if reason:
                 recipient.status = RecipientStatus.SKIPPED
                 recipient.skip_reason = reason
@@ -340,8 +415,7 @@ def _dispatch_batch(campaign_id, now):
                 sms_type=SmsType.CAMPAIGN,
                 status=SmsStatus.PENDING,
                 recipient=recipient.phone,
-                message=templates.render_for_user(
-                    campaign.message, recipient.user),
+                message=_render_recipient(campaign.message, recipient),
                 provider=settings.SMS_PROVIDER,
                 related_user=recipient.user,
                 created_by=campaign.created_by,
@@ -372,8 +446,22 @@ def _dispatch_batch(campaign_id, now):
         return len(log_ids)
 
 
-def _skip_reason(recipient, opted_out):
+def _render_recipient(message, recipient):
+    if recipient.is_imported:
+        first, full = _split_name(recipient.name)
+        return templates.render_message(
+            message, first_name=first, full_name=full)
+    return templates.render_for_user(message, recipient.user)
+
+
+def _skip_reason(recipient, opted_out, blocked):
     """Why a pending recipient must no longer be messaged, or ""."""
+    if recipient.phone in blocked:
+        return SkipReason.DO_NOT_MESSAGE
+    if recipient.is_imported:
+        # An imported contact has no account: only the opt-out of a
+        # customer with the same number can still stop it.
+        return SkipReason.OPTED_OUT if recipient.phone in opted_out else ""
     user = recipient.user
     if user is None or not user.is_active or user.is_deleted:
         return SkipReason.INACTIVE
