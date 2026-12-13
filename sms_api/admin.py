@@ -1,7 +1,7 @@
 # sms_api/admin.py
 from django.contrib import admin
 
-from sms_api.models import PhoneVerification, SmsLog
+from sms_api.models import PhoneVerification, SmsLog, SmsTemplate
 
 
 @admin.register(SmsLog)
@@ -62,3 +62,11 @@ class PhoneVerificationAdmin(admin.ModelAdmin):
 
     def has_delete_permission(self, request, obj=None):
         return False
+
+
+@admin.register(SmsTemplate)
+class SmsTemplateAdmin(admin.ModelAdmin):
+    list_display = ("id", "name", "is_active", "updated_at")
+    list_filter = ("is_active",)
+    search_fields = ("name", "body")
+    readonly_fields = ("created_by", "updated_by", "deleted_at")
