@@ -17,6 +17,7 @@ from EcommerceBackend.core.permission import ModelPermissionAccess
 from customer_api.filters import CustomerFilter
 from customer_api.models import CustomerProfile
 from customer_api.services import (
+    change_customer_phone,
     convert_customer_to_staff,
     list_addresses,
     get_customer_cart,
@@ -37,6 +38,7 @@ from customer_api.serializers import (
     CustomerCartSerializer,
     CustomerWishlistItemSerializer,
     CustomerAddressListSerializer,
+    CustomerPhoneChangeSerializer,
 )
 
 
@@ -87,6 +89,15 @@ class CustomerConvertToStaffPermission(CustomerDataPermission):
     """Turning a customer into staff has its own permission."""
 
     required_perms = ("customer_api.convert_customer_to_staff",)
+
+
+class CustomerPhoneChangePermission(CustomerDataPermission):
+    """The phone is also a login credential: it has its own permission."""
+
+    required_perms = (
+        "customer_api.view_customerprofile",
+        "customer_api.change_customer_phone",
+    )
 
 
 class CustomerSummaryPermission(CustomerDataPermission):
@@ -214,6 +225,38 @@ class CustomerViewSet(viewsets.ModelViewSet):
     def overview(self, request):
         return Response(CustomerOverviewSerializer(
             get_customer_overview()).data)
+
+    @extend_schema(
+        tags=["Customers"],
+        summary="Change a customer's phone",
+        description=(
+            "Sets the customer account's phone (`User.phone`), which is "
+            "what the customer list and detail show and a login "
+            "credential. Nothing else changes, including "
+            "`CustomerProfile.phone`. The number must be in the stored "
+            "form and belong to no other user; it can be replaced but "
+            "not cleared. Refused for a staff or owner account. The new "
+            "phone starts unverified. Requires "
+            "`customer_api.view_customerprofile` and "
+            "`customer_api.change_customer_phone`."
+        ),
+        request=CustomerPhoneChangeSerializer,
+        responses={200: CustomerProfileDetailSerializer},
+    )
+    @action(
+        detail=True,
+        methods=["patch"],
+        url_path="phone",
+        permission_classes=[CustomerPhoneChangePermission],
+        filter_backends=[],
+        pagination_class=None,
+    )
+    def phone(self, request, pk=None):
+        serializer = CustomerPhoneChangeSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        customer = change_customer_phone(
+            self.get_object(), serializer.validated_data["phone"])
+        return Response(CustomerProfileDetailSerializer(customer).data)
 
     @extend_schema(
         tags=["Customers"],

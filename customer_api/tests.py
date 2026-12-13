@@ -756,6 +756,133 @@ class CustomerSummaryAPITestCase(TestCase):
             self.client.get(self.url)
 
 
+class CustomerChangePhoneTestCase(TestCase):
+    """PATCH /api/v1/customers/{id}/phone/ (issue #731)."""
+
+    def setUp(self):
+        self.client = APIClient()
+        self.staff = User.objects.create_user(
+            username="phone-staff", email="phone-staff@example.com",
+            password="pass12345")
+        self.staff.user_permissions.add(*Permission.objects.filter(
+            codename__in=["view_customerprofile", "change_customer_phone"]))
+        self.customer = self._customer("phone-buyer", "+8801711000100")
+        self.url = f"/api/v1/customers/{self.customer.id}/phone/"
+        self.client.force_authenticate(self.staff)
+
+    def _customer(self, name, phone=None, role="CUSTOMER"):
+        user = User.objects.create_user(
+            username=name, email=f"{name}@example.com",
+            password="pass12345", phone=phone, role=role)
+        return CustomerProfile.objects.create(
+            user=user, phone="01799999999", customer_type="WEBSITE")
+
+    def _patch(self, phone):
+        return self.client.patch(self.url, {"phone": phone}, format="json")
+
+    def test_changes_the_user_phone_only(self):
+        resp = self._patch("+8801711000101")
+
+        self.assertEqual(resp.status_code, status.HTTP_200_OK, resp.json())
+        self.assertEqual(resp.json()["phone"], "+8801711000101")
+        self.customer.refresh_from_db()
+        self.customer.user.refresh_from_db()
+        self.assertEqual(self.customer.user.phone, "+8801711000101")
+        self.assertEqual(self.customer.phone, "01799999999")
+
+    def test_separators_are_removed(self):
+        resp = self._patch("+880 1711-000102")
+        self.assertEqual(resp.json()["phone"], "+8801711000102")
+
+    def test_the_new_phone_starts_unverified(self):
+        from datetime import timedelta
+        from django.utils import timezone
+        from sms_api.models import PhoneVerification
+        PhoneVerification.objects.create(
+            user=self.customer.user, phone="+8801711000100", code_hash="x",
+            expires_at=timezone.now() + timedelta(minutes=10),
+            verified_at=timezone.now())
+        detail = f"/api/v1/customers/{self.customer.id}/"
+        self.assertTrue(self.client.get(detail).json()["phone_verified"])
+
+        resp = self._patch("+8801711000103")
+
+        self.assertFalse(resp.json()["phone_verified"])
+
+    def test_the_same_number_is_accepted_and_changes_nothing(self):
+        resp = self._patch("+8801711000100")
+        self.assertEqual(resp.status_code, status.HTTP_200_OK)
+        self.assertEqual(resp.json()["phone"], "+8801711000100")
+
+    def test_an_invalid_blank_or_missing_phone_is_refused(self):
+        for bad in ("017abc", "12345", "01711000104", "", "   "):
+            self.assertEqual(
+                self._patch(bad).status_code, status.HTTP_400_BAD_REQUEST,
+                msg=repr(bad))
+        self.assertEqual(
+            self.client.patch(self.url, {}, format="json").status_code,
+            status.HTTP_400_BAD_REQUEST)
+        self.customer.user.refresh_from_db()
+        self.assertEqual(self.customer.user.phone, "+8801711000100")
+
+    def test_a_number_another_user_has_is_refused(self):
+        self._customer("phone-other", "+8801711000105")
+        resp = self._patch("+8801711000105")
+        self.assertEqual(resp.status_code, status.HTTP_400_BAD_REQUEST)
+        self.customer.user.refresh_from_db()
+        self.assertEqual(self.customer.user.phone, "+8801711000100")
+
+    def test_a_customer_with_no_phone_can_be_given_one(self):
+        bare = self._customer("phone-bare")
+        resp = self.client.patch(
+            f"/api/v1/customers/{bare.id}/phone/",
+            {"phone": "+8801711000106"}, format="json")
+        self.assertEqual(resp.json()["phone"], "+8801711000106")
+
+    def test_a_staff_or_owner_account_is_refused(self):
+        for role, phone in (("STAFF", "+8801711000107"),
+                            ("OWNER", "+8801711000117")):
+            account = self._customer(
+                f"acct-{role.lower()}", phone, role=role)
+            resp = self.client.patch(
+                f"/api/v1/customers/{account.id}/phone/",
+                {"phone": "+8801711000108"}, format="json")
+            self.assertEqual(resp.status_code, status.HTTP_400_BAD_REQUEST)
+            account.user.refresh_from_db()
+            self.assertEqual(account.user.phone, phone)
+
+    def test_needs_both_permissions(self):
+        for missing in ("view_customerprofile", "change_customer_phone"):
+            user = User.objects.create_user(
+                username=f"no-{missing}", email=f"no-{missing}@example.com",
+                password="pass12345")
+            user.user_permissions.add(*Permission.objects.filter(
+                codename__in=["view_customerprofile",
+                              "change_customer_phone"]).exclude(
+                codename=missing))
+            self.client.force_authenticate(User.objects.get(pk=user.pk))
+            self.assertEqual(
+                self._patch("+8801711000109").status_code,
+                status.HTTP_403_FORBIDDEN, msg=missing)
+
+    def test_change_customerprofile_alone_is_not_enough(self):
+        user = User.objects.create_user(
+            username="edit-only", email="edit-only@example.com",
+            password="pass12345")
+        user.user_permissions.add(*Permission.objects.filter(
+            codename__in=["view_customerprofile", "change_customerprofile"]))
+        self.client.force_authenticate(User.objects.get(pk=user.pk))
+        self.assertEqual(
+            self._patch("+8801711000110").status_code,
+            status.HTTP_403_FORBIDDEN)
+
+    def test_a_customer_cannot_change_their_own_phone_here(self):
+        self.client.force_authenticate(self.customer.user)
+        self.assertEqual(
+            self._patch("+8801711000111").status_code,
+            status.HTTP_403_FORBIDDEN)
+
+
 class CustomerAddressesForStaffTestCase(TestCase):
     """GET /api/v1/customers/{id}/addresses/ (issue #728)."""
 
