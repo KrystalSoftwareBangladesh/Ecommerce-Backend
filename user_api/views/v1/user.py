@@ -54,9 +54,10 @@ class UserProfileView(generics.RetrieveUpdateAPIView):
         request=UserSelfUpdateSerializer,
         responses={200: UserProfileSerializer},
         description=(
-            "Update your own name and username. Email, phone, role and "
-            "groups are not changed from here (issue #694): any such field "
-            "is ignored."
+            "Update your own name and username. Email and phone can be "
+            "added only while the account has none (issue #696); once set "
+            "they are ignored here. Role and groups are never changed from "
+            "here."
         ),
     )
     def update(self, request, *args, **kwargs):
