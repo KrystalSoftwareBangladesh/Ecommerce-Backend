@@ -622,6 +622,69 @@ class CustomerSummaryAPITestCase(TestCase):
             self.client.get(self.url)
 
 
+class CustomerAddressesForStaffTestCase(TestCase):
+    """GET /api/v1/customers/{id}/addresses/ (issue #728)."""
+
+    def setUp(self):
+        self.client = APIClient()
+        self.staff = User.objects.create_user(
+            username="addr-staff", email="addr-staff@example.com",
+            password="pass12345")
+        self.staff.user_permissions.add(*Permission.objects.filter(
+            codename__in=["view_customerprofile", "view_customeraddress"]))
+        self.customer = self._customer("addr-buyer")
+        self.other = self._customer("addr-other")
+        self.url = f"/api/v1/customers/{self.customer.id}/addresses/"
+        self.client.force_authenticate(self.staff)
+
+    def _customer(self, name):
+        user = User.objects.create_user(
+            username=name, email=f"{name}@example.com",
+            password="pass12345")
+        return CustomerProfile.objects.create(
+            user=user, customer_type="WEBSITE")
+
+    def _address(self, customer, line, **extra):
+        fields = {"address_type": "SHIPPING", **extra}
+        return CustomerAddress.objects.create(
+            customer=customer, first_name="Rina", last_name="Akter",
+            phone="01711000000", address_1=line, city="Dhaka",
+            country="BD", **fields)
+
+    def test_lists_active_addresses_newest_first(self):
+        first = self._address(self.customer, "House 1")
+        billing = self._address(
+            self.customer, "House 2", address_type="BILLING")
+        self._address(self.customer, "Gone", is_active=False)
+        self._address(self.other, "Someone else")
+
+        resp = self.client.get(self.url)
+
+        self.assertEqual(resp.status_code, status.HTTP_200_OK)
+        self.assertEqual(
+            [row["id"] for row in resp.json()], [billing.id, first.id])
+        self.assertEqual(resp.json()[0]["address_type"], "BILLING")
+        self.assertEqual(resp.json()[1]["address_1"], "House 1")
+
+    def test_a_customer_without_addresses_gets_an_empty_list(self):
+        self.assertEqual(self.client.get(self.url).json(), [])
+
+    def test_needs_both_view_permissions(self):
+        self.staff.user_permissions.remove(*Permission.objects.filter(
+            codename="view_customeraddress"))
+        self.staff = User.objects.get(pk=self.staff.pk)
+        self.client.force_authenticate(self.staff)
+        self.assertEqual(
+            self.client.get(self.url).status_code,
+            status.HTTP_403_FORBIDDEN)
+
+    def test_a_customer_cannot_read_it(self):
+        self.client.force_authenticate(self.customer.user)
+        self.assertEqual(
+            self.client.get(self.url).status_code,
+            status.HTTP_403_FORBIDDEN)
+
+
 class CustomerCartWishlistAPITestCase(TestCase):
     """GET /api/v1/customers/{id}/cart/ and /wishlist/"""
 
