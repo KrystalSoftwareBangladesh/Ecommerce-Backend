@@ -564,12 +564,15 @@ replace `CustomerProfile.phone` and later serve as a login credential.
   fields in sync when a customer edits their profile.
 - **A customer's phone is read from `User.phone` first** (issue #675), else
   from `CustomerProfile.phone` until that field is migrated and removed
-  (`CustomerProfile.account_phone`). That value is what the customer list
-  and detail (`/api/v1/customers/`, also the `customer` inside a staff
-  order) and the signup response return, what the customer search and the
-  `duplicate_phone` filter compare, and what the staff-order "customer
-  needs a phone" check accepts. Writing `CustomerProfile.phone` through
-  `/api/v1/customers/` is unchanged and does not update `User.phone`.
+  (`CustomerProfile.account_phone`). **Issue #726 narrowed this:** the
+  customer list and detail (`/api/v1/customers/`, `/api/v1/customers/{id}/`)
+  now return `User.phone` only (`null` when the account has none), and the
+  phone search, `duplicate_phone` and `phone_valid` read `User.phone` only,
+  so `CustomerProfile.phone` is never shown or matched there. `User.phone`
+  is unique, so `duplicate_phone=true` matches no customer. The fallback
+  is still used by the staff-order "customer needs a phone" check. Writing
+  `CustomerProfile.phone` through `/api/v1/customers/` is unchanged and does
+  not update `User.phone`.
 - **Customers with a phone (issue #716).**
   `GET /api/v1/customers/?has_phone=true|false` keeps the customers whose
   user account has (or has no) phone. It reads `User.phone` only, so a phone
@@ -915,6 +918,13 @@ and `/api/v1/wishlist/` responses are unchanged.
   wishlist items, newest first, paginated, with the same slim product.
   Requires `customer_api.view_customerprofile` and
   `wishlist_api.view_wishlist`.
+- `GET /api/v1/customers/{id}/addresses/` (issue #728) returns the
+  customer's active saved addresses, shipping and billing, newest first,
+  not paginated, read-only (type, contact, address lines, city, state,
+  postcode, country, delivery area). Requires
+  `customer_api.view_customerprofile` and
+  `customer_api.view_customeraddress`. The customer's own
+  `/api/v1/customer-addresses/` still returns only their own addresses.
 
 The customer cannot read their own data through these endpoints.
 
@@ -1793,6 +1803,46 @@ Protected endpoints require authentication.
 
 Existing permission patterns should be reused.
 
+### Customers overview
+
+Issue #733. `GET /api/v1/customers/reports/overview/` feeds the summary
+cards on `/admin/customers` and needs `customer_api.view_customerprofile`
+and `sale_api.view_sale` (it reveals order counts). It covers the active
+customer profiles (`is_active`), every channel, and does not follow the
+list's filters.
+
+- **Total** and **new** in the last 7 and 30 days, by creation time.
+- **Ordering customers**: at least one *qualifying* order, an active order
+  in any status except `CANCELLED` and `RETURNED` (the same definition as
+  the product-review rule). **Conversion rate** = ordering / total.
+- **Repeat customers**: two or more qualifying orders. **Repeat rate** =
+  repeat / *ordering* customers, not / all customers.
+- **Reachable**: a valid phone (`User.phone`, the shared phone rule, as in
+  the list's `phone_valid` filter) **or** a valid email (`name@domain.tld`
+  shape). The valid-phone and valid-email counts and rates are returned too.
+- Rates are percentages with one decimal, out of all customers unless noted,
+  and `null` when there is nothing to divide by.
+
+### Changing a customer's phone
+
+Issue #731. A customer's phone is `User.phone`, also a login credential, so
+changing it is its own action, separate from the customer update:
+`PATCH /api/v1/customers/{id}/phone/` with `{"phone": ...}`, permissions
+`customer_api.view_customerprofile` and `customer_api.change_customer_phone`
+(`change_customerprofile` alone is not enough). It changes `User.phone` and
+nothing else.
+
+- The number must match the stored form (`USER_PHONE_PATTERN_SETTINGS`,
+  separators are removed) and belong to no other user.
+- A phone can be replaced, never cleared; a blank value is refused.
+- Refused (400) for a staff or owner account (their phone is managed in
+  Users) or a deleted account. A customer cannot use it on themselves.
+- Verification is tied to the current phone, so the new number starts
+  unverified; no code is sent.
+- `CustomerProfile.phone` is not changed; the customer list and detail do
+  not read it (issue #726).
+- Sending the same number again succeeds and changes nothing.
+
 ### Converting a customer to staff
 
 Issue #677. Customers, staff and owners share `User`; the role is
@@ -1828,6 +1878,7 @@ User (`user_api.User`):
 Customer profile (`customer_api.CustomerProfile`):
 
 - `convert_customer_to_staff` - required by `POST /api/v1/customers/{id}/convert-to-staff/`
+- `change_customer_phone` - required (with `view_customerprofile`) by `PATCH /api/v1/customers/{id}/phone/`
 
 Category (`category_api.Category`):
 

@@ -139,10 +139,21 @@ class CustomerSmsPreferencesSerializer(serializers.ModelSerializer):
         return instance
 
 
+class CustomerPhoneChangeSerializer(serializers.Serializer):
+    """Body of ``PATCH /api/v1/customers/{id}/phone/``."""
+
+    phone = serializers.CharField(
+        max_length=32,
+        help_text=(
+            "The new phone in the stored form, e.g. +8801712345678. "
+            "Separators are removed. It cannot be blank."),
+    )
+
+
 class CustomerProfileListSerializer(serializers.ModelSerializer):
     full_name = serializers.CharField(source="user.full_name", read_only=True)
     email = serializers.EmailField(source="user.email", read_only=True)
-    phone = serializers.CharField(source="account_phone", read_only=True)
+    phone = serializers.CharField(source="user.phone", read_only=True)
 
     class Meta:
         model = CustomerProfile
@@ -159,7 +170,7 @@ class CustomerProfileDetailSerializer(serializers.ModelSerializer):
         source="user.middle_name", read_only=True)
     last_name = serializers.CharField(source="user.last_name", read_only=True)
     role = serializers.CharField(source="user.role", read_only=True)
-    phone = serializers.CharField(source="account_phone", read_only=True)
+    phone = serializers.CharField(source="user.phone", read_only=True)
     phone_verified = serializers.SerializerMethodField()
     # The account behind the profile, e.g. to read its phone verification
     # history (`/api/v1/phone-verifications/?user=<id>`).

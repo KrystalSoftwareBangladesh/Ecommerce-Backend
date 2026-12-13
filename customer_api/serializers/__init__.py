@@ -6,6 +6,7 @@ from .customer_profile import (
     CustomerProfileUpdateSerializer,
     CustomerProfileSelfUpdateSerializer,
     CustomerSmsPreferencesSerializer,
+    CustomerPhoneChangeSerializer,
     CustomerSignupReportQuerySerializer,
     CustomerSignupReportSerializer,
 )
@@ -15,6 +16,7 @@ from .customer_activity import (  # noqa: F401
 )
 from .customer_summary import (  # noqa: F401
     CustomerSummarySerializer,
+    CustomerOverviewSerializer,
 )
 from .customer_address import (
     CustomerAddressListSerializer,
@@ -30,6 +32,7 @@ __all__ = [
     "CustomerProfileUpdateSerializer",
     "CustomerProfileSelfUpdateSerializer",
     "CustomerSmsPreferencesSerializer",
+    "CustomerPhoneChangeSerializer",
     "CustomerSignupReportQuerySerializer",
     "CustomerSignupReportSerializer",
     "CustomerAddressListSerializer",

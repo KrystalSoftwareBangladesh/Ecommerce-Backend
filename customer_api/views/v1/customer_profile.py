@@ -17,8 +17,11 @@ from EcommerceBackend.core.permission import ModelPermissionAccess
 from customer_api.filters import CustomerFilter
 from customer_api.models import CustomerProfile
 from customer_api.services import (
+    change_customer_phone,
     convert_customer_to_staff,
+    list_addresses,
     get_customer_cart,
+    get_customer_overview,
     get_customer_summary,
     list_customer_wishlist,
 )
@@ -31,8 +34,11 @@ from customer_api.serializers import (
     CustomerSignupReportQuerySerializer,
     CustomerSignupReportSerializer,
     CustomerSummarySerializer,
+    CustomerOverviewSerializer,
     CustomerCartSerializer,
     CustomerWishlistItemSerializer,
+    CustomerAddressListSerializer,
+    CustomerPhoneChangeSerializer,
 )
 
 
@@ -85,6 +91,15 @@ class CustomerConvertToStaffPermission(CustomerDataPermission):
     required_perms = ("customer_api.convert_customer_to_staff",)
 
 
+class CustomerPhoneChangePermission(CustomerDataPermission):
+    """The phone is also a login credential: it has its own permission."""
+
+    required_perms = (
+        "customer_api.view_customerprofile",
+        "customer_api.change_customer_phone",
+    )
+
+
 class CustomerSummaryPermission(CustomerDataPermission):
     """The summary reveals order figures."""
 
@@ -108,6 +123,13 @@ class CustomerWishlistPermission(CustomerDataPermission):
     )
 
 
+class CustomerAddressesPermission(CustomerDataPermission):
+    required_perms = (
+        "customer_api.view_customerprofile",
+        "customer_api.view_customeraddress",
+    )
+
+
 @extend_schema(tags=["Customers"])
 class CustomerViewSet(viewsets.ModelViewSet):
     queryset = CustomerProfile.objects.select_related("user").all()
@@ -117,7 +139,7 @@ class CustomerViewSet(viewsets.ModelViewSet):
     filterset_class = CustomerFilter
     search_fields = [
         "user__first_name", "user__middle_name", "user__last_name",
-        "user__email", "phone", "user__phone", "facebook_profile_url",
+        "user__email", "user__phone", "facebook_profile_url",
     ]
     ordering_fields = ["created_at", "user__first_name", "id"]
     ordering = ["-created_at", "-id"]
@@ -173,6 +195,67 @@ class CustomerViewSet(viewsets.ModelViewSet):
     )
     def convert_to_staff(self, request, pk=None):
         customer = convert_customer_to_staff(self.get_object())
+        return Response(CustomerProfileDetailSerializer(customer).data)
+
+    @extend_schema(
+        tags=["Customers"],
+        summary="Customers overview",
+        description=(
+            "Figures for the admin customers page, over the active "
+            "customer profiles: the total and new in the last 7 and 30 "
+            "days; ordering customers (at least one order that is not "
+            "cancelled or returned) and the conversion rate; repeat "
+            "customers (two or more such orders) and the repeat rate out "
+            "of the ordering customers; customers with a valid phone "
+            "(`User.phone`), a valid email, or either (reachable). A rate "
+            "is null when it has nothing to divide by. Requires "
+            "`customer_api.view_customerprofile` and `sale_api.view_sale`."
+        ),
+        request=None,
+        responses={200: CustomerOverviewSerializer},
+    )
+    @action(
+        detail=False,
+        methods=["get"],
+        url_path="reports/overview",
+        filter_backends=[],
+        pagination_class=None,
+        permission_classes=[CustomerSummaryPermission],
+    )
+    def overview(self, request):
+        return Response(CustomerOverviewSerializer(
+            get_customer_overview()).data)
+
+    @extend_schema(
+        tags=["Customers"],
+        summary="Change a customer's phone",
+        description=(
+            "Sets the customer account's phone (`User.phone`), which is "
+            "what the customer list and detail show and a login "
+            "credential. Nothing else changes, including "
+            "`CustomerProfile.phone`. The number must be in the stored "
+            "form and belong to no other user; it can be replaced but "
+            "not cleared. Refused for a staff or owner account. The new "
+            "phone starts unverified. Requires "
+            "`customer_api.view_customerprofile` and "
+            "`customer_api.change_customer_phone`."
+        ),
+        request=CustomerPhoneChangeSerializer,
+        responses={200: CustomerProfileDetailSerializer},
+    )
+    @action(
+        detail=True,
+        methods=["patch"],
+        url_path="phone",
+        permission_classes=[CustomerPhoneChangePermission],
+        filter_backends=[],
+        pagination_class=None,
+    )
+    def phone(self, request, pk=None):
+        serializer = CustomerPhoneChangeSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        customer = change_customer_phone(
+            self.get_object(), serializer.validated_data["phone"])
         return Response(CustomerProfileDetailSerializer(customer).data)
 
     @extend_schema(
@@ -335,3 +418,32 @@ class CustomerViewSet(viewsets.ModelViewSet):
             page, many=True, context=self.get_serializer_context()
         )
         return self.get_paginated_response(serializer.data)
+
+    @extend_schema(
+        tags=["Customers"],
+        summary="Customer's addresses",
+        description=(
+            "The customer's active saved addresses, shipping and billing, "
+            "newest first, read-only. Requires "
+            "`customer_api.view_customerprofile` and "
+            "`customer_api.view_customeraddress`."
+        ),
+        request=None,
+        responses={200: CustomerAddressListSerializer(many=True)},
+    )
+    @action(
+        detail=True,
+        methods=["get"],
+        url_path="addresses",
+        filter_backends=[],
+        pagination_class=None,
+        permission_classes=[CustomerAddressesPermission],
+    )
+    def addresses(self, request, pk=None):
+        customer = self.get_object()
+        serializer = CustomerAddressListSerializer(
+            list_addresses(customer_profile=customer).order_by(
+                "-created_at", "-id"),
+            many=True,
+        )
+        return Response(serializer.data)

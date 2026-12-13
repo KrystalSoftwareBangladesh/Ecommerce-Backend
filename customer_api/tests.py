@@ -505,6 +505,140 @@ class CustomerSignupReportAPITestCase(TestCase):
         self.assertEqual(resp.status_code, status.HTTP_400_BAD_REQUEST)
 
 
+class CustomerOverviewTestCase(TestCase):
+    """GET /api/v1/customers/reports/overview/ (issue #733)."""
+
+    url = "/api/v1/customers/reports/overview/"
+
+    def setUp(self):
+        self.client = APIClient()
+        self.staff = User.objects.create_user(
+            username="ov-staff", email="ov-staff@example.com",
+            password="pass12345")
+        self.staff.user_permissions.add(*Permission.objects.filter(
+            codename__in=["view_customerprofile", "view_sale"],
+            content_type__app_label__in=["customer_api", "sale_api"]))
+        self.client.force_authenticate(self.staff)
+        self.count = 0
+
+    def customer(self, phone=None, email=None, days_old=100, **extra):
+        """`email=False` means the account has no email (NULL)."""
+        self.count += 1
+        user = User.objects.create_user(
+            username=f"ov-{self.count}",
+            email=email or f"ov-{self.count}@x.com",
+            password="pass12345", phone=phone)
+        if email is False:
+            User.objects.filter(pk=user.pk).update(email=None)
+        profile = CustomerProfile.objects.create(
+            user=user, customer_type="WEBSITE", **extra)
+        CustomerProfile.objects.filter(pk=profile.pk).update(
+            created_at=timezone.now() - timedelta(days=days_old))
+        return profile
+
+    def sale(self, customer, status_value=SaleStatus.DELIVERED, **extra):
+        return Sale.objects.create(
+            customer=customer, sale_date=date(2026, 12, 1),
+            status=status_value, channel=Sale.SaleChannel.WEBSITE,
+            subtotal_amount=Decimal("100"), total_amount=Decimal("100"),
+            **extra)
+
+    def get(self):
+        resp = self.client.get(self.url)
+        self.assertEqual(resp.status_code, status.HTTP_200_OK, resp.content)
+        return resp.json()
+
+    def test_an_empty_store_has_counts_of_zero_and_no_rates(self):
+        data = self.get()
+        self.assertEqual(data["total_customers"], 0)
+        for key in ("conversion_rate", "repeat_rate", "valid_phone_rate",
+                    "valid_email_rate", "reachable_rate"):
+            self.assertIsNone(data[key], key)
+
+    def test_totals_and_new_customers(self):
+        self.customer(days_old=3)
+        self.customer(days_old=20)
+        self.customer(days_old=200)
+        self.customer(days_old=1, is_active=False)  # deleted: not counted
+
+        data = self.get()
+
+        self.assertEqual(data["total_customers"], 3)
+        self.assertEqual(data["new_last_7_days"], 1)
+        self.assertEqual(data["new_last_30_days"], 2)
+
+    def test_ordering_and_repeat_customers(self):
+        self.customer()  # never ordered
+        one = self.customer()
+        two = self.customer()
+        three = self.customer()
+        cancelled_only = self.customer()
+        self.sale(one)
+        self.sale(two)
+        self.sale(two, SaleStatus.PENDING)
+        self.sale(two, SaleStatus.CANCELLED)   # does not count
+        for _ in range(3):
+            self.sale(three, SaleStatus.CONFIRMED)
+        self.sale(cancelled_only, SaleStatus.CANCELLED)
+        self.sale(cancelled_only, SaleStatus.RETURNED)
+        self.sale(one, SaleStatus.DELIVERED, is_active=False)  # deleted
+
+        data = self.get()
+
+        self.assertEqual(data["total_customers"], 5)
+        self.assertEqual(data["ordering_customers"], 3)
+        self.assertEqual(data["conversion_rate"], "60.0")
+        self.assertEqual(data["repeat_customers"], 2)
+        # Out of the ordering customers, not out of everyone.
+        self.assertEqual(data["repeat_rate"], "66.7")
+
+    def test_orders_of_a_deleted_customer_are_ignored(self):
+        gone = self.customer(is_active=False)
+        self.sale(gone)
+        live = self.customer()
+        self.sale(live)
+        data = self.get()
+        self.assertEqual(data["total_customers"], 1)
+        self.assertEqual(data["ordering_customers"], 1)
+
+    def test_reachable_contacts(self):
+        self.customer(phone="+8801711000201", email="a@example.com")
+        self.customer(phone="+880 1711-000202", email=False)
+        self.customer(phone=None, email="b@example.com")
+        self.customer(phone="017abc", email="not-an-email")
+        self.customer(phone=None, email=False)
+
+        data = self.get()
+
+        self.assertEqual(data["total_customers"], 5)
+        self.assertEqual(data["valid_phone_customers"], 2)
+        self.assertEqual(data["valid_phone_rate"], "40.0")
+        self.assertEqual(data["valid_email_customers"], 2)
+        self.assertEqual(data["valid_email_rate"], "40.0")
+        self.assertEqual(data["reachable_customers"], 3)
+        self.assertEqual(data["reachable_rate"], "60.0")
+
+    def test_needs_both_permissions(self):
+        for missing in ("view_customerprofile", "view_sale"):
+            user = User.objects.create_user(
+                username=f"no-{missing}", email=f"no-{missing}@x.com",
+                password="pass12345")
+            user.user_permissions.add(*Permission.objects.filter(
+                codename__in=["view_customerprofile", "view_sale"],
+                content_type__app_label__in=["customer_api", "sale_api"],
+            ).exclude(codename=missing))
+            self.client.force_authenticate(User.objects.get(pk=user.pk))
+            self.assertEqual(
+                self.client.get(self.url).status_code,
+                status.HTTP_403_FORBIDDEN, msg=missing)
+
+    def test_a_customer_cannot_read_it(self):
+        self.client.force_authenticate(self.customer().user)
+        self.assertEqual(
+            self.client.get(self.url).status_code,
+            status.HTTP_403_FORBIDDEN)
+
+
 class CustomerSummaryAPITestCase(TestCase):
     """GET /api/v1/customers/{id}/summary/"""
 
@@ -620,6 +754,196 @@ class CustomerSummaryAPITestCase(TestCase):
         # request-log insert: fixed, whatever the number of orders.
         with self.assertNumQueries(6):
             self.client.get(self.url)
+
+
+class CustomerChangePhoneTestCase(TestCase):
+    """PATCH /api/v1/customers/{id}/phone/ (issue #731)."""
+
+    def setUp(self):
+        self.client = APIClient()
+        self.staff = User.objects.create_user(
+            username="phone-staff", email="phone-staff@example.com",
+            password="pass12345")
+        self.staff.user_permissions.add(*Permission.objects.filter(
+            codename__in=["view_customerprofile", "change_customer_phone"]))
+        self.customer = self._customer("phone-buyer", "+8801711000100")
+        self.url = f"/api/v1/customers/{self.customer.id}/phone/"
+        self.client.force_authenticate(self.staff)
+
+    def _customer(self, name, phone=None, role="CUSTOMER"):
+        user = User.objects.create_user(
+            username=name, email=f"{name}@example.com",
+            password="pass12345", phone=phone, role=role)
+        return CustomerProfile.objects.create(
+            user=user, phone="01799999999", customer_type="WEBSITE")
+
+    def _patch(self, phone):
+        return self.client.patch(self.url, {"phone": phone}, format="json")
+
+    def test_changes_the_user_phone_only(self):
+        resp = self._patch("+8801711000101")
+
+        self.assertEqual(resp.status_code, status.HTTP_200_OK, resp.json())
+        self.assertEqual(resp.json()["phone"], "+8801711000101")
+        self.customer.refresh_from_db()
+        self.customer.user.refresh_from_db()
+        self.assertEqual(self.customer.user.phone, "+8801711000101")
+        self.assertEqual(self.customer.phone, "01799999999")
+
+    def test_separators_are_removed(self):
+        resp = self._patch("+880 1711-000102")
+        self.assertEqual(resp.json()["phone"], "+8801711000102")
+
+    def test_the_new_phone_starts_unverified(self):
+        from datetime import timedelta
+        from django.utils import timezone
+        from sms_api.models import PhoneVerification
+        PhoneVerification.objects.create(
+            user=self.customer.user, phone="+8801711000100", code_hash="x",
+            expires_at=timezone.now() + timedelta(minutes=10),
+            verified_at=timezone.now())
+        detail = f"/api/v1/customers/{self.customer.id}/"
+        self.assertTrue(self.client.get(detail).json()["phone_verified"])
+
+        resp = self._patch("+8801711000103")
+
+        self.assertFalse(resp.json()["phone_verified"])
+
+    def test_the_same_number_is_accepted_and_changes_nothing(self):
+        resp = self._patch("+8801711000100")
+        self.assertEqual(resp.status_code, status.HTTP_200_OK)
+        self.assertEqual(resp.json()["phone"], "+8801711000100")
+
+    def test_an_invalid_blank_or_missing_phone_is_refused(self):
+        for bad in ("017abc", "12345", "01711000104", "", "   "):
+            self.assertEqual(
+                self._patch(bad).status_code, status.HTTP_400_BAD_REQUEST,
+                msg=repr(bad))
+        self.assertEqual(
+            self.client.patch(self.url, {}, format="json").status_code,
+            status.HTTP_400_BAD_REQUEST)
+        self.customer.user.refresh_from_db()
+        self.assertEqual(self.customer.user.phone, "+8801711000100")
+
+    def test_a_number_another_user_has_is_refused(self):
+        self._customer("phone-other", "+8801711000105")
+        resp = self._patch("+8801711000105")
+        self.assertEqual(resp.status_code, status.HTTP_400_BAD_REQUEST)
+        self.customer.user.refresh_from_db()
+        self.assertEqual(self.customer.user.phone, "+8801711000100")
+
+    def test_a_customer_with_no_phone_can_be_given_one(self):
+        bare = self._customer("phone-bare")
+        resp = self.client.patch(
+            f"/api/v1/customers/{bare.id}/phone/",
+            {"phone": "+8801711000106"}, format="json")
+        self.assertEqual(resp.json()["phone"], "+8801711000106")
+
+    def test_a_staff_or_owner_account_is_refused(self):
+        for role, phone in (("STAFF", "+8801711000107"),
+                            ("OWNER", "+8801711000117")):
+            account = self._customer(
+                f"acct-{role.lower()}", phone, role=role)
+            resp = self.client.patch(
+                f"/api/v1/customers/{account.id}/phone/",
+                {"phone": "+8801711000108"}, format="json")
+            self.assertEqual(resp.status_code, status.HTTP_400_BAD_REQUEST)
+            account.user.refresh_from_db()
+            self.assertEqual(account.user.phone, phone)
+
+    def test_needs_both_permissions(self):
+        for missing in ("view_customerprofile", "change_customer_phone"):
+            user = User.objects.create_user(
+                username=f"no-{missing}", email=f"no-{missing}@example.com",
+                password="pass12345")
+            user.user_permissions.add(*Permission.objects.filter(
+                codename__in=["view_customerprofile",
+                              "change_customer_phone"]).exclude(
+                codename=missing))
+            self.client.force_authenticate(User.objects.get(pk=user.pk))
+            self.assertEqual(
+                self._patch("+8801711000109").status_code,
+                status.HTTP_403_FORBIDDEN, msg=missing)
+
+    def test_change_customerprofile_alone_is_not_enough(self):
+        user = User.objects.create_user(
+            username="edit-only", email="edit-only@example.com",
+            password="pass12345")
+        user.user_permissions.add(*Permission.objects.filter(
+            codename__in=["view_customerprofile", "change_customerprofile"]))
+        self.client.force_authenticate(User.objects.get(pk=user.pk))
+        self.assertEqual(
+            self._patch("+8801711000110").status_code,
+            status.HTTP_403_FORBIDDEN)
+
+    def test_a_customer_cannot_change_their_own_phone_here(self):
+        self.client.force_authenticate(self.customer.user)
+        self.assertEqual(
+            self._patch("+8801711000111").status_code,
+            status.HTTP_403_FORBIDDEN)
+
+
+class CustomerAddressesForStaffTestCase(TestCase):
+    """GET /api/v1/customers/{id}/addresses/ (issue #728)."""
+
+    def setUp(self):
+        self.client = APIClient()
+        self.staff = User.objects.create_user(
+            username="addr-staff", email="addr-staff@example.com",
+            password="pass12345")
+        self.staff.user_permissions.add(*Permission.objects.filter(
+            codename__in=["view_customerprofile", "view_customeraddress"]))
+        self.customer = self._customer("addr-buyer")
+        self.other = self._customer("addr-other")
+        self.url = f"/api/v1/customers/{self.customer.id}/addresses/"
+        self.client.force_authenticate(self.staff)
+
+    def _customer(self, name):
+        user = User.objects.create_user(
+            username=name, email=f"{name}@example.com",
+            password="pass12345")
+        return CustomerProfile.objects.create(
+            user=user, customer_type="WEBSITE")
+
+    def _address(self, customer, line, **extra):
+        fields = {"address_type": "SHIPPING", **extra}
+        return CustomerAddress.objects.create(
+            customer=customer, first_name="Rina", last_name="Akter",
+            phone="01711000000", address_1=line, city="Dhaka",
+            country="BD", **fields)
+
+    def test_lists_active_addresses_newest_first(self):
+        first = self._address(self.customer, "House 1")
+        billing = self._address(
+            self.customer, "House 2", address_type="BILLING")
+        self._address(self.customer, "Gone", is_active=False)
+        self._address(self.other, "Someone else")
+
+        resp = self.client.get(self.url)
+
+        self.assertEqual(resp.status_code, status.HTTP_200_OK)
+        self.assertEqual(
+            [row["id"] for row in resp.json()], [billing.id, first.id])
+        self.assertEqual(resp.json()[0]["address_type"], "BILLING")
+        self.assertEqual(resp.json()[1]["address_1"], "House 1")
+
+    def test_a_customer_without_addresses_gets_an_empty_list(self):
+        self.assertEqual(self.client.get(self.url).json(), [])
+
+    def test_needs_both_view_permissions(self):
+        self.staff.user_permissions.remove(*Permission.objects.filter(
+            codename="view_customeraddress"))
+        self.staff = User.objects.get(pk=self.staff.pk)
+        self.client.force_authenticate(self.staff)
+        self.assertEqual(
+            self.client.get(self.url).status_code,
+            status.HTTP_403_FORBIDDEN)
+
+    def test_a_customer_cannot_read_it(self):
+        self.client.force_authenticate(self.customer.user)
+        self.assertEqual(
+            self.client.get(self.url).status_code,
+            status.HTTP_403_FORBIDDEN)
 
 
 class CustomerCartWishlistAPITestCase(TestCase):
@@ -981,17 +1305,18 @@ class CustomerDuplicateFilterTestCase(TestCase):
             {profile_only.id, none.id, empty.id})
         self.assertEqual(both.data["count"], 4)
 
-    def test_phone_valid_checks_the_phone_the_list_shows(self):
-        good = self._profile("v1", phone="01711000030")
-        spaced = self._profile("v2", phone="+880 1711-000031")
-        on_user = self._profile("v3")
-        User.objects.filter(pk=on_user.user_id).update(
-            phone="+8801711000032")
-        letters = self._profile("v4", phone="017abc")
-        short = self._profile("v5", phone="12345")
-        # The account's phone wins over a valid profile phone.
-        shadowed = self._profile("v6", phone="01711000033")
-        User.objects.filter(pk=shadowed.user_id).update(phone="N/A")
+    def test_phone_valid_checks_the_user_phone_only(self):
+        def with_phone(suffix, phone):
+            profile = self._profile(suffix)
+            User.objects.filter(pk=profile.user_id).update(phone=phone)
+            return profile
+
+        good = with_phone("v1", "+8801711000030")
+        spaced = with_phone("v2", "+880 1711-000031")
+        letters = with_phone("v4", "017abc")
+        short = with_phone("v5", "12345")
+        # A valid profile phone does not count: only User.phone is read.
+        profile_only = self._profile("v6", phone="01711000033")
         none = self._profile("v7")
 
         yes = self.client.get(f"{self.url}?phone_valid=true")
@@ -999,13 +1324,14 @@ class CustomerDuplicateFilterTestCase(TestCase):
         both = self.client.get(self.url)
 
         self.assertEqual(
-            {r["id"] for r in yes.data["results"]},
-            {good.id, spaced.id, on_user.id})
+            {r["id"] for r in yes.data["results"]}, {good.id, spaced.id})
         self.assertEqual(
-            {r["id"] for r in no.data["results"]},
-            {letters.id, short.id, shadowed.id})
-        self.assertEqual(both.data["count"], 7)
-        self.assertNotIn(none.id, {r["id"] for r in no.data["results"]})
+            {r["id"] for r in no.data["results"]}, {letters.id, short.id})
+        self.assertEqual(both.data["count"], 6)
+        for profile in (profile_only, none):
+            self.assertNotIn(
+                profile.id,
+                {r["id"] for r in yes.data["results"] + no.data["results"]})
 
     def test_has_email_true_false_and_omitted(self):
         with_email = self._profile("m1")
@@ -1024,29 +1350,18 @@ class CustomerDuplicateFilterTestCase(TestCase):
             {r["id"] for r in no.data["results"]}, {none.id, empty.id})
         self.assertEqual(both.data["count"], 3)
 
-    def test_duplicate_phone_true_returns_only_shared_numbers(self):
-        shared = self._profile("a", phone="01711000010")
-        shared2 = self._profile("b", phone="01711000010")
-        unique = self._profile("c", phone="01711000011")
+    def test_duplicate_phone_reads_the_unique_user_phone(self):
+        # Profile phones are ignored, so a shared profile phone is not a
+        # duplicate; User.phone is unique, so nothing can be (issue #726).
+        a = self._profile("a", phone="01711000010")
+        b = self._profile("b", phone="01711000010")
 
-        resp = self.client.get(f"{self.url}?duplicate_phone=true")
+        yes = self.client.get(f"{self.url}?duplicate_phone=true")
+        no = self.client.get(f"{self.url}?duplicate_phone=false")
 
-        ids = {row["id"] for row in resp.data["results"]}
-        self.assertEqual(ids, {shared.id, shared2.id})
-        self.assertNotIn(unique.id, ids)
-
-    def test_duplicate_phone_false_excludes_shared_but_keeps_blank(self):
-        shared = self._profile("d", phone="01711000012")
-        self._profile("e", phone="01711000012")
-        unique = self._profile("f", phone="01711000013")
-        blank = self._profile("g", phone=None)
-
-        resp = self.client.get(f"{self.url}?duplicate_phone=false")
-
-        ids = {row["id"] for row in resp.data["results"]}
-        self.assertNotIn(shared.id, ids)
-        self.assertIn(unique.id, ids)
-        self.assertIn(blank.id, ids)
+        self.assertEqual(yes.data["results"], [])
+        self.assertEqual(
+            {row["id"] for row in no.data["results"]}, {a.id, b.id})
 
     def test_blank_phones_are_not_duplicates_of_each_other(self):
         first_blank = self._profile("h", phone=None)
@@ -1315,7 +1630,7 @@ class CustomerAccountPhoneTestCase(TestCase):
         self.assertEqual(only_profile.account_phone, "01722000003")
         self.assertIsNone(neither.account_phone)
 
-    def test_list_and_detail_show_the_account_phone(self):
+    def test_list_and_detail_show_the_user_phone_only(self):
         both = self._profile(
             "both", user_phone="+8801711000001", profile_phone="01722000002")
         old = self._profile("old", profile_phone="01722000003")
@@ -1325,10 +1640,13 @@ class CustomerAccountPhoneTestCase(TestCase):
             for row in self.client.get(self.url).data["results"]
         }
         self.assertEqual(rows[both.id], "+8801711000001")
-        self.assertEqual(rows[old.id], "01722000003")
+        self.assertIsNone(rows[old.id])
 
-        detail = self.client.get(f"{self.url}{both.id}/")
-        self.assertEqual(detail.data["phone"], "+8801711000001")
+        self.assertEqual(
+            self.client.get(f"{self.url}{both.id}/").data["phone"],
+            "+8801711000001")
+        self.assertIsNone(
+            self.client.get(f"{self.url}{old.id}/").data["phone"])
 
     def test_search_finds_a_customer_by_the_user_phone(self):
         both = self._profile(
@@ -1337,18 +1655,9 @@ class CustomerAccountPhoneTestCase(TestCase):
         resp = self.client.get(f"{self.url}?search=%2B8801711000001")
         self.assertEqual(
             [row["id"] for row in resp.data["results"]], [both.id])
-
-    def test_duplicate_phone_compares_the_phone_staff_see(self):
-        # One holds the number in User.phone, the other only on the profile.
-        a = self._profile("a", user_phone="+8801711000010")
-        b = self._profile("b", profile_phone="+8801711000010")
-        c = self._profile("c", user_phone="+8801711000011")
-        resp = self.client.get(f"{self.url}?duplicate_phone=true")
-        self.assertEqual(
-            {row["id"] for row in resp.data["results"]}, {a.id, b.id})
-        resp = self.client.get(f"{self.url}?duplicate_phone=false")
-        ids = {row["id"] for row in resp.data["results"]}
-        self.assertEqual(ids, {c.id})
+        # A phone that exists only on the profile is not searched.
+        resp = self.client.get(f"{self.url}?search=01733000003")
+        self.assertEqual(resp.data["results"], [])
 
     def test_order_customer_check_accepts_a_user_phone_only(self):
         from rest_framework import serializers
