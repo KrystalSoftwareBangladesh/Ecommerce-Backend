@@ -1960,3 +1960,90 @@ class SmsContactSafetyTest(TestCase):
         for bad in ("1711000005", "12345", "abc"):
             with self.assertRaises(ValidationError, msg=bad):
                 contacts.add_do_not_message(bad, "", None)
+
+
+class SmsImportLeadingZeroTest(TestCase):
+    """The opt-in 'add the missing leading 0' import option (issue #712)."""
+
+    URL = "/api/v1/sms-contact-lists/"
+    STRIPPED = "phone,name\n1703813881,Shompa\n01623876874,Sultana\n"
+
+    def setUp(self):
+        self.staff = User.objects.create_user(
+            username="lz-staff", email="lz-staff@example.com",
+            password="TestPass123!", role="STAFF")
+        self.staff.user_permissions.add(*Permission.objects.filter(
+            content_type__app_label="sms_api",
+            codename__in=["view_smscontactlist", "add_smscontactlist",
+                          "change_smscontactlist"]))
+        self.client = APIClient()
+        self.client.force_authenticate(user=self.staff)
+
+    def parse(self, text, flag):
+        from sms_api.services.contacts import parse_contacts
+        return parse_contacts(text, flag)
+
+    def test_off_by_default_a_stripped_number_is_invalid(self):
+        out = self.parse(self.STRIPPED, False)
+        self.assertEqual(out["rows"], [("+8801623876874", "Sultana")])
+        self.assertEqual(out["invalid_total"], 1)
+        self.assertEqual(out["leading_zero_added"], 0)
+
+    def test_on_only_stripped_numbers_are_corrected(self):
+        out = self.parse(
+            "phone\n1703813881\n01623876874\n+8801521205142\n"
+            "abc\n12345\n8801728449587\n", True)
+        self.assertEqual(
+            [p for p, _ in out["rows"]],
+            ["+8801703813881", "+8801623876874", "+8801521205142",
+             "+8801728449587"])
+        # Only the stripped one was saved by the option.
+        self.assertEqual(out["leading_zero_added"], 1)
+        self.assertEqual([i["value"] for i in out["invalid"]],
+                         ["abc", "12345"])
+
+    def test_a_corrected_number_still_counts_as_a_duplicate(self):
+        out = self.parse("1703813881\n01703813881\n", True)
+        self.assertEqual(out["rows"], [("+8801703813881", "")])
+        self.assertEqual(out["duplicates"], 1)
+        self.assertEqual(out["leading_zero_added"], 1)
+
+    @override_settings(USER_PHONE_PATTERN=r"^\+44\d{10}$",
+                       USER_PHONE_LOGIN_PREFIX="+44")
+    def test_a_deployment_whose_numbers_take_no_zero_gets_no_correction(self):
+        out = self.parse("7123456789\n", True)
+        self.assertEqual(out["rows"], [])
+        self.assertEqual(out["leading_zero_added"], 0)
+
+    def test_preview_create_and_append_accept_the_flag(self):
+        preview = self.client.post(
+            self.URL + "import-preview/",
+            {"text": self.STRIPPED, "add_leading_zero": "true"},
+            format="multipart")
+        self.assertEqual(preview.status_code, 200, preview.data)
+        self.assertEqual(preview.data["to_add"], 2)
+        self.assertEqual(preview.data["leading_zero_added"], 1)
+        self.assertEqual(preview.data["invalid"], 0)
+        plain = self.client.post(
+            self.URL + "import-preview/", {"text": self.STRIPPED},
+            format="json")
+        self.assertEqual(plain.data["to_add"], 1)
+        self.assertEqual(plain.data["invalid"], 1)
+        made = self.client.post(self.URL, {
+            "name": "Stripped", "text": self.STRIPPED,
+            "consent_confirmed": True, "add_leading_zero": True},
+            format="json")
+        self.assertEqual(made.status_code, 201, made.data)
+        self.assertEqual(made.data["contact_count"], 2)
+        self.assertEqual(made.data["import"]["leading_zero_added"], 1)
+        pk = made.data["id"]
+        more = {"text": "1521205142,Rezaul", "consent_confirmed": True}
+        self.assertEqual(self.client.post(
+            f"{self.URL}{pk}/import/", more, format="json").status_code, 400)
+        more["add_leading_zero"] = True
+        done = self.client.post(
+            f"{self.URL}{pk}/import/", more, format="json")
+        self.assertEqual(done.status_code, 200, done.data)
+        self.assertEqual(done.data["leading_zero_added"], 1)
+        self.assertEqual(
+            self.client.get(f"{self.URL}{pk}/").data["contact_count"], 3)

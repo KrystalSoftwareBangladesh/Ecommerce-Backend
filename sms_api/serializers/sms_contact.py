@@ -30,6 +30,11 @@ class _ImportSourceMixin(serializers.Serializer):
     file = serializers.FileField(required=False)
     text = serializers.CharField(
         required=False, allow_blank=True, trim_whitespace=False)
+    add_leading_zero = serializers.BooleanField(
+        required=False, default=False,
+        help_text=(
+            "Retry a number that is invalid as written with the leading 0 "
+            "a spreadsheet may have removed."))
 
     def validate(self, attrs):
         upload, text = attrs.pop("file", None), attrs.pop("text", "")
@@ -74,6 +79,7 @@ class SmsContactImportReportSerializer(serializers.Serializer):
     valid = serializers.IntegerField()
     to_add = serializers.IntegerField()
     duplicates_in_file = serializers.IntegerField()
+    leading_zero_added = serializers.IntegerField()
     already_in_list = serializers.IntegerField()
     do_not_message = serializers.IntegerField()
     already_customers = serializers.IntegerField()
