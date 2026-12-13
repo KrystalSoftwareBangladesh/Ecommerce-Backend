@@ -12,7 +12,7 @@ bikkhato). Deployments differ by configuration, never by code.
 
 ## Stack
 
-Django 5.2.5 · DRF 3.16.1 · SimpleJWT · drf-spectacular · django-filter ·
+Django 5.2.20 · DRF 3.16.1 · SimpleJWT · drf-spectacular · django-filter ·
 PostgreSQL · gunicorn. Full list in `requirements.txt`.
 
 ## Architecture at a glance
