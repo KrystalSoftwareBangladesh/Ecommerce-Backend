@@ -59,8 +59,14 @@ def _has_number(cells):
     return any(len(re.sub(r"\D", "", cell)) >= 7 for cell in cells)
 
 
+def _looks_like_number(cell):
+    return len(re.sub(r"\D", "", cell)) >= 7
+
+
 def _clean_name(value):
-    return " ".join((value or "").split())[:MAX_NAME_LENGTH]
+    # A name is never a phone number: it would end up in the SMS text.
+    name = " ".join((value or "").split())[:MAX_NAME_LENGTH]
+    return "" if re.search(r"\d{7,}", re.sub(r"[\s\-]", "", name)) else name
 
 
 def _invalid_reason(raw, phone):
@@ -94,7 +100,7 @@ def parse_contacts(text):
         dialect = csv.excel
     records = list(csv.reader(io.StringIO(text), dialect))
 
-    phone_idx, name_idx, first_data = 0, 1, 0
+    phone_idx, name_idx, first_data, has_header = 0, 1, 0, False
     first = [cell.strip() for cell in records[0]] if records else []
     if first and not _has_number(first):
         lowered = [cell.lower() for cell in first]
@@ -107,6 +113,7 @@ def parse_contacts(text):
         named = [i for i, c in enumerate(lowered) if c in NAME_HEADERS]
         name_idx = named[0] if named else None
         first_data = 1
+        has_header = True
 
     rows, seen = [], set()
     invalid, invalid_total, duplicates, total = [], 0, 0, 0
@@ -116,24 +123,32 @@ def parse_contacts(text):
         cells = [cell.strip() for cell in record]
         if not any(cells):
             continue
-        total += 1
-        raw = cells[phone_idx] if phone_idx < len(cells) else ""
-        name = ""
-        if name_idx is not None and name_idx < len(cells):
-            name = _clean_name(cells[name_idx])
-        phone = canonical_phone(raw)
-        reason = _invalid_reason(raw, phone)
-        if reason:
-            invalid_total += 1
-            if len(invalid) < SAMPLE_INVALID:
-                invalid.append(
-                    {"row": number, "value": raw[:40], "reason": reason})
-            continue
-        if phone in seen:
-            duplicates += 1
-            continue
-        seen.add(phone)
-        rows.append((phone, name))
+        if not has_header and sum(map(_looks_like_number, cells)) > 1:
+            # Several numbers on one line (a comma-separated paste, or a
+            # row copied from a spreadsheet): each is its own contact,
+            # never a "name".
+            entries = [(c, "") for c in cells if c]
+        else:
+            raw = cells[phone_idx] if phone_idx < len(cells) else ""
+            name = ""
+            if name_idx is not None and name_idx < len(cells):
+                name = _clean_name(cells[name_idx])
+            entries = [(raw, name)]
+        for raw, name in entries:
+            total += 1
+            phone = canonical_phone(raw)
+            reason = _invalid_reason(raw, phone)
+            if reason:
+                invalid_total += 1
+                if len(invalid) < SAMPLE_INVALID:
+                    invalid.append(
+                        {"row": number, "value": raw[:40], "reason": reason})
+                continue
+            if phone in seen:
+                duplicates += 1
+                continue
+            seen.add(phone)
+            rows.append((phone, name))
     return {
         "rows": rows,
         "invalid": invalid,
@@ -272,8 +287,9 @@ def delete_contact_list(contact_list, user):
 def add_do_not_message(phone, note, user):
     """Put a number on the do-not-message list."""
     canonical = canonical_phone(phone)
-    if not canonical:
-        raise ValidationError({"phone": ["Enter a valid phone number."]})
+    reason = _invalid_reason(phone, canonical)
+    if reason:
+        raise ValidationError({"phone": [reason]})
     if SmsDoNotMessage.objects.filter(phone=canonical).exists():
         raise ValidationError(
             {"phone": ["This number is already on the list."]})

@@ -92,5 +92,12 @@ class SmsDoNotMessage(TimeStampedModel):
         verbose_name = "SMS do-not-message number"
         verbose_name_plural = "SMS do-not-message numbers"
 
+    def save(self, *args, **kwargs):
+        # One stored form, whatever the path (API, Django admin, shell):
+        # a different form would never match a recipient's number.
+        from sms_api.services.campaign import canonical_phone
+        self.phone = canonical_phone(self.phone) or self.phone
+        super().save(*args, **kwargs)
+
     def __str__(self):
         return self.phone
