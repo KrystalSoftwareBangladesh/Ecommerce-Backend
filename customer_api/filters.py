@@ -18,7 +18,7 @@ class CustomerFilter(django_filters.FilterSet):
     class Meta:
         model = CustomerProfile
         fields = [
-            "customer_type", "is_active",
+            "customer_type", "is_active", "sms_marketing_opt_out",
             "duplicate_phone", "duplicate_email",
         ]
 

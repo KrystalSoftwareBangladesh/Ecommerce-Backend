@@ -8,6 +8,8 @@ import uuid
 from EcommerceBackend.core.serializers.fields import PhoneField
 
 from customer_api.models import CustomerProfile
+from customer_api.models.customer import SmsMarketingChangedBy
+from customer_api.services.sms_preferences import set_sms_marketing_opt_out
 from sms_api.services.phone_verification import is_phone_verified
 
 User = get_user_model()
@@ -75,21 +77,28 @@ class CustomerProfileUpdateSerializer(serializers.ModelSerializer):
     last_name = serializers.CharField(source="user.last_name", required=False)
     # Optional on a partial update, but never cleared.
     phone = PhoneField(required=False)
+    sms_marketing_opt_out = serializers.BooleanField(required=False)
 
     class Meta:
         model = CustomerProfile
         fields = [
             "first_name", "middle_name", "last_name",
             "phone", "facebook_profile_url", "notes",
+            "sms_marketing_opt_out",
         ]
 
     def update(self, instance, validated_data):
         user_data = validated_data.pop("user", {})
+        opt_out = validated_data.pop("sms_marketing_opt_out", None)
         for attr, value in user_data.items():
             setattr(instance.user, attr, value)
         instance.user.save()
 
-        return super().update(instance, validated_data)
+        instance = super().update(instance, validated_data)
+        if opt_out is not None:
+            set_sms_marketing_opt_out(
+                instance, opt_out, SmsMarketingChangedBy.STAFF)
+        return instance
 
 
 class CustomerProfileSelfUpdateSerializer(CustomerProfileUpdateSerializer):
@@ -104,6 +113,30 @@ class CustomerProfileSelfUpdateSerializer(CustomerProfileUpdateSerializer):
             "first_name", "middle_name", "last_name",
             "facebook_profile_url",
         ]
+
+
+class CustomerSmsPreferencesSerializer(serializers.ModelSerializer):
+    """
+    A customer's own promotional SMS preference
+    (`/api/v1/customers/me/sms-preferences/`).
+    """
+
+    class Meta:
+        model = CustomerProfile
+        fields = [
+            "sms_marketing_opt_out", "sms_marketing_changed_at",
+            "sms_marketing_changed_by",
+        ]
+        read_only_fields = [
+            "sms_marketing_changed_at", "sms_marketing_changed_by",
+        ]
+
+    def update(self, instance, validated_data):
+        if "sms_marketing_opt_out" in validated_data:
+            set_sms_marketing_opt_out(
+                instance, validated_data["sms_marketing_opt_out"],
+                SmsMarketingChangedBy.CUSTOMER)
+        return instance
 
 
 class CustomerProfileListSerializer(serializers.ModelSerializer):
@@ -144,7 +177,8 @@ class CustomerProfileDetailSerializer(serializers.ModelSerializer):
             "middle_name", "last_name", "phone", "phone_verified", "role",
             "facebook_profile_url",
             "customer_type", "notes", "is_active", "created_at",
-            "updated_at",
+            "updated_at", "sms_marketing_opt_out",
+            "sms_marketing_changed_at", "sms_marketing_changed_by",
         ]
 
 

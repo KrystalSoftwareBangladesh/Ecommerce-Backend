@@ -1319,3 +1319,134 @@ class CustomerSelfProfilePhoneTest(TestCase):
         self.assertEqual(self.user.first_name, "Renamed")
         self.assertEqual(self.profile.phone, "+8801711000321")
         self.assertEqual(self.user.phone, "+8801711000321")
+
+
+class SmsMarketingOptOutTest(TestCase):
+    """Promotional SMS opt-out (issue #702)."""
+
+    ME = "/api/v1/customers/me/sms-preferences/"
+
+    def setUp(self):
+        self.user = User.objects.create_user(
+            username="opt-a", email="opt-a@example.com",
+            password="TestPass123!", phone="+8801711000501", role="CUSTOMER")
+        self.profile = CustomerProfile.objects.create(
+            user=self.user, customer_type="WEBSITE")
+        self.other_user = User.objects.create_user(
+            username="opt-b", email="opt-b@example.com",
+            password="TestPass123!", phone="+8801711000502", role="CUSTOMER")
+        self.other = CustomerProfile.objects.create(
+            user=self.other_user, customer_type="WEBSITE")
+        self.client = APIClient()
+        self.client.force_authenticate(user=self.user)
+
+    def _staff(self, *codenames):
+        staff = User.objects.create_user(
+            username="opt-staff", email="opt-staff@example.com",
+            password="TestPass123!", role="STAFF")
+        staff.user_permissions.add(*Permission.objects.filter(
+            content_type__app_label="customer_api", codename__in=codenames))
+        client = APIClient()
+        client.force_authenticate(user=staff)
+        return client
+
+    def test_default_is_opted_in(self):
+        resp = self.client.get(self.ME)
+        self.assertEqual(resp.status_code, 200)
+        self.assertFalse(resp.data["sms_marketing_opt_out"])
+        self.assertIsNone(resp.data["sms_marketing_changed_at"])
+
+    def test_customer_opts_out_and_back_in(self):
+        resp = self.client.patch(
+            self.ME, {"sms_marketing_opt_out": True}, format="json")
+        self.assertEqual(resp.status_code, 200)
+        self.assertTrue(resp.data["sms_marketing_opt_out"])
+        self.assertEqual(resp.data["sms_marketing_changed_by"], "CUSTOMER")
+        self.assertIsNotNone(resp.data["sms_marketing_changed_at"])
+        self.profile.refresh_from_db()
+        self.assertTrue(self.profile.sms_marketing_opt_out)
+        back = self.client.patch(
+            self.ME, {"sms_marketing_opt_out": False}, format="json")
+        self.assertFalse(back.data["sms_marketing_opt_out"])
+
+    def test_the_same_value_changes_nothing(self):
+        self.client.patch(
+            self.ME, {"sms_marketing_opt_out": True}, format="json")
+        self.profile.refresh_from_db()
+        first = self.profile.sms_marketing_changed_at
+        self.client.patch(
+            self.ME, {"sms_marketing_opt_out": True}, format="json")
+        self.profile.refresh_from_db()
+        self.assertEqual(self.profile.sms_marketing_changed_at, first)
+
+    def test_only_the_own_profile_and_only_that_field(self):
+        resp = self.client.patch(self.ME, {
+            "sms_marketing_opt_out": True,
+            "sms_marketing_changed_by": "STAFF",
+            "notes": "x"}, format="json")
+        self.assertEqual(resp.status_code, 200)
+        self.profile.refresh_from_db()
+        self.other.refresh_from_db()
+        self.assertEqual(self.profile.sms_marketing_changed_by, "CUSTOMER")
+        self.assertEqual(self.profile.notes, "")
+        self.assertFalse(self.other.sms_marketing_opt_out)
+
+    def test_requires_authentication_and_a_profile(self):
+        self.assertIn(APIClient().get(self.ME).status_code, (401, 403))
+        no_profile = User.objects.create_user(
+            username="opt-none", email="opt-none@example.com",
+            password="TestPass123!")
+        client = APIClient()
+        client.force_authenticate(user=no_profile)
+        self.assertEqual(client.get(self.ME).status_code, 404)
+
+    def test_put_and_delete_are_not_allowed(self):
+        self.assertEqual(self.client.put(
+            self.ME, {"sms_marketing_opt_out": True},
+            format="json").status_code, 405)
+        self.assertEqual(self.client.delete(self.ME).status_code, 405)
+
+    def test_staff_can_set_it_with_change_permission(self):
+        staff = self._staff("change_customerprofile")
+        resp = staff.patch(
+            f"/api/v1/customers/{self.profile.id}/",
+            {"sms_marketing_opt_out": True}, format="json")
+        self.assertEqual(resp.status_code, 200)
+        self.profile.refresh_from_db()
+        self.assertTrue(self.profile.sms_marketing_opt_out)
+        self.assertEqual(self.profile.sms_marketing_changed_by, "STAFF")
+
+    def test_staff_without_permission_cannot_set_another_customers(self):
+        staff = self._staff("view_customerprofile")
+        resp = staff.patch(
+            f"/api/v1/customers/{self.profile.id}/",
+            {"sms_marketing_opt_out": True}, format="json")
+        self.assertEqual(resp.status_code, 403)
+        self.profile.refresh_from_db()
+        self.assertFalse(self.profile.sms_marketing_opt_out)
+
+    def test_a_customer_cannot_use_the_staff_update_for_it(self):
+        resp = self.client.patch(
+            f"/api/v1/customers/{self.profile.id}/",
+            {"sms_marketing_opt_out": True}, format="json")
+        self.assertEqual(resp.status_code, 200)
+        self.profile.refresh_from_db()
+        self.assertFalse(self.profile.sms_marketing_opt_out)
+
+    def test_detail_returns_it_and_list_filters_by_it(self):
+        self.client.patch(
+            self.ME, {"sms_marketing_opt_out": True}, format="json")
+        staff = self._staff("view_customerprofile")
+        detail = staff.get(f"/api/v1/customers/{self.profile.id}/")
+        self.assertTrue(detail.data["sms_marketing_opt_out"])
+        self.assertEqual(
+            detail.data["sms_marketing_changed_by"], "CUSTOMER")
+        listing = staff.get("/api/v1/customers/?sms_marketing_opt_out=true")
+        rows = listing.data["results"] if "results" in listing.data \
+            else listing.data["data"]["results"]
+        self.assertEqual([row["id"] for row in rows], [self.profile.id])
+
+    def test_the_service_rejects_an_unknown_source(self):
+        from customer_api.services import set_sms_marketing_opt_out
+        with self.assertRaises(ValueError):
+            set_sms_marketing_opt_out(self.profile, True, "ROBOT")
