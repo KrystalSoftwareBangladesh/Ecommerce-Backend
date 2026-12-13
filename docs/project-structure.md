@@ -294,9 +294,11 @@ Ecommerce-Backend/
 │
 ├── sms_api/                          # SMS gateway and log (issue#632)
 │   ├── models/{sms_log.py,phone_verification.py,sms_template.py,
-│   │          sms_campaign.py}      # SmsLog (+ send_test_sms,
+│   │          sms_campaign.py,
+│   │          sms_contact.py}       # SmsLog (+ send_test_sms,
 │   │                                 # check_sms_delivery); PhoneVerification;
-│   │                                 # SmsTemplate; SmsCampaign, SmsCampaignRecipient
+│   │                                 # SmsTemplate; SmsCampaign, SmsCampaignRecipient;
+│   │                                 # SmsContactList, SmsContact, SmsDoNotMessage
 │   ├── providers/                     # get_provider(); base.py, console.py,
 │   │                                 # songbird.py (Songbird Telecom adapter)
 │   ├── services/sms.py                # SmsService.queue/send, check_delivery,
@@ -306,11 +308,15 @@ Ecommerce-Backend/
 │   ├── services/welcome.py            # queue_welcome_sms (sign-up)
 │   ├── services/templates.py          # placeholders, render, SMS size
 │   ├── services/campaign.py           # audience, start/schedule/cancel, batch dispatcher
-│   ├── serializers/{sms_log.py,phone_verification.py,sms_template.py,sms_campaign.py}
+│   ├── services/contacts.py           # CSV/text import parser and preview, lists, do-not-message
+│   ├── serializers/{sms_log.py,phone_verification.py,sms_template.py,sms_campaign.py,
+│   │               sms_contact.py}
 │   ├── views/v1/sms_log.py            # /api/v1/sms-logs/ (+ send-test, check-status)
 │   ├── views/v1/phone_verification.py # /api/v1/phone-verifications/ (read-only history)
 │   ├── views/v1/sms_template.py       # /api/v1/sms-templates/ (+ preview)
 │   ├── views/v1/sms_campaign.py       # /api/v1/sms-campaigns/ (+ preview, send, cancel, test-send)
+│   ├── views/v1/sms_contact.py        # /api/v1/sms-contact-lists/ (+ import-preview, import, contacts),
+│   │                                 # /api/v1/sms-do-not-message/
 │   ├── urls/{__init__.py,v1.py}
 │   ├── constants.py                   # SmsStatus, SmsType
 │   ├── tasks.py                       # Celery send + stale-log recovery

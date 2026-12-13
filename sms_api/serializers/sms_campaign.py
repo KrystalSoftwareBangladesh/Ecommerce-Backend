@@ -7,7 +7,7 @@ from EcommerceBackend.core.serializers.fields import PhoneField
 from customer_api.models import CustomerProfile
 
 from sms_api.constants import AudienceType, CampaignStatus
-from sms_api.models import SmsCampaign, SmsTemplate
+from sms_api.models import SmsCampaign, SmsContactList, SmsTemplate
 from sms_api.services import campaign as campaign_service
 from sms_api.services import templates
 
@@ -24,6 +24,11 @@ class SmsCampaignSerializer(serializers.ModelSerializer):
         many=True,
         required=False,
     )
+    contact_lists = serializers.PrimaryKeyRelatedField(
+        queryset=SmsContactList.objects.filter(is_active=True),
+        many=True,
+        required=False,
+    )
     progress = serializers.SerializerMethodField()
     size = serializers.SerializerMethodField()
 
@@ -31,8 +36,9 @@ class SmsCampaignSerializer(serializers.ModelSerializer):
         model = SmsCampaign
         fields = [
             "id", "name", "template", "message", "audience_type",
-            "customers", "status", "scheduled_at", "started_at",
-            "finished_at", "total_recipients", "skipped", "progress",
+            "customers", "contact_lists", "status", "scheduled_at",
+            "started_at", "finished_at", "total_recipients", "skipped",
+            "progress",
             "size", "created_by", "created_at", "updated_at",
         ]
         read_only_fields = [
@@ -85,33 +91,47 @@ class SmsCampaignSerializer(serializers.ModelSerializer):
         audience = attrs.get(
             "audience_type",
             instance.audience_type if instance else AudienceType.ALL)
-        if audience == AudienceType.ALL:
-            attrs["customers"] = []
-        else:
+        lists = attrs.get(
+            "contact_lists",
+            list(instance.contact_lists.all()) if instance else [])
+        if audience == AudienceType.SELECTED:
             customers = attrs.get(
                 "customers",
                 list(instance.customers.all()) if instance else [])
             if not customers:
                 raise serializers.ValidationError(
                     {"customers": ["Choose at least one customer."]})
+        else:
+            attrs["customers"] = []
+            if audience == AudienceType.NONE and not lists:
+                raise serializers.ValidationError({
+                    "contact_lists": ["Choose at least one imported list."]
+                })
         return attrs
 
     def create(self, validated_data):
         customers = validated_data.pop("customers", [])
+        lists = validated_data.pop("contact_lists", [])
         campaign = super().create(validated_data)
         campaign.customers.set(customers)
+        campaign.contact_lists.set(lists)
         return campaign
 
     def update(self, instance, validated_data):
         customers = validated_data.pop("customers", None)
+        lists = validated_data.pop("contact_lists", None)
         campaign = super().update(instance, validated_data)
         if customers is not None:
             campaign.customers.set(customers)
+        if lists is not None:
+            campaign.contact_lists.set(lists)
         return campaign
 
 
 class SmsCampaignPreviewSerializer(serializers.Serializer):
     recipients = serializers.IntegerField()
+    from_customers = serializers.IntegerField()
+    from_lists = serializers.IntegerField()
     skipped = serializers.DictField(child=serializers.IntegerField())
     skipped_total = serializers.IntegerField()
     total_parts = serializers.IntegerField()

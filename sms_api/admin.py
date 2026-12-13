@@ -5,6 +5,9 @@ from sms_api.models import (
     PhoneVerification,
     SmsCampaign,
     SmsCampaignRecipient,
+    SmsContact,
+    SmsContactList,
+    SmsDoNotMessage,
     SmsLog,
     SmsTemplate,
 )
@@ -114,3 +117,43 @@ class SmsCampaignAdmin(admin.ModelAdmin):
 
     def has_delete_permission(self, request, obj=None):
         return False
+
+
+@admin.register(SmsContactList)
+class SmsContactListAdmin(admin.ModelAdmin):
+    """Read-only: lists are imported through the API."""
+
+    list_display = ("id", "name", "source", "is_active", "created_by",
+                    "created_at")
+    list_filter = ("is_active",)
+    search_fields = ("name", "source")
+    readonly_fields = [f.name for f in SmsContactList._meta.fields]
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
+
+
+@admin.register(SmsContact)
+class SmsContactAdmin(admin.ModelAdmin):
+    list_display = ("id", "phone", "name", "contact_list")
+    search_fields = ("phone", "name")
+    readonly_fields = [f.name for f in SmsContact._meta.fields]
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
+
+@admin.register(SmsDoNotMessage)
+class SmsDoNotMessageAdmin(admin.ModelAdmin):
+    list_display = ("id", "phone", "note", "created_by", "created_at")
+    search_fields = ("phone", "note")
+    readonly_fields = ("created_by",)
