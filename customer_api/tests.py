@@ -981,6 +981,32 @@ class CustomerDuplicateFilterTestCase(TestCase):
             {profile_only.id, none.id, empty.id})
         self.assertEqual(both.data["count"], 4)
 
+    def test_phone_valid_checks_the_phone_the_list_shows(self):
+        good = self._profile("v1", phone="01711000030")
+        spaced = self._profile("v2", phone="+880 1711-000031")
+        on_user = self._profile("v3")
+        User.objects.filter(pk=on_user.user_id).update(
+            phone="+8801711000032")
+        letters = self._profile("v4", phone="017abc")
+        short = self._profile("v5", phone="12345")
+        # The account's phone wins over a valid profile phone.
+        shadowed = self._profile("v6", phone="01711000033")
+        User.objects.filter(pk=shadowed.user_id).update(phone="N/A")
+        none = self._profile("v7")
+
+        yes = self.client.get(f"{self.url}?phone_valid=true")
+        no = self.client.get(f"{self.url}?phone_valid=false")
+        both = self.client.get(self.url)
+
+        self.assertEqual(
+            {r["id"] for r in yes.data["results"]},
+            {good.id, spaced.id, on_user.id})
+        self.assertEqual(
+            {r["id"] for r in no.data["results"]},
+            {letters.id, short.id, shadowed.id})
+        self.assertEqual(both.data["count"], 7)
+        self.assertNotIn(none.id, {r["id"] for r in no.data["results"]})
+
     def test_has_email_true_false_and_omitted(self):
         with_email = self._profile("m1")
         none = self._profile("m2")

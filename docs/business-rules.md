@@ -575,6 +575,12 @@ replace `CustomerProfile.phone` and later serve as a login credential.
   user account has (or has no) phone. It reads `User.phone` only, so a phone
   that exists only on `CustomerProfile.phone` counts as no phone; omitted
   means no filtering.
+- **Valid or invalid phone (issue #723).**
+  `GET /api/v1/customers/?phone_valid=true|false` checks the phone the list
+  shows (`User.phone`, else `CustomerProfile.phone`) with the shared rule
+  (separators ignored, optional leading `+`, 7 to 15 digits): `true` keeps
+  the valid ones, `false` the customers that have a phone which is not
+  valid. A customer with no phone is in neither; use `has_phone` for them.
 - **Customers with an email (issue #719).**
   `GET /api/v1/customers/?has_email=true|false` keeps the customers whose
   user account has (or has no) email, the same way `has_phone` does for
