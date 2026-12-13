@@ -11,6 +11,10 @@ from .email_verification import (
     EmailVerificationRequestView, EmailVerificationConfirmView,
     EmailVerificationStatusView,
 )
+from .phone_verification import (
+    PhoneVerificationRequestView, PhoneVerificationConfirmView,
+    PhoneVerificationStatusView,
+)
 
 
 __all__ = [
@@ -19,4 +23,6 @@ __all__ = [
     UserProfileView, PermissionListView, GroupViewSet,
     "UserExistenceCheckView", "UserViewSet", "EmailVerificationRequestView",
     'EmailVerificationConfirmView', 'EmailVerificationStatusView',
+    'PhoneVerificationRequestView', 'PhoneVerificationConfirmView',
+    'PhoneVerificationStatusView',
 ]

@@ -1,5 +1,6 @@
 from django.contrib.auth import get_user_model
 
+from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
 
 import uuid
@@ -7,6 +8,9 @@ import uuid
 from EcommerceBackend.core.serializers.fields import PhoneField
 
 from customer_api.models import CustomerProfile
+from customer_api.models.customer import SmsMarketingChangedBy
+from customer_api.services.sms_preferences import set_sms_marketing_opt_out
+from sms_api.services.phone_verification import is_phone_verified
 
 User = get_user_model()
 
@@ -73,39 +77,72 @@ class CustomerProfileUpdateSerializer(serializers.ModelSerializer):
     last_name = serializers.CharField(source="user.last_name", required=False)
     # Optional on a partial update, but never cleared.
     phone = PhoneField(required=False)
+    sms_marketing_opt_out = serializers.BooleanField(required=False)
 
     class Meta:
         model = CustomerProfile
         fields = [
             "first_name", "middle_name", "last_name",
             "phone", "facebook_profile_url", "notes",
+            "sms_marketing_opt_out",
         ]
 
     def update(self, instance, validated_data):
         user_data = validated_data.pop("user", {})
+        opt_out = validated_data.pop("sms_marketing_opt_out", None)
         for attr, value in user_data.items():
             setattr(instance.user, attr, value)
         instance.user.save()
 
-        return super().update(instance, validated_data)
+        instance = super().update(instance, validated_data)
+        if opt_out is not None:
+            set_sms_marketing_opt_out(
+                instance, opt_out, SmsMarketingChangedBy.STAFF)
+        return instance
 
 
 class CustomerProfileSelfUpdateSerializer(CustomerProfileUpdateSerializer):
     """
-    A customer editing their own profile: name, phone and Facebook URL
-    only. The staff note and the customer type are ignored if sent.
+    A customer editing their own profile: name and Facebook URL only
+    (issue #694). The phone, the staff note and the customer type are
+    ignored if sent: a phone is changed by staff.
     """
 
     class Meta(CustomerProfileUpdateSerializer.Meta):
         fields = [
             "first_name", "middle_name", "last_name",
-            "phone", "facebook_profile_url",
+            "facebook_profile_url",
         ]
+
+
+class CustomerSmsPreferencesSerializer(serializers.ModelSerializer):
+    """
+    A customer's own promotional SMS preference
+    (`/api/v1/customers/me/sms-preferences/`).
+    """
+
+    class Meta:
+        model = CustomerProfile
+        fields = [
+            "sms_marketing_opt_out", "sms_marketing_changed_at",
+            "sms_marketing_changed_by",
+        ]
+        read_only_fields = [
+            "sms_marketing_changed_at", "sms_marketing_changed_by",
+        ]
+
+    def update(self, instance, validated_data):
+        if "sms_marketing_opt_out" in validated_data:
+            set_sms_marketing_opt_out(
+                instance, validated_data["sms_marketing_opt_out"],
+                SmsMarketingChangedBy.CUSTOMER)
+        return instance
 
 
 class CustomerProfileListSerializer(serializers.ModelSerializer):
     full_name = serializers.CharField(source="user.full_name", read_only=True)
     email = serializers.EmailField(source="user.email", read_only=True)
+    phone = serializers.CharField(source="account_phone", read_only=True)
 
     class Meta:
         model = CustomerProfile
@@ -121,13 +158,27 @@ class CustomerProfileDetailSerializer(serializers.ModelSerializer):
     middle_name = serializers.CharField(
         source="user.middle_name", read_only=True)
     last_name = serializers.CharField(source="user.last_name", read_only=True)
+    role = serializers.CharField(source="user.role", read_only=True)
+    phone = serializers.CharField(source="account_phone", read_only=True)
+    phone_verified = serializers.SerializerMethodField()
+    # The account behind the profile, e.g. to read its phone verification
+    # history (`/api/v1/phone-verifications/?user=<id>`).
+    user_id = serializers.IntegerField(read_only=True)
+
+    @extend_schema_field(serializers.BooleanField())
+    def get_phone_verified(self, obj):
+        # Verification belongs to User.phone, not the profile's own phone.
+        return is_phone_verified(obj.user)
 
     class Meta:
         model = CustomerProfile
         fields = [
-            "id", "full_name", "email", "first_name", "middle_name",
-            "last_name", "phone", "facebook_profile_url", "customer_type",
-            "notes", "is_active", "created_at", "updated_at",
+            "id", "user_id", "full_name", "email", "first_name",
+            "middle_name", "last_name", "phone", "phone_verified", "role",
+            "facebook_profile_url",
+            "customer_type", "notes", "is_active", "created_at",
+            "updated_at", "sms_marketing_opt_out",
+            "sms_marketing_changed_at", "sms_marketing_changed_by",
         ]
 
 

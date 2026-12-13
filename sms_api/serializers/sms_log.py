@@ -1,11 +1,10 @@
 # sms_api/serializers/sms_log.py
-from django.conf import settings
-
 from rest_framework import serializers
 
 from EcommerceBackend.core.serializers.fields import PhoneField
 
 from sms_api.models import SmsLog
+from sms_api.services.sms import sms_sender_label
 
 
 MAX_TEST_MESSAGE_LENGTH = 480
@@ -40,12 +39,22 @@ class SmsLogSerializer(serializers.ModelSerializer):
             "error_message",
             "sent_at",
             "related_user",
+            "campaign",
             "created_by",
             "created_by_name",
             "created_at",
             "updated_at",
         ]
         read_only_fields = fields
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        # A message carrying a secret (a verification code) is never
+        # shown, even while it is still waiting to be sent.
+        redacted = instance.metadata.get("redacted_message")
+        if redacted:
+            data["message"] = redacted
+        return data
 
 
 class SendTestSmsSerializer(serializers.Serializer):
@@ -65,6 +74,6 @@ class SendTestSmsSerializer(serializers.Serializer):
     def validate(self, attrs):
         attrs.setdefault(
             "message",
-            f"Test message from {settings.PROJECT_NAME}.",
+            f"Test message from {sms_sender_label()}.",
         )
         return attrs

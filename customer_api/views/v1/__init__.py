@@ -5,9 +5,11 @@ from .customer_profile import (
 from .customer_address import (
     CustomerAddressViewSet,
 )
+from .sms_preferences import CustomerSmsPreferencesView
 
 
 __all__ = [
     "CustomerViewSet",
     "CustomerAddressViewSet",
+    "CustomerSmsPreferencesView",
 ]

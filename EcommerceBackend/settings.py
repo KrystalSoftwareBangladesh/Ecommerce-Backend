@@ -439,6 +439,17 @@ CATEGORY_NAVIGATION_CACHE_TTL = 60 * 60 * 24  # 24 hours
 # staleness window for an invalidation event the code has no hook for.
 CMS_PUBLIC_CACHE_TTL = 60 * 5  # 5 minutes
 
+# Bulk SMS campaigns (issue #706): messages are sent batch by batch, never
+# all at once. A batch of SMS_CAMPAIGN_BATCH_SIZE, then at least
+# SMS_CAMPAIGN_BATCH_INTERVAL seconds before the next.
+SMS_CAMPAIGN_BATCH_SIZE = int(
+    getattr(env, "SMS_CAMPAIGN_BATCH_SIZE_SETTINGS", 100))
+SMS_CAMPAIGN_BATCH_INTERVAL = int(
+    getattr(env, "SMS_CAMPAIGN_BATCH_INTERVAL_SETTINGS", 60))
+# Quiet-hours warning only (9:00-21:00 local time); never blocks a send.
+SMS_CAMPAIGN_TIMEZONE = getattr(
+    env, "SMS_CAMPAIGN_TIMEZONE_SETTINGS", "Asia/Dhaka")
+
 # Celery
 CELERY_BROKER_URL = CELERY_BROKER_URL_SETTINGS
 # EcommerceBackend is not a Django app, so autodiscover skips it.
@@ -456,6 +467,11 @@ CELERY_BEAT_SCHEDULE = {
     "recover-stale-sms-logs": {
         "task": "sms_api.tasks.recover_stale_sms_logs_task",
         "schedule": 10 * 60,
+    },
+    "dispatch-sms-campaigns": {
+        "task": "sms_api.tasks.dispatch_sms_campaigns_task",
+        # Never slower than the gap, so a short gap is not stretched.
+        "schedule": max(5, min(30, SMS_CAMPAIGN_BATCH_INTERVAL)),
     },
     "cms-publish-scheduled": {
         "task": "cms_api.tasks.run_scheduled_publishing_task",
@@ -484,12 +500,26 @@ PASSWORD_RESET_TIMEOUT = 3600  # 1 hour, in seconds
 
 # SMS (sms_api). Optional in env.py: a deployment without these
 # settings logs messages ("console") instead of sending them.
-SMS_PROVIDER = getattr(env, "SMS_PROVIDER_SETTINGS", "console")
-SONGBIRD_SMS_BASE_URL = getattr(
-    env,
-    "SONGBIRD_SMS_BASE_URL_SETTINGS",
-    "http://sms.songbirdtelecom.com:8746",
+# The one stored form of User.phone. Defaults to Bangladesh: "+88" and 11
+# digits (e.g. +8801712345678). Another deployment sets its own.
+USER_PHONE_PATTERN = getattr(
+    env, "USER_PHONE_PATTERN_SETTINGS", r"^\+88\d{11}$"
 )
+# Completes a local number typed at login ("01712345678") into the stored
+# form. Defaults to Bangladesh, like USER_PHONE_PATTERN.
+USER_PHONE_LOGIN_PREFIX = getattr(
+    env, "USER_PHONE_LOGIN_PREFIX_SETTINGS", "+88"
+)
+USER_PHONE_MESSAGE = getattr(
+    env,
+    "USER_PHONE_MESSAGE_SETTINGS",
+    "Enter the phone number as +88 followed by 11 digits, "
+    "e.g. +8801712345678.",
+)
+
+SMS_PROVIDER = getattr(env, "SMS_PROVIDER_SETTINGS", "console")
+# The gateway address has no default in code: it comes from env.py.
+SONGBIRD_SMS_BASE_URL = getattr(env, "SONGBIRD_SMS_BASE_URL_SETTINGS", "")
 SONGBIRD_SMS_API_KEY = getattr(env, "SONGBIRD_SMS_API_KEY_SETTINGS", "")
 SONGBIRD_SMS_SECRET_KEY = getattr(
     env, "SONGBIRD_SMS_SECRET_KEY_SETTINGS", ""

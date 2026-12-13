@@ -37,6 +37,21 @@ urlpatterns = [
         name='email-verification-status',
     ),
     path(
+        'auth/phone-verification/request/',
+        v1.PhoneVerificationRequestView.as_view(),
+        name='phone-verification-request',
+    ),
+    path(
+        'auth/phone-verification/confirm/',
+        v1.PhoneVerificationConfirmView.as_view(),
+        name='phone-verification-confirm',
+    ),
+    path(
+        'auth/phone-verification/status/',
+        v1.PhoneVerificationStatusView.as_view(),
+        name='phone-verification-status',
+    ),
+    path(
         'auth/password-reset/request/',
         v1.PasswordResetRequestView.as_view(),
         name='password-reset-request',

@@ -1,8 +1,44 @@
 # sms_api/serializers/__init__.py
+from .phone_verification import PhoneVerificationSerializer
+from .sms_contact import (
+    SmsContactImportPreviewSerializer,
+    SmsContactImportReportSerializer,
+    SmsContactImportSerializer,
+    SmsContactListCreateSerializer,
+    SmsContactListSerializer,
+    SmsContactSerializer,
+    SmsDoNotMessageSerializer,
+)
 from .sms_log import SendTestSmsSerializer, SmsLogSerializer
+from .sms_campaign import (
+    SmsCampaignPreviewSerializer,
+    SmsCampaignSendSerializer,
+    SmsCampaignSerializer,
+    SmsCampaignTestSendSerializer,
+)
+from .sms_template import (
+    SmsTemplatePreviewRequestSerializer,
+    SmsTemplatePreviewSerializer,
+    SmsTemplateSerializer,
+)
 
 
 __all__ = [
+    "PhoneVerificationSerializer",
     "SendTestSmsSerializer",
+    "SmsCampaignPreviewSerializer",
+    "SmsCampaignSendSerializer",
+    "SmsCampaignSerializer",
+    "SmsCampaignTestSendSerializer",
+    "SmsContactImportPreviewSerializer",
+    "SmsContactImportReportSerializer",
+    "SmsContactImportSerializer",
+    "SmsContactListCreateSerializer",
+    "SmsContactListSerializer",
+    "SmsContactSerializer",
+    "SmsDoNotMessageSerializer",
     "SmsLogSerializer",
+    "SmsTemplatePreviewRequestSerializer",
+    "SmsTemplatePreviewSerializer",
+    "SmsTemplateSerializer",
 ]

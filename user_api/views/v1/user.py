@@ -8,12 +8,14 @@ from rest_framework import generics, permissions
 from rest_framework import status
 from rest_framework import viewsets
 
+from django.db.models import Exists, OuterRef
 from django_filters.rest_framework import DjangoFilterBackend
 
 from drf_spectacular.utils import extend_schema, OpenApiResponse
 
 from EcommerceBackend.core.permission import ModelPermissionAccess
 
+from sms_api.models import PhoneVerification
 from user_api.filters import UserFilter
 from user_api.models import User
 from user_api.serializers import (
@@ -21,6 +23,7 @@ from user_api.serializers import (
     UserExistenceCheckSerializer, UserListSerializer, UserDetailSerializer,
     UserCreateSerializer, UserUpdateSerializer, ChangeUserPasswordSerializer,
     ChangeUserUsernameSerializer, ChangeUserEmailSerializer,
+    UserSelfUpdateSerializer,
 )
 
 
@@ -42,8 +45,36 @@ class UserProfileView(generics.RetrieveUpdateAPIView):
             'groups__permissions',
         ).first()
 
+    def get_serializer_class(self):
+        if self.request and self.request.method in ("PUT", "PATCH"):
+            return UserSelfUpdateSerializer
+        return UserProfileSerializer
+
+    @extend_schema(
+        request=UserSelfUpdateSerializer,
+        responses={200: UserProfileSerializer},
+        description=(
+            "Update your own name and username. Email and phone can be "
+            "added only while the account has none (issue #696); once set "
+            "they are ignored here. Role and groups are never changed from "
+            "here."
+        ),
+    )
+    def update(self, request, *args, **kwargs):
+        # Always partial: a PUT missing a field leaves it as it is.
+        serializer = self.get_serializer(
+            self.get_object(), data=request.data, partial=True,
+        )
+        serializer.is_valid(raise_exception=True)
+        serializer.save()
+        return Response(
+            UserProfileSerializer(
+                self.get_object(), context=self.get_serializer_context(),
+            ).data
+        )
+
     def patch(self, request, *args, **kwargs):
-        return self.partial_update(request, *args, **kwargs)
+        return self.update(request, *args, **kwargs)
 
 
 @extend_schema(tags=["Users"])
@@ -82,7 +113,14 @@ class UserViewSet(viewsets.ModelViewSet):
             queryset = queryset.filter(is_superuser=False)
 
         if self.action in ["list", "retrieve"]:
-            queryset = queryset.prefetch_related("groups")
+            queryset = queryset.prefetch_related("groups").annotate(
+                # One query for every row's "phone verified" badge.
+                phone_verified=Exists(PhoneVerification.objects.filter(
+                    user=OuterRef("pk"),
+                    phone=OuterRef("phone"),
+                    verified_at__isnull=False,
+                )),
+            )
 
         return queryset
 

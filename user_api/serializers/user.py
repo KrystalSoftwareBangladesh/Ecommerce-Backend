@@ -3,11 +3,17 @@ from rest_framework import serializers
 
 from django.contrib.auth.models import Group
 from django.contrib.auth.password_validation import validate_password
+from django.db import IntegrityError, transaction
+from django.db.models import Q
+from django.utils import timezone
 
 from drf_spectacular.utils import extend_schema_field
 
 from email_api.models import EmailVerification
 from user_api.models import User
+from user_api.phone import (
+    PhoneVerifiedMixin, UserPhoneValidationMixin, clean_user_phone,
+)
 from .group import GroupSummarySerializer
 
 
@@ -19,8 +25,92 @@ class GroupPKRelatedField(serializers.PrimaryKeyRelatedField):
         }
 
 
-class UserProfileSerializer(serializers.ModelSerializer):
+class UserSelfUpdateSerializer(serializers.ModelSerializer):
+    """
+    What a signed-in user may change about their own account through
+    `PATCH /api/v1/users/me/` (issues #694, #696): the name and the username,
+    and an email or a phone **only while the account has none**; once set,
+    they are changed by staff, never from here. Role, groups and permissions
+    never. Any other field sent, and an email or phone sent while one is
+    already set, is ignored.
+    """
+
+    email = serializers.EmailField(required=False, allow_blank=True)
+    phone = serializers.CharField(
+        required=False, allow_blank=True, allow_null=True,
+    )
+
+    class Meta:
+        model = User
+        fields = [
+            'first_name', 'middle_name', 'last_name', 'username',
+            'email', 'phone',
+        ]
+
+    def to_internal_value(self, data):
+        # A value that is already set is dropped before validation, so a
+        # client sending the whole profile is never refused for it.
+        data = data.copy()
+        if self.instance is not None:
+            if self.instance.email:
+                data.pop('email', None)
+            if self.instance.phone:
+                data.pop('phone', None)
+        return super().to_internal_value(data)
+
+    def validate_email(self, value):
+        value = (value or '').strip().lower()
+        if not value:
+            return ''
+        if User.objects.filter(email__iexact=value).exclude(
+            pk=self.instance.pk
+        ).exists():
+            raise serializers.ValidationError(
+                "A user with this email already exists."
+            )
+        return value
+
+    def validate_phone(self, value):
+        return clean_user_phone(value, exclude_pk=self.instance.pk)
+
+    def update(self, instance, validated_data):
+        email = validated_data.pop('email', None)
+        phone = validated_data.pop('phone', None)
+        try:
+            with transaction.atomic():
+                # Save only the name fields. A full save() would write the
+                # email and phone this request read back over a value a
+                # parallel request has just set.
+                for field, value in validated_data.items():
+                    setattr(instance, field, value)
+                if validated_data:
+                    instance.save(
+                        update_fields=[*validated_data, 'updated_at']
+                    )
+                # One conditional update per field: it only fills an empty
+                # value, so a parallel request cannot overwrite one just set.
+                if email:
+                    User.objects.filter(pk=instance.pk).filter(
+                        Q(email__isnull=True) | Q(email='')
+                    ).update(email=email, updated_at=timezone.now())
+                if phone:
+                    User.objects.filter(pk=instance.pk).filter(
+                        Q(phone__isnull=True) | Q(phone='')
+                    ).update(phone=phone, updated_at=timezone.now())
+        except IntegrityError:
+            # Another account took that email or phone in the meantime.
+            raise serializers.ValidationError(
+                "That email or phone number is already used by another "
+                "account."
+            )
+        instance.refresh_from_db()
+        return instance
+
+
+class UserProfileSerializer(UserPhoneValidationMixin, PhoneVerifiedMixin,
+                            serializers.ModelSerializer):
     email_verified = serializers.SerializerMethodField()
+    phone_verified = serializers.SerializerMethodField()
     password = serializers.CharField(
         write_only=True,
         # required=True,
@@ -44,8 +134,10 @@ class UserProfileSerializer(serializers.ModelSerializer):
         model = User
         fields = [
             'id', 'full_name', 'first_name', 'middle_name', 'last_name',
-            'email', 'username', 'password', 'confirm_password', 'groups',
+            'email', 'phone', 'username', 'password', 'confirm_password',
+            'groups',
             'permissions', 'is_superuser', 'role', 'email_verified',
+            'phone_verified',
         ]
         read_only_fields = ['id', 'is_superuser']
         write_only = ['password', 'confirm_password']
@@ -143,7 +235,8 @@ class UserProfileSerializer(serializers.ModelSerializer):
         return user
 
 
-class UserCreateSerializer(serializers.ModelSerializer):
+class UserCreateSerializer(UserPhoneValidationMixin,
+                           serializers.ModelSerializer):
     password = serializers.CharField(
         write_only=True,
         required=True,
@@ -164,6 +257,7 @@ class UserCreateSerializer(serializers.ModelSerializer):
             "middle_name",
             "last_name",
             "email",
+            "phone",
             "username",
             "password",
             "confirm_password",
@@ -205,7 +299,8 @@ class UserCreateSerializer(serializers.ModelSerializer):
         )
 
 
-class UserUpdateSerializer(serializers.ModelSerializer):
+class UserUpdateSerializer(UserPhoneValidationMixin,
+                           serializers.ModelSerializer):
     class Meta:
         model = User
         fields = [
@@ -215,6 +310,7 @@ class UserUpdateSerializer(serializers.ModelSerializer):
             "middle_name",
             "last_name",
             "email",
+            "phone",
             "username",
         ]
         read_only_fields = ["id"]
@@ -232,7 +328,8 @@ class UserUpdateSerializer(serializers.ModelSerializer):
         return value
 
 
-class UserListSerializer(serializers.ModelSerializer):
+class UserListSerializer(PhoneVerifiedMixin, serializers.ModelSerializer):
+    phone_verified = serializers.SerializerMethodField()
     groups = GroupSummarySerializer(
         many=True,
         read_only=True,
@@ -244,12 +341,15 @@ class UserListSerializer(serializers.ModelSerializer):
             "id",
             "full_name",
             "email",
+            "phone",
+            "phone_verified",
             "username",
             "groups",
         ]
 
 
-class UserDetailSerializer(serializers.ModelSerializer):
+class UserDetailSerializer(PhoneVerifiedMixin, serializers.ModelSerializer):
+    phone_verified = serializers.SerializerMethodField()
     groups = GroupSummarySerializer(
         many=True,
         read_only=True,
@@ -264,6 +364,8 @@ class UserDetailSerializer(serializers.ModelSerializer):
             "middle_name",
             "last_name",
             "email",
+            "phone",
+            "phone_verified",
             "username",
             "groups",
             "is_superuser",

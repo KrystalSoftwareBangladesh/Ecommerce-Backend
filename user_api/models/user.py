@@ -52,6 +52,14 @@ class User(AbstractUser):
         null=True,
         # unique=True,
     )
+    # One canonical form (see user_api/phone.py); null when not set.
+    phone = models.CharField(
+        max_length=20,
+        unique=True,
+        null=True,
+        blank=True,
+        error_messages={"unique": "A user with this phone number exists."},
+    )
     username = models.CharField(
         max_length=150,
         unique=True,
@@ -75,6 +83,8 @@ class User(AbstractUser):
     def save(self, *args, **kwargs):
         if self.email:
             self.email = self.email.strip().lower()
+        # Blank is "no phone": "" must never collide on the unique column.
+        self.phone = (self.phone or "").strip() or None
         super().save(*args, **kwargs)
 
     @property

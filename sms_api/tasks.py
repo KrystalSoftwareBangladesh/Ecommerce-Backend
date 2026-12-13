@@ -5,13 +5,18 @@ from django.utils import timezone
 from sms_api.constants import SmsStatus
 from sms_api.models import SmsLog
 from sms_api.providers import SmsDeliveryError
-from sms_api.services.sms import SmsService, recover_stale_sms_logs
+from sms_api.services.sms import (
+    SmsService,
+    recover_stale_sms_logs,
+    redact_finished_message,
+)
 
 
 def _fail(sms_log, error_message):
     sms_log.status = SmsStatus.FAILED
     sms_log.error_message = error_message
     sms_log.save(update_fields=["status", "error_message", "updated_at"])
+    redact_finished_message(sms_log)
 
 
 @shared_task(bind=True, max_retries=3)
@@ -53,3 +58,13 @@ def send_sms_task(self, sms_log_id):
 def recover_stale_sms_logs_task():
     """Periodic task scheduled by Celery Beat (CELERY_BEAT_SCHEDULE)."""
     return recover_stale_sms_logs()
+
+
+@shared_task
+def dispatch_sms_campaigns_task():
+    """
+    Periodic task scheduled by Celery Beat: starts due scheduled campaigns
+    and sends the next batch of every campaign that is due for one.
+    """
+    from sms_api.services.campaign import run_campaign_dispatch
+    return run_campaign_dispatch()

@@ -24,6 +24,7 @@ work. Workers can be scaled freely.
 | `expire-pending-orders` | `checkout_api.tasks.expire_pending_orders_task` | 5 min | Cancels PENDING storefront orders whose stock reservation expired, releases their stock and emails the customer. Then releases any other expired reservations. |
 | `recover-stale-email-logs` | `email_api.tasks.recover_stale_email_logs_task` | 10 min | Re-dispatches emails stuck in PENDING for 15+ minutes (order emails only; at most 3 times) and marks emails stuck in PROCESSING as FAILED. |
 | `recover-stale-sms-logs` | `sms_api.tasks.recover_stale_sms_logs_task` | 10 min | Re-dispatches SMS stuck in PENDING for 15+ minutes (at most 3 times) and marks SMS stuck in PROCESSING as FAILED (never resent: the gateway may already have accepted it). |
+| `dispatch-sms-campaigns` | `sms_api.tasks.dispatch_sms_campaigns_task` | 30 s (or the batch gap if shorter, minimum 5 s) | Starts SMS campaigns whose scheduled time is due, then sends the next batch (`SMS_CAMPAIGN_BATCH_SIZE`) of every campaign whose gap (`SMS_CAMPAIGN_BATCH_INTERVAL`) has passed. Needs Beat **and** a worker. Progress lives in the database, so a restart resumes where it stopped and never resends. |
 | `cms-publish-scheduled` | `cms_api.tasks.run_scheduled_publishing_task` | 5 min | Runs Wagtail's `publish_scheduled` sweep: publishes `CmsPage`/`CmsSection` revisions whose `go_live_at` is due and unpublishes live pages/sections whose `expire_at` has passed. Creates the same slug-change redirect an explicit API publish would for any `CmsPage` this moves (docs/cms-architecture.md §9, §12). |
 
 All three are safe to run concurrently and to rerun. The order/email work can
@@ -146,10 +147,15 @@ deployment logs SMS instead of sending them:
 
 | Setting | Meaning |
 |---|---|
+| `USER_PHONE_LOGIN_PREFIX_SETTINGS` | Optional, default `+88`. Completes a local number typed at login (`01712345678`) into the stored form. |
+| `USER_PHONE_PATTERN_SETTINGS`, `USER_PHONE_MESSAGE_SETTINGS` | Optional. The stored form of `User.phone` (regex and its error message); defaults to `+88` and 11 digits. |
 | `SMS_PROVIDER_SETTINGS` | `console` (default, logs only) or `songbird` |
-| `SONGBIRD_SMS_BASE_URL_SETTINGS` | Defaults to `http://sms.songbirdtelecom.com:8746` |
+| `SONGBIRD_SMS_BASE_URL_SETTINGS` | Required with `songbird`; no default in code (`.env.example` has the provider's address). Sending is refused with a "not configured" error while it is blank. |
 | `SONGBIRD_SMS_API_KEY_SETTINGS`, `SONGBIRD_SMS_SECRET_KEY_SETTINGS` | From the provider's interconnection mail. Never commit them. |
 | `SONGBIRD_SMS_CALLER_ID_SETTINGS` | The sender ID shown on the handset (operator-approved mask, or a number) |
+| `SMS_CAMPAIGN_BATCH_SIZE_SETTINGS` | Optional, default `100`. Messages of one campaign dispatched per batch (issue #706). |
+| `SMS_CAMPAIGN_BATCH_INTERVAL_SETTINGS` | Optional, default `60`. Seconds to wait between two batches of a campaign (the real gap is this plus up to one Beat tick). |
+| `SMS_CAMPAIGN_TIMEZONE_SETTINGS` | Optional, default `Asia/Dhaka`. Used to read a schedule time sent without an offset and for the quiet-hours warning (9:00-21:00). |
 
 - The gateway refuses unknown IPs (status `5400`): each server's outbound
   IP must be whitelisted by the provider before SMS can be sent from it.

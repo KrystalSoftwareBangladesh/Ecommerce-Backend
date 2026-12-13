@@ -540,6 +540,59 @@ product-question guest is the one exception: they give an email **or** a
 phone (see [Product questions](#product-questions)), so their account may
 have no phone. Phones are not verified by SMS yet.
 
+#### User phone
+
+`User.phone` (issue #669) is the account's one canonical phone, meant to
+replace `CustomerProfile.phone` and later serve as a login credential.
+
+- **Optional and unique.** A user may have none; a number belongs to at most
+  one user (database unique constraint). A blank value is stored as `NULL`,
+  never `""`, so any number of users can have no phone. Existing users are
+  not backfilled.
+- **One stored form**, set by `USER_PHONE_PATTERN_SETTINGS` (default
+  `^\+88\d{11}$`: `+88` and 11 digits, e.g. `+8801712345678`, 14
+  characters) with the message `USER_PHONE_MESSAGE_SETTINGS`. Separators are
+  removed first, so `+88 01712-345678` is accepted and stored as
+  `+8801712345678`. A deployment in another country sets its own pattern;
+  no code changes.
+- **Where.** Writable through staff user create/update
+  (`/api/v1/users/`), the profile serializer and signup; returned by the
+  user list, detail and profile responses. Signup requires it in this form
+  (a number another user has is refused) and still also fills
+  `CustomerProfile.phone` until that field is migrated.
+- **Not yet:** login by phone, one-time codes, and keeping the two phone
+  fields in sync when a customer edits their profile.
+- **A customer's phone is read from `User.phone` first** (issue #675), else
+  from `CustomerProfile.phone` until that field is migrated and removed
+  (`CustomerProfile.account_phone`). That value is what the customer list
+  and detail (`/api/v1/customers/`, also the `customer` inside a staff
+  order) and the signup response return, what the customer search and the
+  `duplicate_phone` filter compare, and what the staff-order "customer
+  needs a phone" check accepts. Writing `CustomerProfile.phone` through
+  `/api/v1/customers/` is unchanged and does not update `User.phone`.
+- **Duplicate phones on the users list (issue #700).**
+  `GET /api/v1/users/?duplicate_phone=true|false`, like `duplicate_email`
+  and the customers list filters. `User.phone` is unique in the database, so
+  it alone can never be duplicated: the filter uses the same effective phone
+  as the customer list (`User.phone`, else `CustomerProfile.phone`), counted
+  over every account (staff, owners and customers) even though the list
+  shows only staff and owners. `true` is the accounts that share a phone;
+  `false` is everything else, including accounts with no phone. Numbers are
+  compared exactly as stored, so one number in two formats is not matched.
+  The list still shows `User.phone` only.
+- **Copying existing phones (issue #671).**
+  `python manage.py migrate_profile_phone_to_user --dry-run` reports, and
+  without `--dry-run` copies, each `CustomerProfile.phone` onto its user in
+  the stored form (`01712345678` and `+88 01712-345678` both become
+  `+8801712345678`). It only fills a user with no phone, never overwrites,
+  never touches `CustomerProfile.phone`, and is safe to run again. Rows it
+  cannot copy are skipped and listed by `--report file.csv`: a phone that
+  does not convert (`invalid`), a user who already has another phone
+  (`user_has_other_phone`), a number another user already has
+  (`taken_by_other_user`) and a number several profiles claim
+  (`claimed_by_several_profiles`, left for a person to decide). Resolve the
+  skipped rows, run it again, and only then remove `CustomerProfile.phone`.
+
 ### Customer signup report
 
 `GET /api/v1/customers/reports/new-customers/` returns a day-by-day
@@ -550,6 +603,228 @@ with no signups and grouped by `created_at` date. Soft-deleted
 `customer_api.view_customerprofile` (issue #652), is not paginated, and does not honour the list endpoint's filters, search
 or ordering, since `days` already defines the window — mirroring
 `GET /api/v1/sales/reports/performance/`.
+
+### Login
+
+`POST /api/v1/auth/login/` takes `{credential, password}` (issue #698). The
+credential is an email, a username or a phone number, looked up by
+`user_api.credentials.find_user_by_credential`, the same lookup
+`EmailOrUsernameBackend` uses:
+
+- Order: email, then username, then phone, so a username that looks like a
+  phone number still wins. Email and username ignore case; a soft-deleted
+  account is never found.
+- A phone is matched against `User.phone` (the stored form). Accepted:
+  `+8801711000001`, `8801711000001` and the local `01711000001`, whose
+  leading `0` is completed with `USER_PHONE_LOGIN_PREFIX_SETTINGS` (default
+  `+88`, like the default phone pattern), spaces and dashes ignored. **An
+  unverified phone can log in**; a password is always required, and a phone
+  is not a credential on its own.
+- An unknown credential and a wrong password both return
+  `401 Invalid credential`, with the same response time (a dummy hash is
+  spent for an unknown one), so login never reveals which accounts exist.
+- A correct password on an inactive account returns
+  `403 This account is deactivated.` and no tokens (only after the password
+  is right, so a guesser learns nothing). Before #698 such an account got
+  tokens that every later request rejected.
+- An account with no usable password (a guest account) cannot log in.
+- `last_login` is not updated and there is no rate limit yet (issue #663).
+
+### Promotional SMS opt-out
+
+First step of bulk SMS campaigns (issue #702). A customer can opt out of
+**promotional** SMS; staff can set it too.
+
+- Stored on `CustomerProfile`: `sms_marketing_opt_out` (default `false`),
+  `sms_marketing_changed_at` and `sms_marketing_changed_by` (`CUSTOMER` or
+  `STAFF`). A change records when and by whom; setting the value it already
+  has changes nothing (`customer_api.services.set_sms_marketing_opt_out`).
+- **It only affects promotional SMS (campaigns).** Transactional SMS (phone
+  verification codes, the welcome SMS, order messages) are never blocked.
+- The customer reads and changes it through
+  `GET/PATCH /api/v1/customers/me/sms-preferences/` (signed-in, own profile
+  only, no id needed; 404 without a profile). It is not part of the customer's
+  own `PATCH /api/v1/customers/{id}/`.
+- Staff set it with `PATCH /api/v1/customers/{id}/`
+  (`change_customerprofile`); the customer detail returns the three fields
+  and the list filters with `?sms_marketing_opt_out=true|false`.
+- Campaigns (next issues) skip an opted-out customer, and a number is
+  skipped when **any** account with that number has opted out. The
+  preference is checked again when each message is sent.
+
+### SMS templates
+
+Step 2 of bulk SMS campaigns (issue #704): reusable message texts a campaign
+can start from (`sms_api.SmsTemplate`).
+
+- A template has a name and a body. The name is unique case-insensitively,
+  spaces collapsed, and a deleted template keeps its name taken. Delete is a
+  soft delete (`is_active`); there is no restore yet.
+- Placeholders: `{first_name}`, `{full_name}` and `{store}` (the store
+  address, `FRONTEND_BASE_URL`, as in the other SMS). A customer without a
+  name gets `Customer`. Anything else in braces, an unbalanced `{`/`}` or a
+  body over 1,000 characters is rejected when saving. Rendering is plain
+  substitution, never `str.format`, and a name that itself contains
+  `{store}` is not expanded.
+- **SMS size** (`describe_sms`): characters, encoding and parts. GSM-7 holds
+  160 characters in one SMS and 153 per part when split (`{ } [ ] \ ^ ~ |
+  €` count twice); any other character, such as an em dash `—` or Bangla,
+  makes the whole SMS Unicode: 70 and 67. So the example Victory Day greeting
+  costs 4 parts with `—` and 2 with a plain `-`.
+- API `/api/v1/sms-templates/`: standard model permissions
+  (`sms_api.view/add/change/delete_smstemplate`); search by name or body.
+  `POST /api/v1/sms-templates/preview/` renders any body for a sample name
+  and returns the message and its size; it sends and saves nothing.
+- Templates are for **promotional** campaigns. They do not change the
+  transactional SMS (verification code, welcome), which keep their own text.
+
+### SMS campaigns
+
+Step 3 of bulk SMS campaigns (issue #706): one promotional message sent to
+many customers, batch by batch (`sms_api.SmsCampaign`).
+
+- **Message:** copied from a template (or typed) when the campaign is
+  created, so a later template edit never changes it. Same placeholders and
+  validation as [SMS templates](#sms-templates). Only a `DRAFT` can be edited.
+- **Audience:** all customers, or customers chosen by hand
+  (`audience_type`, `customers`). Eligible means an active customer with a
+  valid phone (`User.phone`, else the profile phone) who has not opted out
+  of promotional SMS. **One SMS per distinct number**: numbers are compared
+  in one form (`01711...`, `8801711...` and `+8801711...` are the same), and
+  the lowest customer id wins. A number is skipped when **any** account that
+  has it opted out. Skips are counted by reason (`OPTED_OUT`, `NO_PHONE`,
+  `INVALID_PHONE`, `DUPLICATE`, and `INACTIVE` for customers chosen by hand).
+  There is no maximum number of recipients.
+- **Snapshot:** the audience is fixed when the campaign **starts** (at the
+  scheduled time for a scheduled one), as `SmsCampaignRecipient` rows,
+  unique per (campaign, phone). No message exists yet.
+- **Batch sending:** a Celery Beat dispatcher turns the next
+  `SMS_CAMPAIGN_BATCH_SIZE` (default 100) pending recipients into `SmsLog`s
+  (type `CAMPAIGN`), waits `SMS_CAMPAIGN_BATCH_INTERVAL` seconds (default 60)
+  and repeats until none remain, then marks the campaign `COMPLETED`. All
+  state is in the database (`next_batch_at`, recipient status), so a restart
+  resumes where it stopped and a number is never sent twice. The opt-out and
+  the customer's active state are **checked again for each batch**; an
+  ineligible recipient is `SKIPPED`. The stale-SMS recovery job is
+  unaffected because waiting recipients have no `SmsLog`.
+- **Send now or schedule:** `POST .../send/` sends now, or with
+  `scheduled_at` (at least a minute ahead; a time without an offset is read
+  in `SMS_CAMPAIGN_TIMEZONE`, default `Asia/Dhaka`). Sending twice is refused.
+- **Cancel:** a `DRAFT`, `SCHEDULED` or `SENDING` campaign can be cancelled.
+  Recipients not yet dispatched are cancelled, and a message created but not
+  yet picked up by the send task is failed. A message already handed to the
+  gateway cannot be recalled. A cancelled campaign stays as a record; there
+  is no delete and no restore.
+- **Preview** (`GET .../preview/`, draft or scheduled): recipients, skipped
+  by reason, total SMS parts, up to three rendered samples and warnings: a
+  Unicode message costs more parts, and a send time outside 9:00-21:00
+  (campaign timezone) is flagged. Warnings never block a send.
+- **Test send** (`POST .../test-send/`): one real SMS of the text, filled in
+  with the sender's own name, to one number.
+- **Progress:** `pending`, `in_progress`, `sent`, `failed`, `skipped`,
+  `cancelled` counts on every campaign; `GET /api/v1/sms-logs/?campaign=<id>`
+  lists its messages.
+- **Permissions:** standard model permissions (`view/add/change_smscampaign`)
+  for create, read and edit; the separate `sms_api.send_sms_campaign` for
+  send, schedule, cancel and test send.
+- Needs Celery Beat **and** a worker (see [docs/deployment.md](deployment.md)).
+- **Imported contact lists** are a further audience source, see
+  [below](#imported-contact-lists-and-the-do-not-message-list).
+
+### Imported contact lists and the do-not-message list
+
+Step 4 of bulk SMS campaigns (issue #708): send a campaign to phone numbers
+that are not (necessarily) customers.
+
+- **Contact list** (`SmsContactList`): a named, reusable list of imported
+  numbers (`SmsContact`: canonical phone, optional name, unique per list).
+  The name is unique case-insensitively, deleted names stay taken. It records
+  who imported it, when, a free-text `source` and `consent_confirmed`.
+- **Import:** a CSV file (`file`, multipart, UTF-8 with or without a BOM, at
+  most 5 MB), an Excel `.xlsx` workbook (same field and cap; recognised by
+  its content, not its name; only the first sheet is read, at most 100,000
+  rows and 10 columns; a number cell is read as a whole number, so a
+  stripped leading 0 is handled by `add_leading_zero`; old `.xls` is
+  refused; issue #714) or pasted `text` (JSON, subject to Django's request-size
+  limit; there is no row limit). The header row is optional: with one, the
+  phone column is `phone`/`mobile`/`number` and the name column `name`;
+  without one, the first column is the phone and the second the name. `,`,
+  `;` and tab separators are accepted.
+- **Numbers** are normalised like everywhere else (`01711...`, `8801711...`
+  and `+8801711...` are one number), then must match the deployment's stored
+  phone pattern (`USER_PHONE_PATTERN_SETTINGS`), so a number whose leading 0
+  was removed by a spreadsheet is reported as invalid (with its row number)
+  instead of becoming a wrong international number. A number is kept once
+  per file; the first occurrence (and its name) wins.
+- **Missing leading 0 (opt-in, issue #712):** the import preview, create and
+  append take `add_leading_zero` (default `false`). When set, a number that
+  is invalid as written is retried once as `USER_PHONE_LOGIN_PREFIX_SETTINGS`
+  + `0` + the digits (how login completes a local number) and accepted only
+  if that matches `USER_PHONE_PATTERN_SETTINGS`. A number starting with `+`
+  or `0` is never touched and nothing else is guessed. The report's
+  `leading_zero_added` counts the numbers corrected, so the preview can show
+  them. It assumes local numbers are written with a leading 0, as in
+  Bangladesh; a deployment whose numbers take none gets no corrections.
+- **Consent:** every import (create and append) needs
+  `consent_confirmed: true`, confirming the people agreed to receive
+  promotional SMS. This is a record, not legal advice: the business is
+  responsible for having the consent.
+- **Preview before saving:** `POST .../sms-contact-lists/import-preview/`
+  (and `.../{id}/import-preview/` when appending) saves nothing and reports
+  valid, duplicate and invalid numbers, numbers on the do-not-message list
+  (never imported), numbers already in the list, and numbers that already
+  belong to customers. The preview and the import use one parser.
+- **Appending** adds only new numbers to an existing list; deleting removes
+  the list and its contacts, and is refused while a draft, scheduled or
+  sending campaign uses it. A sent campaign keeps its own copy of each
+  number and name, so history survives.
+- **Campaign audience:** `audience_type` gains `NONE` (imported lists only);
+  `contact_lists` can be combined with `ALL` or `SELECTED` customers. One SMS
+  per distinct number, customers first: a customer always wins over a
+  contact with the same number (the other is counted `DUPLICATE`).
+  `{first_name}` is the contact's first word and `{full_name}` the whole name;
+  a missing name becomes "Customer".
+- **Opt-out still applies:** an imported number is skipped (`OPTED_OUT`)
+  when any customer with that number opted out of promotional SMS.
+- **Do-not-message list** (`SmsDoNotMessage`, `/api/v1/sms-do-not-message/`):
+  numbers that never get promotional SMS, customers and imported contacts
+  alike (skip reason `DO_NOT_MESSAGE`). It is checked when a campaign starts
+  and again before **every batch**, so a number added while a campaign runs
+  is not messaged. It never affects transactional SMS. There is no public
+  unsubscribe link or "reply STOP" yet: staff add a number when someone asks.
+- **Permissions:** standard model permissions:
+  `view/add/change/delete_smscontactlist`
+  (create needs `add`, appending numbers `change`) and
+  `view/add/delete_smsdonotmessage`. Sending a campaign still needs
+  `send_sms_campaign`.
+
+### Self-service account update
+
+`PATCH`/`PUT /api/v1/users/me/` (issues #694, #696) lets a signed-in user
+change their `first_name`, `middle_name`, `last_name` and `username`, and
+**add** an `email` or a `phone` while the account has none
+(`UserSelfUpdateSerializer`):
+
+- An email or phone is **never changed once set**. A value sent while one is
+  already set is ignored (not rejected, and not even validated), as is the
+  same value again or a blank one, so a client sending the whole profile
+  keeps working. Staff change them through `change_user_email` and
+  `change_customerprofile`.
+- Adding uses the same checks as elsewhere: a phone goes through
+  `clean_user_phone` (the stored `+88` form, one account each); an email is
+  lowercased, valid and unique ignoring case ("A user with this email
+  already exists.").
+- The fill is one conditional update (`WHERE <field> IS NULL OR = ''`) and
+  the name fields are saved with `update_fields`, so a parallel request
+  cannot overwrite a value that was just set. If another account takes the
+  value in the meantime the request fails with 400 and nothing is applied.
+- A new phone or email starts unverified (a verified record exists only for
+  the current phone; an email has none). No verification email is sent
+  automatically: the customer uses the existing resend button.
+- Any other field (`role`, `groups`, ...) is ignored; the response is the
+  full profile. Before #694 this endpoint used the full profile serializer,
+  so any signed-in user could change their own email, phone and role and
+  assign themselves any group, and so its permissions.
 
 ### Customer profile access
 
@@ -574,8 +849,9 @@ What an update may change (issue #654):
   corrected by a superuser in the Django admin.
 - **Staff** (`change_customerprofile`) can change the name, phone, Facebook
   URL and the staff `notes`.
-- **A customer editing their own profile** can change only their name, phone
-  and Facebook URL.
+- **A customer editing their own profile** can change only their name and
+  Facebook URL. Not the phone (issue #694): the storefront does not let a
+  customer change their email or phone, staff do.
 
 Fields the editor may not change are ignored (not rejected), so a client
 sending the whole profile keeps working.
@@ -1439,10 +1715,60 @@ and a staff test send; login codes and order messages will use the same
   `8801XXXXXXXXX` itself.
 - `POST /api/v1/sms-logs/send-test/` (`send_test_sms`) queues one `TEST`
   SMS to the given phone (default text: "Test message from
-  <PROJECT_NAME>."). `GET /api/v1/sms-logs/` and `/{id}/` need
+  <FRONTEND_BASE_URL>."). `GET /api/v1/sms-logs/` and `/{id}/` need
   `view_smslog`. There is no create, update or delete.
-- The message is stored as sent. A future type that carries a secret (a
-  login code) must store a redacted copy.
+- **Welcome SMS (issue #692).** A self sign-up (`POST /api/v1/auth/register/`)
+  queues one `WELCOME` SMS to the signup phone: "Welcome to <store address>,
+  <first name>! Your account is ready.", exactly where the welcome email is
+  sent. Staff-created customers and checkout send none (they get no welcome
+  email either). Queueing it never fails the sign-up.
+- An SMS starts with the store address, `FRONTEND_BASE_URL_SETTINGS` (the
+  same setting the signup email links use, trailing slash removed; falls
+  back to `PROJECT_NAME_SETTINGS` when blank), through `sms_sender_label()`.
+- The message is stored as sent. A type that carries a secret (a
+  verification code) passes a `redacted_message` to `SmsService.queue`:
+  the real text is only used to send, the API (`/api/v1/sms-logs/`) shows
+  the redacted copy from the start, and once the log is `SENT` or `FAILED`
+  the stored message is replaced by it (a 10-minute sweep covers a log that
+  ended without the send task).
+
+### Phone verification
+
+Issue #681. A user verifies the phone on their account (`User.phone`) with
+a code sent by SMS, like email verification.
+
+- `POST /api/v1/auth/phone-verification/request/` (signed in) sends a
+  6-digit code to the user's phone; `POST .../confirm/` with `{code}`
+  verifies it; `GET .../status/` returns `{phone, phone_verified}`.
+- Only on request: nothing is sent at signup, because each SMS costs credit.
+- One `PhoneVerification` per code (`sms_api`): user, the phone it was sent
+  to, a keyed hash of the code (never the code), expiry, wrong-attempt
+  count and `verified_at`. Nothing is added to `User`: a phone is verified
+  when a verified record exists for the user's *current* `User.phone`, so
+  changing the phone makes it unverified again (changing it back finds the
+  earlier record).
+- The code is valid 10 minutes; 5 wrong attempts lock it and a new code is
+  needed; a new code can be requested after 2 minutes and at most 5 per
+  hour; a new code replaces the previous one. A phone that is already
+  verified cannot request a code. The endpoints are also throttled per user.
+- The code is a secret: the SMS log shows a redacted copy (see
+  [SMS](#sms)), never the code.
+- `phone_verified` is returned by `/api/v1/users/me/`, the user list and
+  detail, and the customer detail (for `User.phone`, not the profile's own
+  phone), so the storefront and admin can show a badge.
+- **History for staff (issue #683).** `GET /api/v1/phone-verifications/`
+  (and `/{id}/`; read-only, paginated, newest first, `?user=<id>`) needs the
+  standard model permission `sms_api.view_phoneverification`, which an admin
+  assigns to a role. Each row has the user, the phone the code was sent to,
+  wrong attempts, expiry, `verified_at`, the sent time and a `status`:
+  `VERIFIED`, `LOCKED` (5 wrong attempts), `EXPIRED` or `PENDING`. The code
+  and its hash are never returned. The customer detail returns `user_id` so
+  the customer page can ask for that customer's history (customers are not
+  in `/api/v1/users/`). The same records are listed read-only in the Django
+  admin (`/admin/` > Sms_Api > Phone verifications), without the hash.
+- Verification gates nothing (login, checkout, orders), like email today.
+  Phone login and verifying address phones or `CustomerProfile.phone` are
+  out of scope.
 
 ---
 
@@ -1451,6 +1777,26 @@ and a staff test send; login codes and order messages will use the same
 Protected endpoints require authentication.
 
 Existing permission patterns should be reused.
+
+### Converting a customer to staff
+
+Issue #677. Customers, staff and owners share `User`; the role is
+`User.role`. `POST /api/v1/customers/{id}/convert-to-staff/` (permission
+`customer_api.convert_customer_to_staff`) changes `CUSTOMER` to `STAFF` and
+nothing else:
+
+- The customer profile, orders, cart, addresses, phone and password are
+  kept, so the person stays in `/admin/customers` and also appears in
+  `/admin/users`.
+- No role (group) is assigned: the new staff member has no access until an
+  admin assigns a role. A customer with no password (created by staff or as
+  a guest) keeps an unusable password and sets one through "forgot
+  password".
+- One-way: there is no staff to customer conversion.
+- Refused (400) when the account is already staff or owner, or when the
+  user or the customer profile is inactive or deleted.
+- The customer detail returns the account's `role`, so a client can hide the
+  action once converted.
 
 ### Custom model permissions
 
@@ -1463,6 +1809,10 @@ User (`user_api.User`):
 - `change_user_password`
 - `assign_user_role`
 - `remove_user_role`
+
+Customer profile (`customer_api.CustomerProfile`):
+
+- `convert_customer_to_staff` - required by `POST /api/v1/customers/{id}/convert-to-staff/`
 
 Category (`category_api.Category`):
 

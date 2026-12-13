@@ -105,7 +105,7 @@ class SaleViewSet(CustomPermissionAccessMixin, viewsets.ModelViewSet):
     def get_queryset(self):
         qs = Sale.objects.filter(is_active=True)
         return qs.select_related(
-            'customer',
+            'customer__user',
             'payment_method',
             'account',
             'accounting_transaction',
