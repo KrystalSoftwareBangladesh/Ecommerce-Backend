@@ -226,6 +226,16 @@ Import and map customer addresses
 ```bash
 python manage.py import_customer_addresses
 ```
+Copy customer phone numbers onto user accounts (`CustomerProfile.phone` to `User.phone`). Preview first; the CSV lists every profile that cannot be copied and why:
+```bash
+python manage.py migrate_profile_phone_to_user --dry-run \
+    --report phone_report.csv
+```
+Then copy:
+```bash
+python manage.py migrate_profile_phone_to_user
+```
+It only fills users that have no phone, never overwrites, never changes `CustomerProfile.phone`, and is safe to re-run. Resolve the rows in the report (invalid number, user already has another phone, number taken by another user, number claimed by several profiles), then run it again. Optional: `--report-all` also lists the rows that are ready.
 Export CMS pages
 ```bash
 python scripts/export_cms_pages.py
