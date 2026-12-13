@@ -89,6 +89,7 @@ class SmsContactListViewSet(
             contact_service.import_preview(serializer.validated_data["text"]))
 
     @extend_schema(
+        operation_id="sms_contact_lists_append_preview",
         request=SmsContactImportPreviewSerializer,
         responses={200: SmsContactImportReportSerializer},
         description=(
