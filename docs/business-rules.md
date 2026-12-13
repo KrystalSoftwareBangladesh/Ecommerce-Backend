@@ -918,6 +918,13 @@ and `/api/v1/wishlist/` responses are unchanged.
   wishlist items, newest first, paginated, with the same slim product.
   Requires `customer_api.view_customerprofile` and
   `wishlist_api.view_wishlist`.
+- `GET /api/v1/customers/{id}/addresses/` (issue #728) returns the
+  customer's active saved addresses, shipping and billing, newest first,
+  not paginated, read-only (type, contact, address lines, city, state,
+  postcode, country, delivery area). Requires
+  `customer_api.view_customerprofile` and
+  `customer_api.view_customeraddress`. The customer's own
+  `/api/v1/customer-addresses/` still returns only their own addresses.
 
 The customer cannot read their own data through these endpoints.
 
