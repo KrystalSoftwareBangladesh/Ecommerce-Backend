@@ -596,3 +596,122 @@ class SelfProfileUpdateTest(TestCase):
         resp = self.client.get(self.URL)
         self.assertEqual(resp.status_code, 200)
         self.assertEqual(resp.data["phone"], "+8801711000555")
+
+
+class AddEmailPhoneWhenEmptyTest(TestCase):
+    """Email or phone can be added while empty, never changed (#696)."""
+
+    URL = "/api/v1/users/me/"
+
+    def _user(self, email=None, phone=None, name="u"):
+        user = User(username=f"add-{name}", email=email, phone=phone,
+                    role="CUSTOMER")
+        user.set_unusable_password()
+        user.save()
+        return user
+
+    def _client(self, user):
+        client = APIClient()
+        client.force_authenticate(user=user)
+        return client
+
+    def test_a_phone_can_be_added_when_empty(self):
+        user = self._user(email="has-email@example.com")
+        resp = self._client(user).patch(
+            self.URL, {"phone": "+8801711000001"}, format="json")
+        self.assertEqual(resp.status_code, 200)
+        user.refresh_from_db()
+        self.assertEqual(user.phone, "+8801711000001")
+        self.assertEqual(user.email, "has-email@example.com")
+        self.assertFalse(resp.data["phone_verified"])
+
+    def test_an_email_can_be_added_when_empty_and_is_lowercased(self):
+        user = self._user(phone="+8801711000002")
+        resp = self._client(user).patch(
+            self.URL, {"email": "  New.Mail@Example.COM "}, format="json")
+        self.assertEqual(resp.status_code, 200)
+        user.refresh_from_db()
+        self.assertEqual(user.email, "new.mail@example.com")
+        self.assertEqual(user.phone, "+8801711000002")
+        self.assertFalse(resp.data["email_verified"])
+
+    def test_both_can_be_added_together_with_a_name(self):
+        user = self._user()
+        resp = self._client(user).patch(self.URL, {
+            "first_name": "Added", "email": "both@example.com",
+            "phone": "+8801711000003"}, format="json")
+        self.assertEqual(resp.status_code, 200)
+        user.refresh_from_db()
+        self.assertEqual(
+            (user.first_name, user.email, user.phone),
+            ("Added", "both@example.com", "+8801711000003"))
+
+    def test_a_value_already_set_is_ignored_even_if_invalid(self):
+        user = self._user(email="set@example.com", phone="+8801711000004")
+        resp = self._client(user).patch(self.URL, {
+            "first_name": "Kept", "email": "not-an-email",
+            "phone": "12"}, format="json")
+        self.assertEqual(resp.status_code, 200)
+        user.refresh_from_db()
+        self.assertEqual(user.first_name, "Kept")
+        self.assertEqual(user.email, "set@example.com")
+        self.assertEqual(user.phone, "+8801711000004")
+
+    def test_blank_values_change_nothing(self):
+        user = self._user()
+        resp = self._client(user).patch(
+            self.URL, {"email": "", "phone": ""}, format="json")
+        self.assertEqual(resp.status_code, 200)
+        user.refresh_from_db()
+        self.assertIsNone(user.email)
+        self.assertIsNone(user.phone)
+
+    def test_a_taken_or_invalid_value_is_refused(self):
+        self._user(email="taken@example.com", phone="+8801711000005",
+                   name="other")
+        user = self._user(name="me")
+        client = self._client(user)
+        for payload in (
+            {"email": "TAKEN@example.com"},
+            {"email": "not-an-email"},
+            {"phone": "+8801711000005"},
+            {"phone": "12345"},
+        ):
+            resp = client.patch(self.URL, payload, format="json")
+            self.assertEqual(resp.status_code, 400, payload)
+        user.refresh_from_db()
+        self.assertIsNone(user.email)
+        self.assertIsNone(user.phone)
+
+    def test_a_rejected_phone_does_not_apply_the_name(self):
+        user = self._user(name="atomic")
+        resp = self._client(user).patch(self.URL, {
+            "first_name": "Changed", "phone": "12"}, format="json")
+        self.assertEqual(resp.status_code, 400)
+        user.refresh_from_db()
+        self.assertNotEqual(user.first_name, "Changed")
+
+    def test_a_value_set_in_the_meantime_is_never_overwritten(self):
+        """The fill is conditional: a parallel request that set the email
+        first wins, and this request does not replace it."""
+        from user_api.serializers import UserSelfUpdateSerializer
+        user = self._user(name="race")
+        stale = User.objects.get(pk=user.pk)   # still sees an empty email
+        User.objects.filter(pk=user.pk).update(email="first@example.com")
+        serializer = UserSelfUpdateSerializer(
+            stale, data={"email": "second@example.com"}, partial=True)
+        self.assertTrue(serializer.is_valid(), serializer.errors)
+        serializer.save()
+        user.refresh_from_db()
+        self.assertEqual(user.email, "first@example.com")
+
+    def test_role_and_groups_stay_ignored(self):
+        user = self._user(name="roles")
+        group = Group.objects.create(name="add-group")
+        resp = self._client(user).patch(self.URL, {
+            "phone": "+8801711000006", "role": "OWNER",
+            "groups": [group.id]}, format="json")
+        self.assertEqual(resp.status_code, 200)
+        user.refresh_from_db()
+        self.assertEqual(user.role, "CUSTOMER")
+        self.assertFalse(user.groups.exists())
