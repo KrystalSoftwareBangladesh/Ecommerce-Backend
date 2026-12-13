@@ -570,6 +570,15 @@ replace `CustomerProfile.phone` and later serve as a login credential.
   `duplicate_phone` filter compare, and what the staff-order "customer
   needs a phone" check accepts. Writing `CustomerProfile.phone` through
   `/api/v1/customers/` is unchanged and does not update `User.phone`.
+- **Customers with a phone (issue #716).**
+  `GET /api/v1/customers/?has_phone=true|false` keeps the customers whose
+  user account has (or has no) phone. It reads `User.phone` only, so a phone
+  that exists only on `CustomerProfile.phone` counts as no phone; omitted
+  means no filtering.
+- **Customers with an email (issue #719).**
+  `GET /api/v1/customers/?has_email=true|false` keeps the customers whose
+  user account has (or has no) email, the same way `has_phone` does for
+  `User.phone`; omitted means no filtering.
 - **Duplicate phones on the users list (issue #700).**
   `GET /api/v1/users/?duplicate_phone=true|false`, like `duplicate_email`
   and the customers list filters. `User.phone` is unique in the database, so

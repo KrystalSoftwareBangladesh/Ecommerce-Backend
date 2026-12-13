@@ -960,6 +960,44 @@ class CustomerDuplicateFilterTestCase(TestCase):
         )
         return CustomerProfile.objects.create(user=user, phone=phone)
 
+    def test_has_phone_reads_the_user_phone_only(self):
+        with_phone = self._profile("p1")
+        with_phone.user.phone = "+8801711000020"
+        with_phone.user.save()
+        # Only the profile has a phone: it does not count.
+        profile_only = self._profile("p2", phone="01711000021")
+        none = self._profile("p3")
+        empty = self._profile("p4")
+        User.objects.filter(pk=empty.user_id).update(phone="")
+
+        yes = self.client.get(f"{self.url}?has_phone=true")
+        no = self.client.get(f"{self.url}?has_phone=false")
+        both = self.client.get(self.url)
+
+        self.assertEqual(
+            {r["id"] for r in yes.data["results"]}, {with_phone.id})
+        self.assertEqual(
+            {r["id"] for r in no.data["results"]},
+            {profile_only.id, none.id, empty.id})
+        self.assertEqual(both.data["count"], 4)
+
+    def test_has_email_true_false_and_omitted(self):
+        with_email = self._profile("m1")
+        none = self._profile("m2")
+        User.objects.filter(pk=none.user_id).update(email=None)
+        empty = self._profile("m3")
+        User.objects.filter(pk=empty.user_id).update(email="")
+
+        yes = self.client.get(f"{self.url}?has_email=true")
+        no = self.client.get(f"{self.url}?has_email=false")
+        both = self.client.get(self.url)
+
+        self.assertEqual(
+            {r["id"] for r in yes.data["results"]}, {with_email.id})
+        self.assertEqual(
+            {r["id"] for r in no.data["results"]}, {none.id, empty.id})
+        self.assertEqual(both.data["count"], 3)
+
     def test_duplicate_phone_true_returns_only_shared_numbers(self):
         shared = self._profile("a", phone="01711000010")
         shared2 = self._profile("b", phone="01711000010")
