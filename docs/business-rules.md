@@ -1803,6 +1803,26 @@ Protected endpoints require authentication.
 
 Existing permission patterns should be reused.
 
+### Changing a customer's phone
+
+Issue #731. A customer's phone is `User.phone`, also a login credential, so
+changing it is its own action, separate from the customer update:
+`PATCH /api/v1/customers/{id}/phone/` with `{"phone": ...}`, permissions
+`customer_api.view_customerprofile` and `customer_api.change_customer_phone`
+(`change_customerprofile` alone is not enough). It changes `User.phone` and
+nothing else.
+
+- The number must match the stored form (`USER_PHONE_PATTERN_SETTINGS`,
+  separators are removed) and belong to no other user.
+- A phone can be replaced, never cleared; a blank value is refused.
+- Refused (400) for a staff or owner account (their phone is managed in
+  Users) or a deleted account. A customer cannot use it on themselves.
+- Verification is tied to the current phone, so the new number starts
+  unverified; no code is sent.
+- `CustomerProfile.phone` is not changed; the customer list and detail do
+  not read it (issue #726).
+- Sending the same number again succeeds and changes nothing.
+
 ### Converting a customer to staff
 
 Issue #677. Customers, staff and owners share `User`; the role is
@@ -1838,6 +1858,7 @@ User (`user_api.User`):
 Customer profile (`customer_api.CustomerProfile`):
 
 - `convert_customer_to_staff` - required by `POST /api/v1/customers/{id}/convert-to-staff/`
+- `change_customer_phone` - required (with `view_customerprofile`) by `PATCH /api/v1/customers/{id}/phone/`
 
 Category (`category_api.Category`):
 
