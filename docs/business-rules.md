@@ -610,6 +610,21 @@ replace `CustomerProfile.phone` and later serve as a login credential.
   (`taken_by_other_user`) and a number several profiles claim
   (`claimed_by_several_profiles`, left for a person to decide). Resolve the
   skipped rows, run it again, and only then remove `CustomerProfile.phone`.
+- **Filling a missing phone from a shipping address (issue #737).**
+  `python manage.py migrate_shipping_phone_to_user --dry-run` reports, and
+  without `--dry-run` fills, the `User.phone` of customers that have none
+  from their shipping addresses. Only active `SHIPPING` addresses with a
+  phone count (billing, inactive and deleted ones do not), newest first; the
+  newest address whose phone converts to the stored form is used, so an
+  older valid phone is used when the newest is unusable. It only fills an
+  empty phone, never overwrites, is safe to run again, and changes neither
+  the addresses nor `CustomerProfile.phone`. Rows it cannot fill are skipped
+  and listed by `--report file.csv`: no usable shipping phone (`invalid`), a
+  number another user already has (`taken_by_other_user`) and a number
+  several customers would claim (`claimed_by_several_customers`). The report
+  also gives `candidates`, the number of distinct usable phones across the
+  customer's shipping addresses: above 1, the newest was a guess worth
+  reviewing. Deleted accounts are skipped.
 
 ### Customer signup report
 
