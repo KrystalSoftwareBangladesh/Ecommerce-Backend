@@ -28,3 +28,32 @@ class CustomerSummarySerializer(serializers.Serializer):
         help_text="Returned out of delivered + returned orders, in %.",
     )
     last_order = CustomerSummaryLastOrderSerializer(allow_null=True)
+
+
+class CustomerOverviewSerializer(serializers.Serializer):
+    """Response of `GET /api/v1/customers/reports/overview/` (read-only)."""
+
+    total_customers = serializers.IntegerField()
+    new_last_7_days = serializers.IntegerField()
+    new_last_30_days = serializers.IntegerField()
+    ordering_customers = serializers.IntegerField(
+        help_text="Customers with at least one order that is not "
+                  "cancelled or returned.")
+    conversion_rate = serializers.DecimalField(
+        max_digits=5, decimal_places=1, allow_null=True,
+        help_text="Ordering customers out of all customers, in %.")
+    repeat_customers = serializers.IntegerField(
+        help_text="Customers with two or more such orders.")
+    repeat_rate = serializers.DecimalField(
+        max_digits=5, decimal_places=1, allow_null=True,
+        help_text="Repeat customers out of ordering customers, in %.")
+    valid_phone_customers = serializers.IntegerField()
+    valid_phone_rate = serializers.DecimalField(
+        max_digits=5, decimal_places=1, allow_null=True)
+    valid_email_customers = serializers.IntegerField()
+    valid_email_rate = serializers.DecimalField(
+        max_digits=5, decimal_places=1, allow_null=True)
+    reachable_customers = serializers.IntegerField(
+        help_text="Customers with a valid phone or a valid email.")
+    reachable_rate = serializers.DecimalField(
+        max_digits=5, decimal_places=1, allow_null=True)

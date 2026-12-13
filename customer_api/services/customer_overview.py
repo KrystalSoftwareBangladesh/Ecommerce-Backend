@@ -1,0 +1,82 @@
+# customer_api/services/customer_overview.py
+"""Overview figures for the admin customers page (issue #733)."""
+from datetime import timedelta
+from decimal import Decimal
+
+from django.db.models import Count
+from django.utils import timezone
+
+from customer_api.models import CustomerProfile
+from customer_api.phone_query import (
+    annotate_user_phone,
+    valid_email_q,
+    valid_phone_q,
+)
+from sale_api.models import Sale, SaleStatus
+
+RATE_PLACES = Decimal("0.1")
+# An order that counts as the customer having ordered: the same definition
+# as the product-review rule, so a cancelled or returned order does not.
+NOT_ORDERED = (SaleStatus.CANCELLED, SaleStatus.RETURNED)
+
+
+def _rate(part, whole):
+    """``part`` as a percentage of ``whole`` (1 decimal), None if no whole."""
+    if not whole:
+        return None
+    return (Decimal(part) * 100 / whole).quantize(RATE_PLACES)
+
+
+def get_customer_overview(now=None):
+    """
+    Counts and rates over the active customer profiles, every channel:
+
+    - total, and new in the last 7 and 30 days by creation time;
+    - ordering customers (at least one qualifying order) and the
+      conversion rate (out of all customers);
+    - repeat customers (two or more qualifying orders) and the repeat rate
+      (out of the ordering customers);
+    - customers with a valid phone (``User.phone``), a valid email, and
+      either (reachable), each with its rate out of all customers.
+    """
+    now = now or timezone.now()
+    customers = CustomerProfile.objects.filter(is_active=True)
+
+    total = customers.count()
+    new_7 = customers.filter(created_at__gte=now - timedelta(days=7)).count()
+    new_30 = customers.filter(
+        created_at__gte=now - timedelta(days=30)).count()
+
+    per_customer = (
+        Sale.objects
+        .filter(is_active=True, customer__in=customers)
+        .exclude(status__in=NOT_ORDERED)
+        .order_by()
+        .values("customer")
+        .annotate(orders=Count("id"))
+    )
+    ordering = per_customer.count()
+    repeat = per_customer.filter(orders__gte=2).count()
+
+    annotated = annotate_user_phone(customers)
+    phone = valid_phone_q()
+    email = valid_email_q()
+    valid_phone = annotated.filter(phone).count()
+    valid_email = annotated.filter(email).count()
+    reachable = annotated.filter(phone | email).count()
+
+    return {
+        "total_customers": total,
+        "new_last_7_days": new_7,
+        "new_last_30_days": new_30,
+        "ordering_customers": ordering,
+        "conversion_rate": _rate(ordering, total),
+        "repeat_customers": repeat,
+        "repeat_rate": _rate(repeat, ordering),
+        "valid_phone_customers": valid_phone,
+        "valid_phone_rate": _rate(valid_phone, total),
+        "valid_email_customers": valid_email,
+        "valid_email_rate": _rate(valid_email, total),
+        "reachable_customers": reachable,
+        "reachable_rate": _rate(reachable, total),
+    }

@@ -505,6 +505,140 @@ class CustomerSignupReportAPITestCase(TestCase):
         self.assertEqual(resp.status_code, status.HTTP_400_BAD_REQUEST)
 
 
+class CustomerOverviewTestCase(TestCase):
+    """GET /api/v1/customers/reports/overview/ (issue #733)."""
+
+    url = "/api/v1/customers/reports/overview/"
+
+    def setUp(self):
+        self.client = APIClient()
+        self.staff = User.objects.create_user(
+            username="ov-staff", email="ov-staff@example.com",
+            password="pass12345")
+        self.staff.user_permissions.add(*Permission.objects.filter(
+            codename__in=["view_customerprofile", "view_sale"],
+            content_type__app_label__in=["customer_api", "sale_api"]))
+        self.client.force_authenticate(self.staff)
+        self.count = 0
+
+    def customer(self, phone=None, email=None, days_old=100, **extra):
+        """`email=False` means the account has no email (NULL)."""
+        self.count += 1
+        user = User.objects.create_user(
+            username=f"ov-{self.count}",
+            email=email or f"ov-{self.count}@x.com",
+            password="pass12345", phone=phone)
+        if email is False:
+            User.objects.filter(pk=user.pk).update(email=None)
+        profile = CustomerProfile.objects.create(
+            user=user, customer_type="WEBSITE", **extra)
+        CustomerProfile.objects.filter(pk=profile.pk).update(
+            created_at=timezone.now() - timedelta(days=days_old))
+        return profile
+
+    def sale(self, customer, status_value=SaleStatus.DELIVERED, **extra):
+        return Sale.objects.create(
+            customer=customer, sale_date=date(2026, 12, 1),
+            status=status_value, channel=Sale.SaleChannel.WEBSITE,
+            subtotal_amount=Decimal("100"), total_amount=Decimal("100"),
+            **extra)
+
+    def get(self):
+        resp = self.client.get(self.url)
+        self.assertEqual(resp.status_code, status.HTTP_200_OK, resp.content)
+        return resp.json()
+
+    def test_an_empty_store_has_counts_of_zero_and_no_rates(self):
+        data = self.get()
+        self.assertEqual(data["total_customers"], 0)
+        for key in ("conversion_rate", "repeat_rate", "valid_phone_rate",
+                    "valid_email_rate", "reachable_rate"):
+            self.assertIsNone(data[key], key)
+
+    def test_totals_and_new_customers(self):
+        self.customer(days_old=3)
+        self.customer(days_old=20)
+        self.customer(days_old=200)
+        self.customer(days_old=1, is_active=False)  # deleted: not counted
+
+        data = self.get()
+
+        self.assertEqual(data["total_customers"], 3)
+        self.assertEqual(data["new_last_7_days"], 1)
+        self.assertEqual(data["new_last_30_days"], 2)
+
+    def test_ordering_and_repeat_customers(self):
+        self.customer()  # never ordered
+        one = self.customer()
+        two = self.customer()
+        three = self.customer()
+        cancelled_only = self.customer()
+        self.sale(one)
+        self.sale(two)
+        self.sale(two, SaleStatus.PENDING)
+        self.sale(two, SaleStatus.CANCELLED)   # does not count
+        for _ in range(3):
+            self.sale(three, SaleStatus.CONFIRMED)
+        self.sale(cancelled_only, SaleStatus.CANCELLED)
+        self.sale(cancelled_only, SaleStatus.RETURNED)
+        self.sale(one, SaleStatus.DELIVERED, is_active=False)  # deleted
+
+        data = self.get()
+
+        self.assertEqual(data["total_customers"], 5)
+        self.assertEqual(data["ordering_customers"], 3)
+        self.assertEqual(data["conversion_rate"], "60.0")
+        self.assertEqual(data["repeat_customers"], 2)
+        # Out of the ordering customers, not out of everyone.
+        self.assertEqual(data["repeat_rate"], "66.7")
+
+    def test_orders_of_a_deleted_customer_are_ignored(self):
+        gone = self.customer(is_active=False)
+        self.sale(gone)
+        live = self.customer()
+        self.sale(live)
+        data = self.get()
+        self.assertEqual(data["total_customers"], 1)
+        self.assertEqual(data["ordering_customers"], 1)
+
+    def test_reachable_contacts(self):
+        self.customer(phone="+8801711000201", email="a@example.com")
+        self.customer(phone="+880 1711-000202", email=False)
+        self.customer(phone=None, email="b@example.com")
+        self.customer(phone="017abc", email="not-an-email")
+        self.customer(phone=None, email=False)
+
+        data = self.get()
+
+        self.assertEqual(data["total_customers"], 5)
+        self.assertEqual(data["valid_phone_customers"], 2)
+        self.assertEqual(data["valid_phone_rate"], "40.0")
+        self.assertEqual(data["valid_email_customers"], 2)
+        self.assertEqual(data["valid_email_rate"], "40.0")
+        self.assertEqual(data["reachable_customers"], 3)
+        self.assertEqual(data["reachable_rate"], "60.0")
+
+    def test_needs_both_permissions(self):
+        for missing in ("view_customerprofile", "view_sale"):
+            user = User.objects.create_user(
+                username=f"no-{missing}", email=f"no-{missing}@x.com",
+                password="pass12345")
+            user.user_permissions.add(*Permission.objects.filter(
+                codename__in=["view_customerprofile", "view_sale"],
+                content_type__app_label__in=["customer_api", "sale_api"],
+            ).exclude(codename=missing))
+            self.client.force_authenticate(User.objects.get(pk=user.pk))
+            self.assertEqual(
+                self.client.get(self.url).status_code,
+                status.HTTP_403_FORBIDDEN, msg=missing)
+
+    def test_a_customer_cannot_read_it(self):
+        self.client.force_authenticate(self.customer().user)
+        self.assertEqual(
+            self.client.get(self.url).status_code,
+            status.HTTP_403_FORBIDDEN)
+
+
 class CustomerSummaryAPITestCase(TestCase):
     """GET /api/v1/customers/{id}/summary/"""
 

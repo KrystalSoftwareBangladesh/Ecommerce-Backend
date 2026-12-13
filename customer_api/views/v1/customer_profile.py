@@ -21,6 +21,7 @@ from customer_api.services import (
     convert_customer_to_staff,
     list_addresses,
     get_customer_cart,
+    get_customer_overview,
     get_customer_summary,
     list_customer_wishlist,
 )
@@ -33,6 +34,7 @@ from customer_api.serializers import (
     CustomerSignupReportQuerySerializer,
     CustomerSignupReportSerializer,
     CustomerSummarySerializer,
+    CustomerOverviewSerializer,
     CustomerCartSerializer,
     CustomerWishlistItemSerializer,
     CustomerAddressListSerializer,
@@ -194,6 +196,35 @@ class CustomerViewSet(viewsets.ModelViewSet):
     def convert_to_staff(self, request, pk=None):
         customer = convert_customer_to_staff(self.get_object())
         return Response(CustomerProfileDetailSerializer(customer).data)
+
+    @extend_schema(
+        tags=["Customers"],
+        summary="Customers overview",
+        description=(
+            "Figures for the admin customers page, over the active "
+            "customer profiles: the total and new in the last 7 and 30 "
+            "days; ordering customers (at least one order that is not "
+            "cancelled or returned) and the conversion rate; repeat "
+            "customers (two or more such orders) and the repeat rate out "
+            "of the ordering customers; customers with a valid phone "
+            "(`User.phone`), a valid email, or either (reachable). A rate "
+            "is null when it has nothing to divide by. Requires "
+            "`customer_api.view_customerprofile` and `sale_api.view_sale`."
+        ),
+        request=None,
+        responses={200: CustomerOverviewSerializer},
+    )
+    @action(
+        detail=False,
+        methods=["get"],
+        url_path="reports/overview",
+        filter_backends=[],
+        pagination_class=None,
+        permission_classes=[CustomerSummaryPermission],
+    )
+    def overview(self, request):
+        return Response(CustomerOverviewSerializer(
+            get_customer_overview()).data)
 
     @extend_schema(
         tags=["Customers"],
