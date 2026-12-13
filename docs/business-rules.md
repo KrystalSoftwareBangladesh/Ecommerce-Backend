@@ -652,6 +652,32 @@ First step of bulk SMS campaigns (issue #702). A customer can opt out of
   skipped when **any** account with that number has opted out. The
   preference is checked again when each message is sent.
 
+### SMS templates
+
+Step 2 of bulk SMS campaigns (issue #704): reusable message texts a campaign
+can start from (`sms_api.SmsTemplate`).
+
+- A template has a name and a body. The name is unique case-insensitively,
+  spaces collapsed, and a deleted template keeps its name taken. Delete is a
+  soft delete (`is_active`); there is no restore yet.
+- Placeholders: `{first_name}`, `{full_name}` and `{store}` (the store
+  address, `FRONTEND_BASE_URL`, as in the other SMS). A customer without a
+  name gets `Customer`. Anything else in braces, an unbalanced `{`/`}` or a
+  body over 1,000 characters is rejected when saving. Rendering is plain
+  substitution, never `str.format`, and a name that itself contains
+  `{store}` is not expanded.
+- **SMS size** (`describe_sms`): characters, encoding and parts. GSM-7 holds
+  160 characters in one SMS and 153 per part when split (`{ } [ ] \ ^ ~ |
+  €` count twice); any other character, such as an em dash `—` or Bangla,
+  makes the whole SMS Unicode: 70 and 67. So the example Victory Day greeting
+  costs 4 parts with `—` and 2 with a plain `-`.
+- API `/api/v1/sms-templates/`: standard model permissions
+  (`sms_api.view/add/change/delete_smstemplate`); search by name or body.
+  `POST /api/v1/sms-templates/preview/` renders any body for a sample name
+  and returns the message and its size; it sends and saves nothing.
+- Templates are for **promotional** campaigns. They do not change the
+  transactional SMS (verification code, welcome), which keep their own text.
+
 ### Self-service account update
 
 `PATCH`/`PUT /api/v1/users/me/` (issues #694, #696) lets a signed-in user
