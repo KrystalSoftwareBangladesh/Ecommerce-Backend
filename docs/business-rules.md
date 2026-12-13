@@ -630,6 +630,28 @@ credential is an email, a username or a phone number, looked up by
 - An account with no usable password (a guest account) cannot log in.
 - `last_login` is not updated and there is no rate limit yet (issue #663).
 
+### Promotional SMS opt-out
+
+First step of bulk SMS campaigns (issue #702). A customer can opt out of
+**promotional** SMS; staff can set it too.
+
+- Stored on `CustomerProfile`: `sms_marketing_opt_out` (default `false`),
+  `sms_marketing_changed_at` and `sms_marketing_changed_by` (`CUSTOMER` or
+  `STAFF`). A change records when and by whom; setting the value it already
+  has changes nothing (`customer_api.services.set_sms_marketing_opt_out`).
+- **It only affects promotional SMS (campaigns).** Transactional SMS (phone
+  verification codes, the welcome SMS, order messages) are never blocked.
+- The customer reads and changes it through
+  `GET/PATCH /api/v1/customers/me/sms-preferences/` (signed-in, own profile
+  only, no id needed; 404 without a profile). It is not part of the customer's
+  own `PATCH /api/v1/customers/{id}/`.
+- Staff set it with `PATCH /api/v1/customers/{id}/`
+  (`change_customerprofile`); the customer detail returns the three fields
+  and the list filters with `?sms_marketing_opt_out=true|false`.
+- Campaigns (next issues) skip an opted-out customer, and a number is
+  skipped when **any** account with that number has opted out. The
+  preference is checked again when each message is sent.
+
 ### Self-service account update
 
 `PATCH`/`PUT /api/v1/users/me/` (issues #694, #696) lets a signed-in user

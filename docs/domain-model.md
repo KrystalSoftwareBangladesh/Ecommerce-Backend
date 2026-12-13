@@ -151,6 +151,7 @@ rule types are separate models.
 |---|---|---|
 | `User.ROLE_CHOICES` | `user_api/models/user.py` | `OWNER`, `STAFF`, `CUSTOMER` |
 | `CustomerProfile.CUSTOMER_TYPE_CHOICES` | `customer_api/models.py` | `POS`, `FACEBOOK`, `WEBSITE` |
+| `SmsMarketingChangedBy` | `customer_api/models/customer.py` | `CUSTOMER`, `STAFF` (who last changed the promotional SMS opt-out) |
 | `AccountType` | `account_api/models/chart_of_account.py` | asset / liability / equity / income / expense family |
 | `TransactionStatus`, `TransactionType` | `transaction_api/models/transaction.py` | draft/posted; transaction classification |
 | `PurchaseStatus` | `purchase_api/models/purchase.py` | `DRAFT`, `CONFIRMED`, `CANCELLED` |
