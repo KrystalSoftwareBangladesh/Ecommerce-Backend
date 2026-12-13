@@ -489,6 +489,11 @@ PASSWORD_RESET_TIMEOUT = 3600  # 1 hour, in seconds
 USER_PHONE_PATTERN = getattr(
     env, "USER_PHONE_PATTERN_SETTINGS", r"^\+88\d{11}$"
 )
+# Completes a local number typed at login ("01712345678") into the stored
+# form. Defaults to Bangladesh, like USER_PHONE_PATTERN.
+USER_PHONE_LOGIN_PREFIX = getattr(
+    env, "USER_PHONE_LOGIN_PREFIX_SETTINGS", "+88"
+)
 USER_PHONE_MESSAGE = getattr(
     env,
     "USER_PHONE_MESSAGE_SETTINGS",
