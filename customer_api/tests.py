@@ -981,6 +981,23 @@ class CustomerDuplicateFilterTestCase(TestCase):
             {profile_only.id, none.id, empty.id})
         self.assertEqual(both.data["count"], 4)
 
+    def test_has_email_true_false_and_omitted(self):
+        with_email = self._profile("m1")
+        none = self._profile("m2")
+        User.objects.filter(pk=none.user_id).update(email=None)
+        empty = self._profile("m3")
+        User.objects.filter(pk=empty.user_id).update(email="")
+
+        yes = self.client.get(f"{self.url}?has_email=true")
+        no = self.client.get(f"{self.url}?has_email=false")
+        both = self.client.get(self.url)
+
+        self.assertEqual(
+            {r["id"] for r in yes.data["results"]}, {with_email.id})
+        self.assertEqual(
+            {r["id"] for r in no.data["results"]}, {none.id, empty.id})
+        self.assertEqual(both.data["count"], 3)
+
     def test_duplicate_phone_true_returns_only_shared_numbers(self):
         shared = self._profile("a", phone="01711000010")
         shared2 = self._profile("b", phone="01711000010")
