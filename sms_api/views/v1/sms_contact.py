@@ -35,7 +35,7 @@ class SmsContactListViewSet(
     Imported contact lists for SMS campaigns (issue #708). Standard model
     permissions (`sms_api.view/add/change/delete_smscontactlist`): creating
     a list needs `add`, appending numbers needs `change`. Importing needs
-    `consent_confirmed: true`. Send a CSV file (`file`, multipart) or
+    `consent_confirmed: true`. Send a CSV or .xlsx file (`file`, multipart) or
     pasted `text`; the header row is optional (`phone`, `name`).
     """
 
