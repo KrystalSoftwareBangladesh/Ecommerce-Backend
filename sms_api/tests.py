@@ -1167,11 +1167,14 @@ class SmsCampaignServiceTest(TestCase):
         svc.cancel_campaign(campaign.pk, self.staff)
         campaign.refresh_from_db()
         self.assertEqual(campaign.status, CampaignStatus.CANCELLED)
-        self.assertEqual(campaign.recipients.filter(
-            status=RecipientStatus.CANCELLED).count(), 3)
-        # The two messages not yet picked up by the send task never go.
+        # The two messages not yet picked up by the send task never go,
+        # and they count as cancelled (never attempted), not failed.
         self.assertEqual(
             SmsLog.objects.filter(status=SmsStatus.FAILED).count(), 2)
+        self.assertEqual(campaign.recipients.filter(
+            status=RecipientStatus.CANCELLED).count(), 5)
+        self.assertEqual(campaign.recipients.filter(
+            status=RecipientStatus.DISPATCHED).count(), 0)
         with self.captureOnCommitCallbacks(execute=True):
             result = svc.run_campaign_dispatch(
                 now=t0 + timedelta(seconds=500))
@@ -1372,12 +1375,39 @@ class SmsCampaignApiTest(TestCase):
         cancelled = self.client.post(f"{self.URL}{pk}/cancel/")
         self.assertEqual(cancelled.status_code, 200, cancelled.data)
         self.assertEqual(cancelled.data["status"], "CANCELLED")
-        self.assertEqual(cancelled.data["progress"]["cancelled"], 1)
+        # The one never dispatched plus the two not yet picked up.
+        self.assertEqual(cancelled.data["progress"]["cancelled"], 3)
+        self.assertEqual(cancelled.data["progress"]["failed"], 0)
         self.assertEqual(
             self.client.post(f"{self.URL}{pk}/cancel/").status_code, 400)
         logs = self.client.get(
             f"/api/v1/sms-logs/?campaign={pk}").data["results"]
         self.assertEqual(len(logs), 2)
+
+    def test_an_edit_that_raced_with_a_send_cannot_revert_it(self):
+        from sms_api.constants import CampaignStatus
+        from sms_api.models import SmsCampaign
+        from sms_api.services import campaign as svc
+        make_customer(1, "+8801711000001")
+        pk = self._create().data["id"]
+        view_cls = __import__(
+            "sms_api.views.v1.sms_campaign", fromlist=["x"]
+        ).SmsCampaignViewSet
+        real = view_cls.get_object
+
+        def get_then_start(view):
+            obj = real(view)          # the PATCH has read a DRAFT ...
+            svc.start_campaign(pk, self.staff)   # ... then a send wins
+            return obj
+
+        with mock.patch.object(view_cls, "get_object", get_then_start):
+            resp = self.client.patch(
+                f"{self.URL}{pk}/", {"name": "Late edit"}, format="json")
+        self.assertEqual(resp.status_code, 400)
+        campaign = SmsCampaign.objects.get(pk=pk)
+        self.assertEqual(campaign.status, CampaignStatus.SENDING)
+        self.assertEqual(campaign.total_recipients, 1)
+        self.assertEqual(campaign.name, "Victory Day")
 
     def test_schedule_reads_a_naive_time_in_the_campaign_timezone(self):
         make_customer(1, "+8801711000001")

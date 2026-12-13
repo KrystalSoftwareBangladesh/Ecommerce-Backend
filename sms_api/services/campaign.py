@@ -272,11 +272,17 @@ def cancel_campaign(campaign_id, user, now=None):
             "be cancelled.")
     campaign.recipients.filter(status=RecipientStatus.PENDING).update(
         status=RecipientStatus.CANCELLED)
-    SmsLog.objects.filter(
-        campaign=campaign, status=SmsStatus.PENDING).update(
+    unsent = list(SmsLog.objects.filter(
+        campaign=campaign, status=SmsStatus.PENDING,
+        campaign_recipient__isnull=False,
+    ).values_list("pk", flat=True))
+    SmsLog.objects.filter(pk__in=unsent, status=SmsStatus.PENDING).update(
         status=SmsStatus.FAILED,
         error_message="The campaign was cancelled before this was sent.",
         updated_at=now)
+    # Never attempted, so "cancelled", not "failed", in the progress.
+    campaign.recipients.filter(sms_log_id__in=unsent).update(
+        status=RecipientStatus.CANCELLED)
     campaign.status = CampaignStatus.CANCELLED
     campaign.finished_at = now
     campaign.next_batch_at = None
@@ -317,7 +323,7 @@ def _dispatch_batch(campaign_id, now):
         pending = list(
             SmsCampaignRecipient.objects
             .select_for_update(skip_locked=True, of=("self",))
-            .select_related("user")
+            .select_related("user__customer_profile")
             .filter(campaign=campaign, status=RecipientStatus.PENDING)
             .order_by("id")[:batch_size])
 
@@ -371,7 +377,7 @@ def _skip_reason(recipient, opted_out):
     user = recipient.user
     if user is None or not user.is_active or user.is_deleted:
         return SkipReason.INACTIVE
-    profile = CustomerProfile.objects.filter(user=user).first()
+    profile = getattr(user, "customer_profile", None)
     if profile is None or not profile.is_active:
         return SkipReason.INACTIVE
     if profile.sms_marketing_opt_out or recipient.phone in opted_out:

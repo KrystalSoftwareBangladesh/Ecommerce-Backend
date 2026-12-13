@@ -2,6 +2,7 @@
 from zoneinfo import ZoneInfo
 
 from django.conf import settings
+from django.db import transaction
 from django.utils import timezone
 
 from django_filters.rest_framework import DjangoFilterBackend
@@ -10,10 +11,12 @@ from drf_spectacular.utils import extend_schema
 
 from rest_framework import filters, mixins, status, viewsets
 from rest_framework.decorators import action
+from rest_framework.exceptions import ValidationError
 from rest_framework.response import Response
 
 from EcommerceBackend.core.permission import ModelPermissionAccess
 
+from sms_api.constants import CampaignStatus
 from sms_api.models import SmsCampaign
 from sms_api.serializers import (
     SmsCampaignPreviewSerializer,
@@ -63,7 +66,14 @@ class SmsCampaignViewSet(
             created_by=self.request.user, updated_by=self.request.user)
 
     def perform_update(self, serializer):
-        serializer.save(updated_by=self.request.user)
+        # Lock the row and re-check, so an edit that raced with a send
+        # cannot write its stale draft state over a started campaign.
+        with transaction.atomic():
+            locked = SmsCampaign.objects.select_for_update().get(
+                pk=serializer.instance.pk)
+            if locked.status != CampaignStatus.DRAFT:
+                raise ValidationError("Only a draft campaign can be edited.")
+            serializer.save(updated_by=self.request.user)
 
     def _data(self, pk):
         return self.get_serializer(self.get_queryset().get(pk=pk)).data
