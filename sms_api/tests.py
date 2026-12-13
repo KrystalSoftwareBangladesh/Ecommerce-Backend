@@ -1914,3 +1914,49 @@ class SmsCampaignContactListTest(TestCase):
         self.assertEqual(
             client.post(url, {**base, "contact_lists": [999]},
                         format="json").status_code, 400)
+
+
+class SmsContactSafetyTest(TestCase):
+    """Pasted numbers never become names; do-not-message always matches."""
+
+    def test_several_numbers_on_one_line_are_separate_contacts(self):
+        from sms_api.services.contacts import parse_contacts
+        for text in ("01711000001, 01711000002, 01711000003",
+                     "01711000001\t01711000002\t01711000003",
+                     "01711000001 ; 01711000002 ; 01711000003"):
+            out = parse_contacts(text)
+            self.assertEqual(
+                out["rows"],
+                [("+8801711000001", ""), ("+8801711000002", ""),
+                 ("+8801711000003", "")], msg=repr(text))
+
+    def test_a_number_is_never_kept_as_a_name(self):
+        from sms_api.services.contacts import parse_contacts
+        out = parse_contacts("phone,name\n01711000001,01711000002\n")
+        self.assertEqual(out["rows"], [("+8801711000001", "")])
+        out = parse_contacts("01711000001,Rina 2\n")
+        self.assertEqual(out["rows"], [("+8801711000001", "Rina 2")])
+
+    def test_do_not_message_is_stored_in_one_form(self):
+        from collections import Counter
+        from sms_api.models import SmsDoNotMessage
+        from sms_api.services import campaign as svc
+        # Saved the way the Django admin would: exactly as typed.
+        entry = SmsDoNotMessage(phone="01711000005")
+        entry.save()
+        self.assertEqual(entry.phone, "+8801711000005")
+        contacts = make_contact_list("L", [("+8801711000005", "X")])
+        from sms_api.models import SmsCampaign
+        campaign = SmsCampaign.objects.create(
+            name="c", message="Hi", audience_type="NONE")
+        campaign.contact_lists.add(contacts)
+        skipped = Counter()
+        self.assertEqual(list(svc.iter_audience(campaign, skipped)), [])
+        self.assertEqual(dict(skipped), {"DO_NOT_MESSAGE": 1})
+
+    def test_a_short_or_stripped_number_is_refused(self):
+        from rest_framework.exceptions import ValidationError
+        from sms_api.services import contacts
+        for bad in ("1711000005", "12345", "abc"):
+            with self.assertRaises(ValidationError, msg=bad):
+                contacts.add_do_not_message(bad, "", None)
