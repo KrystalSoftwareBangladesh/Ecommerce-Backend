@@ -728,6 +728,62 @@ many customers, batch by batch (`sms_api.SmsCampaign`).
   for create, read and edit; the separate `sms_api.send_sms_campaign` for
   send, schedule, cancel and test send.
 - Needs Celery Beat **and** a worker (see [docs/deployment.md](deployment.md)).
+- **Imported contact lists** are a further audience source, see
+  [below](#imported-contact-lists-and-the-do-not-message-list).
+
+### Imported contact lists and the do-not-message list
+
+Step 4 of bulk SMS campaigns (issue #708): send a campaign to phone numbers
+that are not (necessarily) customers.
+
+- **Contact list** (`SmsContactList`): a named, reusable list of imported
+  numbers (`SmsContact`: canonical phone, optional name, unique per list).
+  The name is unique case-insensitively, deleted names stay taken. It records
+  who imported it, when, a free-text `source` and `consent_confirmed`.
+- **Import:** a CSV file (`file`, multipart, UTF-8 with or without a BOM, at
+  most 5 MB) or pasted `text` (JSON, subject to Django's request-size
+  limit; there is no row limit). The header row is optional: with one, the
+  phone column is `phone`/`mobile`/`number` and the name column `name`;
+  without one, the first column is the phone and the second the name. `,`,
+  `;` and tab separators are accepted.
+- **Numbers** are normalised like everywhere else (`01711...`, `8801711...`
+  and `+8801711...` are one number), then must match the deployment's stored
+  phone pattern (`USER_PHONE_PATTERN_SETTINGS`), so a number whose leading 0
+  was removed by a spreadsheet is reported as invalid (with its row number)
+  instead of becoming a wrong international number. A number is kept once
+  per file; the first occurrence (and its name) wins.
+- **Consent:** every import (create and append) needs
+  `consent_confirmed: true`, confirming the people agreed to receive
+  promotional SMS. This is a record, not legal advice: the business is
+  responsible for having the consent.
+- **Preview before saving:** `POST .../sms-contact-lists/import-preview/`
+  (and `.../{id}/import-preview/` when appending) saves nothing and reports
+  valid, duplicate and invalid numbers, numbers on the do-not-message list
+  (never imported), numbers already in the list, and numbers that already
+  belong to customers. The preview and the import use one parser.
+- **Appending** adds only new numbers to an existing list; deleting removes
+  the list and its contacts, and is refused while a draft, scheduled or
+  sending campaign uses it. A sent campaign keeps its own copy of each
+  number and name, so history survives.
+- **Campaign audience:** `audience_type` gains `NONE` (imported lists only);
+  `contact_lists` can be combined with `ALL` or `SELECTED` customers. One SMS
+  per distinct number, customers first: a customer always wins over a
+  contact with the same number (the other is counted `DUPLICATE`).
+  `{first_name}` is the contact's first word and `{full_name}` the whole name;
+  a missing name becomes "Customer".
+- **Opt-out still applies:** an imported number is skipped (`OPTED_OUT`)
+  when any customer with that number opted out of promotional SMS.
+- **Do-not-message list** (`SmsDoNotMessage`, `/api/v1/sms-do-not-message/`):
+  numbers that never get promotional SMS, customers and imported contacts
+  alike (skip reason `DO_NOT_MESSAGE`). It is checked when a campaign starts
+  and again before **every batch**, so a number added while a campaign runs
+  is not messaged. It never affects transactional SMS. There is no public
+  unsubscribe link or "reply STOP" yet: staff add a number when someone asks.
+- **Permissions:** standard model permissions:
+  `view/add/change/delete_smscontactlist`
+  (create needs `add`, appending numbers `change`) and
+  `view/add/delete_smsdonotmessage`. Sending a campaign still needs
+  `send_sms_campaign`.
 
 ### Self-service account update
 
