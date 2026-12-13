@@ -28,6 +28,10 @@ from sms_api.services.campaign import (
 )
 
 MAX_IMPORT_BYTES = 5 * 1024 * 1024
+MAX_SHEET_ROWS = 100000
+MAX_SHEET_COLUMNS = 10
+XLSX_SIGNATURE = b"PK\x03\x04"
+XLS_SIGNATURE = b"\xd0\xcf\x11\xe0"
 BULK_CHUNK = 1000
 MAX_NAME_LENGTH = 120
 SAMPLE_INVALID = 20
@@ -42,18 +46,65 @@ CONSENT_MESSAGE = (
 
 # --- parsing ----------------------------------------------------------
 
+def _sheet_cell(value):
+    """A spreadsheet cell as text; a whole number has no trailing ".0"."""
+    if value is None:
+        return ""
+    if isinstance(value, float) and value.is_integer():
+        return str(int(value))
+    return str(value).strip()
+
+
+def _xlsx_to_text(data):
+    """The first sheet of an .xlsx workbook as CSV text (issue #714)."""
+    from openpyxl import load_workbook
+
+    try:
+        workbook = load_workbook(
+            io.BytesIO(data), read_only=True, data_only=True)
+        sheet = workbook.worksheets[0]
+        out = io.StringIO()
+        writer = csv.writer(out)
+        for index, row in enumerate(
+                sheet.iter_rows(max_col=MAX_SHEET_COLUMNS, values_only=True)):
+            if index >= MAX_SHEET_ROWS:
+                raise ValidationError(
+                    f"The sheet has too many rows (maximum "
+                    f"{MAX_SHEET_ROWS}).")
+            cells = [_sheet_cell(value) for value in row]
+            if any(cells):
+                writer.writerow(cells)
+        workbook.close()
+    except ValidationError:
+        raise
+    except Exception:
+        raise ValidationError(
+            "The Excel file could not be read. Save it as .xlsx or CSV "
+            "(UTF-8) and try again.")
+    return out.getvalue()
+
+
 def decode_upload(data):
-    """Bytes of an uploaded file to text (UTF-8, with or without a BOM)."""
+    """
+    Bytes of an uploaded file to text: an .xlsx workbook (first sheet) or
+    UTF-8 CSV/text, with or without a BOM.
+    """
     if len(data) > MAX_IMPORT_BYTES:
         raise ValidationError(
             f"The file is too large (maximum "
             f"{MAX_IMPORT_BYTES // (1024 * 1024)} MB).")
+    if data.startswith(XLSX_SIGNATURE):
+        return _xlsx_to_text(data)
+    if data.startswith(XLS_SIGNATURE):
+        raise ValidationError(
+            "Old Excel files (.xls) are not supported. Save the file as "
+            ".xlsx or CSV and try again.")
     try:
         return data.decode("utf-8-sig")
     except UnicodeDecodeError:
         raise ValidationError(
-            "The file is not UTF-8 text. Save it as CSV (UTF-8) and try "
-            "again.")
+            "The file is not UTF-8 text. Save it as .xlsx or CSV (UTF-8) "
+            "and try again.")
 
 
 def _has_number(cells):
