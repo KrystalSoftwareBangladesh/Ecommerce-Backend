@@ -1003,7 +1003,9 @@ class SmsCampaignServiceTest(TestCase):
         from collections import Counter
         from sms_api.services import campaign as svc
         skipped = Counter()
-        rows = [(u.pk, p) for u, p in svc.iter_audience(campaign, skipped)]
+        rows = [
+            (e.user.pk if e.user else None, e.phone)
+            for e in svc.iter_audience(campaign, skipped)]
         return rows, dict(skipped)
 
     def test_audience_rules(self):
@@ -1468,3 +1470,447 @@ class SmsCampaignApiTest(TestCase):
         cust.force_authenticate(user=customer)
         self.assertEqual(cust.get(self.URL).status_code, 403)
         self.assertIn(APIClient().get(self.URL).status_code, (401, 403))
+
+
+def make_contact_list(name, rows, user=None, active=True):
+    """A contact list with `(phone, name)` rows, saved directly."""
+    from sms_api.models import SmsContact, SmsContactList
+    contact_list = SmsContactList.objects.create(
+        name=name, source="test", consent_confirmed=True,
+        created_by=user, is_active=active)
+    SmsContact.objects.bulk_create([
+        SmsContact(contact_list=contact_list, phone=p, name=n)
+        for p, n in rows])
+    return contact_list
+
+
+class SmsContactParseTest(TestCase):
+    """The import parser, shared by preview and import (issue #708)."""
+
+    def parse(self, text):
+        from sms_api.services import contacts
+        return contacts.parse_contacts(text)
+
+    def test_without_a_header_first_column_is_phone_second_is_name(self):
+        out = self.parse("01711000001,Rina Akter\n+8801711000002\n")
+        self.assertEqual(out["rows"], [
+            ("+8801711000001", "Rina Akter"), ("+8801711000002", "")])
+        self.assertEqual(out["total_rows"], 2)
+
+    def test_with_a_header_in_any_order_and_delimiter(self):
+        out = self.parse("Name;Mobile\nRina;01711000001\nSam;01711000002\n")
+        self.assertEqual(out["rows"], [
+            ("+8801711000001", "Rina"), ("+8801711000002", "Sam")])
+        tabbed = self.parse("phone\tname\n8801711000003\tLia\n")
+        self.assertEqual(tabbed["rows"], [("+8801711000003", "Lia")])
+
+    def test_a_phone_only_header_is_fine(self):
+        out = self.parse("phone\n01711000001\n")
+        self.assertEqual(out["rows"], [("+8801711000001", "")])
+
+    def test_one_form_of_a_number_is_counted_once(self):
+        out = self.parse(
+            "01711000001,A\n8801711000001,B\n+88 017-1100 0001,C\n")
+        self.assertEqual(out["rows"], [("+8801711000001", "A")])
+        self.assertEqual(out["duplicates"], 2)
+
+    def test_invalid_rows_are_reported_with_row_numbers_and_a_hint(self):
+        out = self.parse(
+            "phone,name\n01711000001,A\nabc,B\n1711000002,C\n\n")
+        self.assertEqual([r["row"] for r in out["invalid"]], [3, 4])
+        self.assertEqual(out["invalid_total"], 2)
+        self.assertEqual(len(out["rows"]), 1)
+        # A leading 0 dropped by a spreadsheet is called out.
+        self.assertIn("leading 0", out["invalid"][1]["reason"])
+
+    def test_a_bom_blank_lines_and_name_cleanup(self):
+        out = self.parse("﻿01711000001,  Rina   Akter  \n\n,\n")
+        self.assertEqual(out["rows"], [("+8801711000001", "Rina Akter")])
+        self.assertEqual(out["total_rows"], 1)
+
+    def test_errors(self):
+        from rest_framework.exceptions import ValidationError
+        from sms_api.services import contacts
+        for bad in ("", "   \n  ", "id,name\n1,x\n"):
+            with self.assertRaises(ValidationError, msg=repr(bad)):
+                self.parse(bad)
+        with self.assertRaises(ValidationError):
+            contacts.decode_upload("é".encode("latin-1"))
+        with self.assertRaises(ValidationError):
+            contacts.decode_upload(b"0" * (contacts.MAX_IMPORT_BYTES + 1))
+        self.assertEqual(
+            contacts.decode_upload("﻿abc".encode("utf-8")), "abc")
+
+
+class SmsContactApiTest(TestCase):
+    """/api/v1/sms-contact-lists/ and /sms-do-not-message/ (issue #708)."""
+
+    URL = "/api/v1/sms-contact-lists/"
+    DNM = "/api/v1/sms-do-not-message/"
+    CSV = "phone,name\n01711000001,Rina\n01711000002,Sam\nbad,X\n"
+
+    def setUp(self):
+        self.staff = self._user(
+            "ctc-staff", ["view", "add", "change", "delete"])
+        self.client = APIClient()
+        self.client.force_authenticate(user=self.staff)
+
+    def _user(self, username, actions, model="smscontactlist"):
+        user = User.objects.create_user(
+            username=username, email=f"{username}@example.com",
+            password="TestPass123!", role="STAFF")
+        user.user_permissions.add(*Permission.objects.filter(
+            content_type__app_label="sms_api",
+            codename__in=[f"{a}_{model}" for a in actions]))
+        return user
+
+    def _create(self, **extra):
+        payload = {"name": "Event", "source": "sheet", "text": self.CSV,
+                   "consent_confirmed": True}
+        payload.update(extra)
+        return self.client.post(self.URL, payload, format="json")
+
+    def test_preview_reports_without_saving(self):
+        from sms_api.models import SmsContactList, SmsDoNotMessage
+        SmsDoNotMessage.objects.create(phone="+8801711000002")
+        make_customer(1, "+8801711000001")
+        resp = self.client.post(
+            self.URL + "import-preview/", {"text": self.CSV}, format="json")
+        self.assertEqual(resp.status_code, 200, resp.data)
+        self.assertEqual(resp.data["total_rows"], 3)
+        self.assertEqual(resp.data["valid"], 2)
+        self.assertEqual(resp.data["to_add"], 1)
+        self.assertEqual(resp.data["do_not_message"], 1)
+        self.assertEqual(resp.data["already_customers"], 1)
+        self.assertEqual(resp.data["invalid"], 1)
+        self.assertEqual(resp.data["invalid_rows"][0]["row"], 4)
+        self.assertEqual(SmsContactList.objects.count(), 0)
+
+    def test_preview_and_create_accept_a_file_upload(self):
+        from django.core.files.uploadedfile import SimpleUploadedFile
+        upload = SimpleUploadedFile(
+            "c.csv", self.CSV.encode("utf-8-sig"), content_type="text/csv")
+        resp = self.client.post(
+            self.URL + "import-preview/", {"file": upload},
+            format="multipart")
+        self.assertEqual(resp.status_code, 200, resp.data)
+        self.assertEqual(resp.data["valid"], 2)
+        upload.seek(0)
+        made = self.client.post(
+            self.URL, {"name": "From file", "file": upload,
+                       "consent_confirmed": "true"}, format="multipart")
+        self.assertEqual(made.status_code, 201, made.data)
+        self.assertEqual(made.data["contact_count"], 2)
+
+    def test_create_records_the_list_the_author_and_the_report(self):
+        resp = self._create()
+        self.assertEqual(resp.status_code, 201, resp.data)
+        self.assertEqual(resp.data["contact_count"], 2)
+        self.assertEqual(resp.data["created_by"], self.staff.id)
+        self.assertTrue(resp.data["consent_confirmed"])
+        self.assertEqual(resp.data["import"]["invalid"], 1)
+        pk = resp.data["id"]
+        contacts = self.client.get(f"{self.URL}{pk}/contacts/")
+        self.assertEqual(contacts.data["count"], 2)
+        found = self.client.get(f"{self.URL}{pk}/contacts/?search=sam")
+        self.assertEqual([c["phone"] for c in found.data["results"]],
+                         ["+8801711000002"])
+
+    def test_create_validation(self):
+        self.assertEqual(
+            self._create(consent_confirmed=False).status_code, 400)
+        no_consent = self.client.post(
+            self.URL, {"name": "x", "text": self.CSV}, format="json")
+        self.assertEqual(no_consent.status_code, 400)
+        self.assertEqual(self._create(text="bad\nworse").status_code, 400)
+        self.assertEqual(self._create(name="  ").status_code, 400)
+        self.assertEqual(self._create().status_code, 201)
+        self.assertEqual(self._create(name="EVENT").status_code, 400)
+
+    def test_numbers_on_the_do_not_message_list_are_not_imported(self):
+        from sms_api.models import SmsDoNotMessage
+        SmsDoNotMessage.objects.create(phone="+8801711000001")
+        resp = self._create()
+        self.assertEqual(resp.data["contact_count"], 1)
+        self.assertEqual(resp.data["import"]["do_not_message"], 1)
+
+    def test_append_adds_only_new_numbers(self):
+        pk = self._create().data["id"]
+        text = "01711000002,Sam\n01711000003,Lia\n"
+        preview = self.client.post(
+            f"{self.URL}{pk}/import-preview/", {"text": text}, format="json")
+        self.assertEqual(preview.data["already_in_list"], 1)
+        self.assertEqual(preview.data["to_add"], 1)
+        refused = self.client.post(
+            f"{self.URL}{pk}/import/", {"text": text}, format="json")
+        self.assertEqual(refused.status_code, 400)
+        done = self.client.post(
+            f"{self.URL}{pk}/import/",
+            {"text": text, "consent_confirmed": True}, format="json")
+        self.assertEqual(done.status_code, 200, done.data)
+        self.assertEqual(
+            self.client.get(f"{self.URL}{pk}/").data["contact_count"], 3)
+
+    def test_delete_is_refused_while_a_campaign_uses_it(self):
+        from sms_api.models import SmsCampaign, SmsContact, SmsContactList
+        pk = self._create().data["id"]
+        campaign = SmsCampaign.objects.create(
+            name="Uses it", message="Hi", audience_type="NONE")
+        campaign.contact_lists.add(SmsContactList.objects.get(pk=pk))
+        blocked = self.client.delete(f"{self.URL}{pk}/")
+        self.assertEqual(blocked.status_code, 400)
+        campaign.status = "COMPLETED"
+        campaign.save()
+        self.assertEqual(self.client.delete(f"{self.URL}{pk}/").status_code,
+                         204)
+        row = SmsContactList.objects.get(pk=pk)
+        self.assertFalse(row.is_active)
+        self.assertEqual(SmsContact.objects.filter(contact_list=row).count(),
+                         0)
+        self.assertEqual(self.client.get(f"{self.URL}{pk}/").status_code, 404)
+        # The name stays taken.
+        self.assertEqual(self._create().status_code, 400)
+
+    def test_permissions(self):
+        pk = self._create().data["id"]
+        viewer = APIClient()
+        viewer.force_authenticate(user=self._user("ctc-view", ["view"]))
+        self.assertEqual(viewer.get(self.URL).status_code, 200)
+        self.assertEqual(self._as(viewer, "post", self.URL).status_code, 403)
+        adder = APIClient()
+        adder.force_authenticate(user=self._user("ctc-add", ["view", "add"]))
+        body = {"text": "01711000009", "consent_confirmed": True}
+        self.assertEqual(
+            adder.post(f"{self.URL}{pk}/import/", body,
+                       format="json").status_code, 403)
+        self.assertEqual(
+            adder.post(f"{self.URL}{pk}/import-preview/", body,
+                       format="json").status_code, 403)
+        self.assertEqual(adder.delete(f"{self.URL}{pk}/").status_code, 403)
+        customer = User.objects.create_user(
+            username="ctc-cust", email="ctc-cust@example.com",
+            password="TestPass123!", role="CUSTOMER")
+        cust = APIClient()
+        cust.force_authenticate(user=customer)
+        self.assertEqual(cust.get(self.URL).status_code, 403)
+        self.assertIn(APIClient().get(self.URL).status_code, (401, 403))
+
+    def _as(self, client, method, url):
+        return getattr(client, method)(
+            url, {"name": "n", "text": "01711000009",
+                  "consent_confirmed": True}, format="json")
+
+    def test_do_not_message_api(self):
+        from sms_api.models import SmsDoNotMessage
+        dnm = APIClient()
+        dnm.force_authenticate(user=self._user(
+            "dnm-staff", ["view", "add", "delete"],
+            model="smsdonotmessage"))
+        made = dnm.post(
+            self.DNM, {"phone": "01711000005", "note": "asked to stop"},
+            format="json")
+        self.assertEqual(made.status_code, 201, made.data)
+        self.assertEqual(made.data["phone"], "+8801711000005")
+        self.assertEqual(made.data["created_by"], dnm_user_id(dnm))
+        again = dnm.post(
+            self.DNM, {"phone": "+88 017-1100 0005"}, format="json")
+        self.assertEqual(again.status_code, 400)
+        self.assertEqual(dnm.post(
+            self.DNM, {"phone": "abc"}, format="json").status_code, 400)
+        listing = dnm.get(self.DNM + "?search=0005")
+        self.assertEqual(listing.data["count"], 1)
+        self.assertEqual(
+            dnm.delete(f"{self.DNM}{made.data['id']}/").status_code, 204)
+        self.assertEqual(SmsDoNotMessage.objects.count(), 0)
+        noperm = APIClient()
+        noperm.force_authenticate(user=self.staff)
+        self.assertEqual(noperm.get(self.DNM).status_code, 403)
+
+
+def dnm_user_id(client):
+    return client.handler._force_user.id
+
+
+@override_settings(SMS_CAMPAIGN_BATCH_SIZE=10, SMS_CAMPAIGN_BATCH_INTERVAL=60)
+class SmsCampaignContactListTest(TestCase):
+    """Imported lists as a campaign audience (issue #708)."""
+
+    def setUp(self):
+        self.staff = User.objects.create_user(
+            username="cl-staff", email="cl-staff@example.com",
+            password="TestPass123!", role="STAFF")
+        for target in (DELAY, CAMPAIGN_DELAY):
+            patcher = mock.patch(target)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def campaign(self, lists=(), audience="NONE", message="Hi {first_name}!"):
+        from sms_api.models import SmsCampaign
+        campaign = SmsCampaign.objects.create(
+            name="Imported", message=message, audience_type=audience,
+            created_by=self.staff)
+        campaign.contact_lists.set(lists)
+        return campaign
+
+    def audience(self, campaign):
+        from collections import Counter
+        from sms_api.services import campaign as svc
+        skipped = Counter()
+        return list(svc.iter_audience(campaign, skipped)), dict(skipped)
+
+    def run_all(self, campaign):
+        from sms_api.services import campaign as svc
+        t0 = timezone.now()
+        svc.start_campaign(campaign.pk, self.staff, now=t0)
+        with self.captureOnCommitCallbacks(execute=True):
+            svc.run_campaign_dispatch(now=t0)
+
+    def test_contacts_are_sent_end_to_end_with_their_name(self):
+        from sms_api.constants import CampaignStatus
+        contacts = make_contact_list("L", [
+            ("+8801711000001", "Rina Akter"), ("+8801711000002", "")])
+        campaign = self.campaign([contacts], message="Hi {first_name}|{full_name}")
+        self.run_all(campaign)
+        campaign.refresh_from_db()
+        self.assertEqual(campaign.status, CampaignStatus.COMPLETED)
+        logs = {l.recipient: l for l in SmsLog.objects.all()}
+        self.assertEqual(
+            logs["+8801711000001"].message, "Hi Rina|Rina Akter")
+        self.assertEqual(
+            logs["+8801711000002"].message, "Hi Customer|Customer")
+        self.assertEqual(logs["+8801711000001"].sms_type, SmsType.CAMPAIGN)
+        self.assertIsNone(logs["+8801711000001"].related_user)
+        recipient = campaign.recipients.get(phone="+8801711000001")
+        self.assertTrue(recipient.is_imported)
+        self.assertEqual(recipient.contact_list_id, contacts.pk)
+
+    def test_a_customer_wins_over_a_contact_with_the_same_number(self):
+        customer = make_customer(1, "+8801711000001", first_name="Real")
+        contacts = make_contact_list("L", [
+            ("+8801711000001", "Imported"), ("+8801711000002", "Other")])
+        rows, skipped = self.audience(
+            self.campaign([contacts], audience="ALL"))
+        self.assertEqual(
+            [(e.phone, e.first_name) for e in rows],
+            [("+8801711000001", "Real"), ("+8801711000002", "Other")])
+        self.assertEqual(rows[0].user.pk, customer.user_id)
+        self.assertEqual(skipped, {"DUPLICATE": 1})
+
+    def test_a_customer_opt_out_blocks_the_same_number_in_a_list(self):
+        make_customer(1, "", profile_phone="01711000001", opt_out=True)
+        contacts = make_contact_list("L", [("+8801711000001", "X")])
+        rows, skipped = self.audience(self.campaign([contacts]))
+        self.assertEqual(rows, [])
+        self.assertEqual(skipped, {"OPTED_OUT": 1})
+
+    def test_do_not_message_blocks_customers_and_contacts(self):
+        from sms_api.models import SmsDoNotMessage
+        make_customer(1, "+8801711000001")
+        contacts = make_contact_list("L", [
+            ("+8801711000002", "X"), ("+8801711000003", "Y")])
+        SmsDoNotMessage.objects.create(phone="+8801711000001")
+        SmsDoNotMessage.objects.create(phone="+8801711000002")
+        rows, skipped = self.audience(
+            self.campaign([contacts], audience="ALL"))
+        self.assertEqual([e.phone for e in rows], ["+8801711000003"])
+        self.assertEqual(skipped, {"DO_NOT_MESSAGE": 2})
+
+    def test_do_not_message_added_after_the_start_is_honoured(self):
+        from sms_api.models import SmsDoNotMessage
+        from sms_api.services import campaign as svc
+        contacts = make_contact_list("L", [
+            ("+8801711000001", "A"), ("+8801711000002", "B")])
+        campaign = self.campaign([contacts])
+        t0 = timezone.now()
+        svc.start_campaign(campaign.pk, self.staff, now=t0)
+        SmsDoNotMessage.objects.create(phone="+8801711000002")
+        with self.captureOnCommitCallbacks(execute=True):
+            svc.run_campaign_dispatch(now=t0)
+        self.assertEqual(
+            list(SmsLog.objects.values_list("recipient", flat=True)),
+            ["+8801711000001"])
+        skipped = campaign.recipients.get(phone="+8801711000002")
+        self.assertEqual(skipped.skip_reason, "DO_NOT_MESSAGE")
+
+    def test_a_late_customer_opt_out_stops_an_imported_number(self):
+        from sms_api.services import campaign as svc
+        late = make_customer(1, "+8801711000001")
+        contacts = make_contact_list("L", [("+8801711000002", "B")])
+        campaign = self.campaign([contacts])
+        t0 = timezone.now()
+        svc.start_campaign(campaign.pk, self.staff, now=t0)
+        late.user.phone = "+8801711000002"
+        late.user.save()
+        late.sms_marketing_opt_out = True
+        late.save()
+        with self.captureOnCommitCallbacks(execute=True):
+            svc.run_campaign_dispatch(now=t0)
+        self.assertEqual(SmsLog.objects.count(), 0)
+        self.assertEqual(
+            campaign.recipients.get().skip_reason, "OPTED_OUT")
+
+    def test_audience_rules_for_lists(self):
+        from rest_framework.exceptions import ValidationError
+        from sms_api.services import campaign as svc
+        empty = self.campaign([])
+        with self.assertRaises(ValidationError):
+            svc.start_campaign(empty.pk, self.staff)
+        gone = make_contact_list("Gone", [("+8801711000001", "A")],
+                                 active=False)
+        only_gone = self.campaign([gone])
+        with self.assertRaises(ValidationError):
+            svc.start_campaign(only_gone.pk, self.staff)
+
+    def test_preview_counts_customers_and_lists_separately(self):
+        from sms_api.services import campaign as svc
+        make_customer(1, "+8801711000001")
+        contacts = make_contact_list("L", [
+            ("+8801711000002", "B"), ("+8801711000003", "C")])
+        out = svc.preview_campaign(self.campaign([contacts], audience="ALL"))
+        self.assertEqual(
+            (out["recipients"], out["from_customers"], out["from_lists"]),
+            (3, 1, 2))
+
+    def test_sent_history_survives_a_deleted_list(self):
+        from sms_api.models import SmsCampaignRecipient
+        from sms_api.services import contacts as svc
+        contacts = make_contact_list("L", [("+8801711000001", "Rina")])
+        campaign = self.campaign([contacts])
+        self.run_all(campaign)
+        svc.delete_contact_list(contacts, self.staff)
+        recipient = SmsCampaignRecipient.objects.get(campaign=campaign)
+        self.assertEqual(recipient.phone, "+8801711000001")
+        self.assertEqual(recipient.name, "Rina")
+        # A deleted list is soft-deleted, so the link remains but the
+        # recipient keeps its own copy of the number and name.
+        self.assertFalse(recipient.contact_list.is_active)
+        self.assertEqual(SmsLog.objects.count(), 1)
+
+    def test_campaign_api_audience_validation(self):
+        staff = User.objects.create_user(
+            username="cl-api", email="cl-api@example.com",
+            password="TestPass123!", role="STAFF")
+        staff.user_permissions.add(*Permission.objects.filter(
+            content_type__app_label="sms_api",
+            codename__in=["view_smscampaign", "add_smscampaign",
+                          "change_smscampaign"]))
+        client = APIClient()
+        client.force_authenticate(user=staff)
+        contacts = make_contact_list("L", [("+8801711000001", "A")])
+        url = "/api/v1/sms-campaigns/"
+        base = {"name": "x", "message": "Hi"}
+        none_without = client.post(
+            url, {**base, "audience_type": "NONE"}, format="json")
+        self.assertEqual(none_without.status_code, 400)
+        ok = client.post(url, {
+            **base, "audience_type": "NONE",
+            "contact_lists": [contacts.pk]}, format="json")
+        self.assertEqual(ok.status_code, 201, ok.data)
+        self.assertEqual(ok.data["contact_lists"], [contacts.pk])
+        both = client.post(url, {
+            **base, "audience_type": "ALL",
+            "contact_lists": [contacts.pk]}, format="json")
+        self.assertEqual(both.status_code, 201, both.data)
+        self.assertEqual(
+            client.post(url, {**base, "contact_lists": [999]},
+                        format="json").status_code, 400)
