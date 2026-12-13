@@ -678,6 +678,57 @@ can start from (`sms_api.SmsTemplate`).
 - Templates are for **promotional** campaigns. They do not change the
   transactional SMS (verification code, welcome), which keep their own text.
 
+### SMS campaigns
+
+Step 3 of bulk SMS campaigns (issue #706): one promotional message sent to
+many customers, batch by batch (`sms_api.SmsCampaign`).
+
+- **Message:** copied from a template (or typed) when the campaign is
+  created, so a later template edit never changes it. Same placeholders and
+  validation as [SMS templates](#sms-templates). Only a `DRAFT` can be edited.
+- **Audience:** all customers, or customers chosen by hand
+  (`audience_type`, `customers`). Eligible means an active customer with a
+  valid phone (`User.phone`, else the profile phone) who has not opted out
+  of promotional SMS. **One SMS per distinct number**: numbers are compared
+  in one form (`01711...`, `8801711...` and `+8801711...` are the same), and
+  the lowest customer id wins. A number is skipped when **any** account that
+  has it opted out. Skips are counted by reason (`OPTED_OUT`, `NO_PHONE`,
+  `INVALID_PHONE`, `DUPLICATE`, and `INACTIVE` for customers chosen by hand).
+  There is no maximum number of recipients.
+- **Snapshot:** the audience is fixed when the campaign **starts** (at the
+  scheduled time for a scheduled one), as `SmsCampaignRecipient` rows,
+  unique per (campaign, phone). No message exists yet.
+- **Batch sending:** a Celery Beat dispatcher turns the next
+  `SMS_CAMPAIGN_BATCH_SIZE` (default 100) pending recipients into `SmsLog`s
+  (type `CAMPAIGN`), waits `SMS_CAMPAIGN_BATCH_INTERVAL` seconds (default 60)
+  and repeats until none remain, then marks the campaign `COMPLETED`. All
+  state is in the database (`next_batch_at`, recipient status), so a restart
+  resumes where it stopped and a number is never sent twice. The opt-out and
+  the customer's active state are **checked again for each batch**; an
+  ineligible recipient is `SKIPPED`. The stale-SMS recovery job is
+  unaffected because waiting recipients have no `SmsLog`.
+- **Send now or schedule:** `POST .../send/` sends now, or with
+  `scheduled_at` (at least a minute ahead; a time without an offset is read
+  in `SMS_CAMPAIGN_TIMEZONE`, default `Asia/Dhaka`). Sending twice is refused.
+- **Cancel:** a `DRAFT`, `SCHEDULED` or `SENDING` campaign can be cancelled.
+  Recipients not yet dispatched are cancelled, and a message created but not
+  yet picked up by the send task is failed. A message already handed to the
+  gateway cannot be recalled. A cancelled campaign stays as a record; there
+  is no delete and no restore.
+- **Preview** (`GET .../preview/`, draft or scheduled): recipients, skipped
+  by reason, total SMS parts, up to three rendered samples and warnings: a
+  Unicode message costs more parts, and a send time outside 9:00-21:00
+  (campaign timezone) is flagged. Warnings never block a send.
+- **Test send** (`POST .../test-send/`): one real SMS of the text, filled in
+  with the sender's own name, to one number.
+- **Progress:** `pending`, `in_progress`, `sent`, `failed`, `skipped`,
+  `cancelled` counts on every campaign; `GET /api/v1/sms-logs/?campaign=<id>`
+  lists its messages.
+- **Permissions:** standard model permissions (`view/add/change_smscampaign`)
+  for create, read and edit; the separate `sms_api.send_sms_campaign` for
+  send, schedule, cancel and test send.
+- Needs Celery Beat **and** a worker (see [docs/deployment.md](deployment.md)).
+
 ### Self-service account update
 
 `PATCH`/`PUT /api/v1/users/me/` (issues #694, #696) lets a signed-in user

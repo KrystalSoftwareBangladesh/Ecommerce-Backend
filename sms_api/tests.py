@@ -960,3 +960,511 @@ class SmsTemplateApiTest(TestCase):
         bad = self.client.post(
             self.URL + "preview/", {"body": "Hi {x}"}, format="json")
         self.assertEqual(bad.status_code, 400)
+
+
+CAMPAIGN_DELAY = "sms_api.tasks.dispatch_sms_campaigns_task.delay"
+
+
+def make_customer(n, phone="", profile_phone=None, active=True,
+                  opt_out=False, first_name="Cust"):
+    """A customer account (+ profile) for campaign tests."""
+    from customer_api.models import CustomerProfile
+    user = User.objects.create_user(
+        username=f"camp{n}", email=f"camp{n}@example.com",
+        password="TestPass123!", role="CUSTOMER", first_name=first_name,
+        last_name=str(n), phone=phone or None, is_active=active)
+    return CustomerProfile.objects.create(
+        user=user, customer_type="WEBSITE", phone=profile_phone,
+        is_active=active, sms_marketing_opt_out=opt_out)
+
+
+@override_settings(SMS_CAMPAIGN_BATCH_SIZE=2, SMS_CAMPAIGN_BATCH_INTERVAL=60)
+class SmsCampaignServiceTest(TestCase):
+    """Audience, batch sending, schedule and cancel (issue #706)."""
+
+    def setUp(self):
+        self.staff = User.objects.create_user(
+            username="camp-staff", email="camp-staff@example.com",
+            password="TestPass123!", role="STAFF", first_name="Sam")
+        patcher = mock.patch(DELAY)
+        self.delay = patcher.start()
+        self.addCleanup(patcher.stop)
+        kick = mock.patch(CAMPAIGN_DELAY)
+        kick.start()
+        self.addCleanup(kick.stop)
+
+    def campaign(self, message="Hi {first_name}!", **kwargs):
+        from sms_api.models import SmsCampaign
+        return SmsCampaign.objects.create(
+            name="Greeting", message=message, created_by=self.staff,
+            **kwargs)
+
+    def audience(self, campaign):
+        from collections import Counter
+        from sms_api.services import campaign as svc
+        skipped = Counter()
+        rows = [(u.pk, p) for u, p in svc.iter_audience(campaign, skipped)]
+        return rows, dict(skipped)
+
+    def test_audience_rules(self):
+        a = make_customer(1, "+8801711000001")
+        make_customer(2, "")                          # no phone
+        make_customer(3, "+8801711000003", active=False)
+        make_customer(4, "+8801711000004", opt_out=True)
+        make_customer(5, "", profile_phone="abc")     # invalid phone
+        rows, skipped = self.audience(self.campaign())
+        self.assertEqual(rows, [(a.user_id, "+8801711000001")])
+        # Inactive accounts are not part of "all customers".
+        self.assertEqual(skipped, {
+            "NO_PHONE": 1, "OPTED_OUT": 1, "INVALID_PHONE": 1})
+
+    def test_the_same_number_in_two_forms_gets_one_sms(self):
+        first = make_customer(1, "", profile_phone="01711000009")
+        make_customer(2, "+8801711000009")
+        rows, skipped = self.audience(self.campaign())
+        self.assertEqual(rows, [(first.user_id, "+8801711000009")])
+        self.assertEqual(skipped, {"DUPLICATE": 1})
+
+    def test_an_opt_out_on_one_account_blocks_the_number_on_others(self):
+        make_customer(1, "", profile_phone="017-1100 0009", opt_out=True)
+        make_customer(2, "+8801711000009")
+        make_customer(3, "8801711000009")
+        rows, skipped = self.audience(self.campaign())
+        self.assertEqual(rows, [])
+        self.assertEqual(skipped, {"OPTED_OUT": 3})
+
+    def test_selected_audience_accounts_for_everyone_chosen(self):
+        from sms_api.constants import AudienceType
+        chosen = make_customer(1, "+8801711000001")
+        gone = make_customer(2, "+8801711000002", active=False)
+        make_customer(3, "+8801711000003")
+        campaign = self.campaign(audience_type=AudienceType.SELECTED)
+        campaign.customers.set([chosen, gone])
+        rows, skipped = self.audience(campaign)
+        self.assertEqual(rows, [(chosen.user_id, "+8801711000001")])
+        self.assertEqual(skipped, {"INACTIVE": 1})
+
+    def test_preview_counts_parts_and_warns(self):
+        from sms_api.services import campaign as svc
+        make_customer(1, "+8801711000001")
+        make_customer(2, "+8801711000002")
+        campaign = self.campaign(message="Hi {first_name} — {store}")
+        result = svc.preview_campaign(campaign)
+        self.assertEqual(result["recipients"], 2)
+        self.assertEqual(result["total_parts"], 2)
+        self.assertEqual(len(result["samples"]), 2)
+        self.assertTrue(any("Unicode" in w for w in result["warnings"]))
+
+    def test_quiet_hours_warning_uses_the_campaign_timezone(self):
+        from sms_api.services import campaign as svc
+        # 20:00 UTC is 02:00 in Dhaka; 05:00 UTC is 11:00.
+        late = timezone.now().replace(hour=20, minute=0)
+        noon = timezone.now().replace(hour=5, minute=0)
+        self.assertTrue(any(
+            "outside" in w for w in svc.campaign_warnings("Hi", late)))
+        self.assertEqual(svc.campaign_warnings("Hi", noon), [])
+        with override_settings(SMS_CAMPAIGN_TIMEZONE="UTC"):
+            self.assertEqual(svc.campaign_warnings("Hi", late), [])
+
+    def test_start_snapshots_the_audience_but_creates_no_message(self):
+        from sms_api.constants import CampaignStatus
+        from sms_api.models import SmsCampaignRecipient
+        from sms_api.services import campaign as svc
+        for n in range(1, 4):
+            make_customer(n, f"+880171100000{n}")
+        campaign = self.campaign()
+        started, _ = svc.start_campaign(campaign.pk, self.staff)
+        self.assertEqual(started.status, CampaignStatus.SENDING)
+        self.assertEqual(started.total_recipients, 3)
+        self.assertEqual(
+            SmsCampaignRecipient.objects.filter(campaign=campaign).count(),
+            3)
+        self.assertEqual(SmsLog.objects.count(), 0)
+        self.delay.assert_not_called()
+
+    def test_sending_goes_batch_by_batch_and_never_twice(self):
+        from sms_api.constants import CampaignStatus
+        from sms_api.services import campaign as svc
+        for n in range(1, 6):
+            make_customer(n, f"+880171100000{n}")
+        campaign = self.campaign()
+        t0 = timezone.now()
+        svc.start_campaign(campaign.pk, self.staff, now=t0)
+
+        def tick(when):
+            with self.captureOnCommitCallbacks(execute=True):
+                return svc.run_campaign_dispatch(now=when)
+
+        self.assertEqual(tick(t0)["dispatched"], 2)
+        self.assertEqual(self.delay.call_count, 2)
+        # Still inside the gap: nothing more is sent.
+        self.assertEqual(tick(t0 + timedelta(seconds=30))["dispatched"], 0)
+        self.assertEqual(tick(t0 + timedelta(seconds=61))["dispatched"], 2)
+        campaign.refresh_from_db()
+        self.assertEqual(campaign.status, CampaignStatus.SENDING)
+        self.assertEqual(tick(t0 + timedelta(seconds=125))["dispatched"], 1)
+        campaign.refresh_from_db()
+        self.assertEqual(campaign.status, CampaignStatus.COMPLETED)
+        self.assertIsNotNone(campaign.finished_at)
+        self.assertEqual(tick(t0 + timedelta(seconds=999))["dispatched"], 0)
+        phones = list(SmsLog.objects.values_list("recipient", flat=True))
+        self.assertEqual(len(phones), 5)
+        self.assertEqual(len(set(phones)), 5)
+        self.assertEqual(self.delay.call_count, 5)
+        log = SmsLog.objects.get(recipient="+8801711000001")
+        self.assertEqual(log.sms_type, SmsType.CAMPAIGN)
+        self.assertEqual(log.campaign_id, campaign.pk)
+        self.assertEqual(log.message, "Hi Cust!")
+
+    def test_a_restart_resumes_where_it_stopped(self):
+        from sms_api.services import campaign as svc
+        for n in range(1, 4):
+            make_customer(n, f"+880171100000{n}")
+        campaign = self.campaign()
+        t0 = timezone.now()
+        svc.start_campaign(campaign.pk, self.staff, now=t0)
+        with self.captureOnCommitCallbacks(execute=True):
+            svc.run_campaign_dispatch(now=t0)
+        # "Restart": nothing in memory, only the database remains.
+        with self.captureOnCommitCallbacks(execute=True):
+            svc.run_campaign_dispatch(now=t0 + timedelta(seconds=61))
+        self.assertEqual(SmsLog.objects.count(), 3)
+        self.assertEqual(
+            len(set(SmsLog.objects.values_list("recipient", flat=True))), 3)
+
+    def test_an_opt_out_after_the_start_is_honoured_at_send_time(self):
+        from sms_api.constants import RecipientStatus
+        from sms_api.models import SmsCampaignRecipient
+        from sms_api.services import campaign as svc
+        kept = make_customer(1, "+8801711000001")
+        late = make_customer(2, "+8801711000002")
+        campaign = self.campaign()
+        t0 = timezone.now()
+        svc.start_campaign(campaign.pk, self.staff, now=t0)
+        late.sms_marketing_opt_out = True
+        late.save()
+        with self.captureOnCommitCallbacks(execute=True):
+            svc.run_campaign_dispatch(now=t0)
+        self.assertEqual(
+            list(SmsLog.objects.values_list("recipient", flat=True)),
+            ["+8801711000001"])
+        skipped = SmsCampaignRecipient.objects.get(user=late.user)
+        self.assertEqual(skipped.status, RecipientStatus.SKIPPED)
+        self.assertEqual(skipped.skip_reason, "OPTED_OUT")
+        self.assertEqual(kept.user.sms_campaign_recipients.get().status,
+                         RecipientStatus.DISPATCHED)
+
+    def test_cancel_stops_the_rest_and_fails_unsent_messages(self):
+        from sms_api.constants import CampaignStatus, RecipientStatus
+        from sms_api.services import campaign as svc
+        for n in range(1, 6):
+            make_customer(n, f"+880171100000{n}")
+        campaign = self.campaign()
+        t0 = timezone.now()
+        svc.start_campaign(campaign.pk, self.staff, now=t0)
+        with self.captureOnCommitCallbacks(execute=True):
+            svc.run_campaign_dispatch(now=t0)
+        svc.cancel_campaign(campaign.pk, self.staff)
+        campaign.refresh_from_db()
+        self.assertEqual(campaign.status, CampaignStatus.CANCELLED)
+        # The two messages not yet picked up by the send task never go,
+        # and they count as cancelled (never attempted), not failed.
+        self.assertEqual(
+            SmsLog.objects.filter(status=SmsStatus.FAILED).count(), 2)
+        self.assertEqual(campaign.recipients.filter(
+            status=RecipientStatus.CANCELLED).count(), 5)
+        self.assertEqual(campaign.recipients.filter(
+            status=RecipientStatus.DISPATCHED).count(), 0)
+        with self.captureOnCommitCallbacks(execute=True):
+            result = svc.run_campaign_dispatch(
+                now=t0 + timedelta(seconds=500))
+        self.assertEqual(result["dispatched"], 0)
+        self.assertEqual(SmsLog.objects.count(), 2)
+
+    def test_start_rules(self):
+        from rest_framework.exceptions import ValidationError
+        from sms_api.services import campaign as svc
+        empty = self.campaign()
+        with self.assertRaises(ValidationError):
+            svc.start_campaign(empty.pk, self.staff)   # nobody to send to
+        make_customer(1, "+8801711000001")
+        campaign = self.campaign()
+        svc.start_campaign(campaign.pk, self.staff)
+        with self.assertRaises(ValidationError):
+            svc.start_campaign(campaign.pk, self.staff)  # double click
+        with self.assertRaises(ValidationError):
+            svc.cancel_campaign(
+                svc.cancel_campaign(campaign.pk, self.staff).pk,
+                self.staff)                              # already cancelled
+
+    def test_scheduled_campaign_starts_when_due_with_a_fresh_audience(self):
+        from sms_api.constants import CampaignStatus
+        from sms_api.services import campaign as svc
+        from rest_framework.exceptions import ValidationError
+        make_customer(1, "+8801711000001")
+        campaign = self.campaign()
+        t0 = timezone.now()
+        with self.assertRaises(ValidationError):
+            svc.start_campaign(
+                campaign.pk, self.staff,
+                scheduled_at=t0 + timedelta(seconds=10), now=t0)
+        due = t0 + timedelta(hours=2)
+        svc.start_campaign(
+            campaign.pk, self.staff, scheduled_at=due, now=t0)
+        campaign.refresh_from_db()
+        self.assertEqual(campaign.status, CampaignStatus.SCHEDULED)
+        self.assertEqual(campaign.total_recipients, 0)
+        make_customer(2, "+8801711000002")     # joins before the start
+        with self.captureOnCommitCallbacks(execute=True):
+            svc.run_campaign_dispatch(now=t0 + timedelta(hours=1))
+        campaign.refresh_from_db()
+        self.assertEqual(campaign.status, CampaignStatus.SCHEDULED)
+        with self.captureOnCommitCallbacks(execute=True):
+            svc.run_campaign_dispatch(now=due)
+        campaign.refresh_from_db()
+        self.assertEqual(campaign.total_recipients, 2)
+        self.assertEqual(SmsLog.objects.count(), 2)
+
+    def test_a_scheduled_campaign_with_nobody_completes_empty(self):
+        from sms_api.constants import CampaignStatus
+        from sms_api.services import campaign as svc
+        campaign = self.campaign()
+        t0 = timezone.now()
+        svc.start_campaign(
+            campaign.pk, self.staff,
+            scheduled_at=t0 + timedelta(hours=1), now=t0)
+        svc.run_campaign_dispatch(now=t0 + timedelta(hours=2))
+        campaign.refresh_from_db()
+        self.assertEqual(campaign.status, CampaignStatus.COMPLETED)
+        self.assertEqual(campaign.total_recipients, 0)
+
+    def test_test_send_queues_one_message_for_the_sender(self):
+        from sms_api.services import campaign as svc
+        campaign = self.campaign(message="Hi {first_name} from {store}")
+        with self.captureOnCommitCallbacks(execute=True):
+            log = svc.send_test(campaign, "+8801521205142", self.staff)
+        self.assertEqual(log.campaign_id, campaign.pk)
+        self.assertEqual(log.recipient, "+8801521205142")
+        self.assertTrue(log.message.startswith("Hi Sam from "))
+        self.assertEqual(log.metadata["test"], True)
+        self.delay.assert_called_once_with(log.pk)
+
+    def test_the_recovery_job_leaves_waiting_campaigns_alone(self):
+        from sms_api.services import campaign as svc
+        for n in range(1, 4):
+            make_customer(n, f"+880171100000{n}")
+        campaign = self.campaign()
+        svc.start_campaign(campaign.pk, self.staff)
+        old = timezone.now() + timedelta(hours=5)
+        with mock.patch("django.utils.timezone.now", return_value=old):
+            result = recover_stale_sms_logs()
+        self.assertEqual(result, {"redispatched": 0, "failed": 0})
+        self.delay.assert_not_called()
+
+
+@override_settings(SMS_CAMPAIGN_BATCH_SIZE=2, SMS_CAMPAIGN_BATCH_INTERVAL=60)
+class SmsCampaignApiTest(TestCase):
+    """/api/v1/sms-campaigns/ (issue #706)."""
+
+    URL = "/api/v1/sms-campaigns/"
+
+    def setUp(self):
+        for target in (DELAY, CAMPAIGN_DELAY):
+            patcher = mock.patch(target)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        self.staff = self._user(
+            "camp-api", ["view", "add", "change"], send=True)
+        self.staff.user_permissions.add(
+            Permission.objects.get(codename="view_smslog"))
+        self.client = APIClient()
+        self.client.force_authenticate(user=self.staff)
+
+    def _user(self, username, actions, send=False):
+        user = User.objects.create_user(
+            username=username, email=f"{username}@example.com",
+            password="TestPass123!", role="STAFF", first_name="Sam")
+        codes = [f"{a}_smscampaign" for a in actions]
+        if send:
+            codes.append("send_sms_campaign")
+        user.user_permissions.add(*Permission.objects.filter(
+            content_type__app_label="sms_api", codename__in=codes))
+        return user
+
+    def _create(self, **extra):
+        payload = {"name": "Victory Day", "message": "Hi {first_name}!"}
+        payload.update(extra)
+        return self.client.post(self.URL, payload, format="json")
+
+    def test_create_from_a_template_copies_its_text(self):
+        from sms_api.models import SmsTemplate
+        template = SmsTemplate.objects.create(
+            name="Eid", body="Eid Mubarak {first_name}")
+        resp = self.client.post(
+            self.URL, {"name": "Eid 2026", "template": template.pk},
+            format="json")
+        self.assertEqual(resp.status_code, 201, resp.data)
+        self.assertEqual(resp.data["message"], "Eid Mubarak {first_name}")
+        self.assertEqual(resp.data["status"], "DRAFT")
+        template.body = "changed"
+        template.save()
+        pk = resp.data["id"]
+        self.assertEqual(
+            self.client.get(f"{self.URL}{pk}/").data["message"],
+            "Eid Mubarak {first_name}")
+        self.assertEqual(resp.data["created_by"], self.staff.id)
+
+    def test_validation(self):
+        self.assertEqual(
+            self.client.post(
+                self.URL, {"name": "x"}, format="json").status_code, 400)
+        self.assertEqual(self._create(message="Hi {nick}").status_code, 400)
+        self.assertEqual(
+            self._create(audience_type="SELECTED").status_code, 400)
+        self.assertEqual(
+            self._create(audience_type="SELECTED", customers=[999]
+                         ).status_code, 400)
+
+    def test_selected_audience_and_switching_back_to_all(self):
+        chosen = make_customer(1, "+8801711000001")
+        resp = self._create(audience_type="SELECTED", customers=[chosen.pk])
+        self.assertEqual(resp.status_code, 201, resp.data)
+        self.assertEqual(resp.data["customers"], [chosen.pk])
+        back = self.client.patch(
+            f"{self.URL}{resp.data['id']}/",
+            {"audience_type": "ALL"}, format="json")
+        self.assertEqual(back.data["customers"], [])
+
+    def test_only_a_draft_can_be_edited_and_nothing_can_be_deleted(self):
+        make_customer(1, "+8801711000001")
+        pk = self._create().data["id"]
+        self.assertEqual(self.client.patch(
+            f"{self.URL}{pk}/", {"name": "Renamed"},
+            format="json").status_code, 200)
+        self.client.post(f"{self.URL}{pk}/send/", {}, format="json")
+        self.assertEqual(self.client.patch(
+            f"{self.URL}{pk}/", {"name": "Again"},
+            format="json").status_code, 400)
+        # There is no delete route (403 without the permission, else 405).
+        self.assertIn(
+            self.client.delete(f"{self.URL}{pk}/").status_code, (403, 405))
+
+    def test_preview_send_progress_and_cancel(self):
+        from sms_api.services import campaign as svc
+        for n in range(1, 4):
+            make_customer(n, f"+880171100000{n}")
+        make_customer(9, "", opt_out=False)
+        pk = self._create().data["id"]
+        preview = self.client.get(f"{self.URL}{pk}/preview/")
+        self.assertEqual(preview.status_code, 200, preview.data)
+        self.assertEqual(preview.data["recipients"], 3)
+        self.assertEqual(preview.data["skipped"], {"NO_PHONE": 1})
+        sent = self.client.post(f"{self.URL}{pk}/send/", {}, format="json")
+        self.assertEqual(sent.status_code, 200, sent.data)
+        self.assertEqual(sent.data["status"], "SENDING")
+        self.assertEqual(sent.data["total_recipients"], 3)
+        self.assertEqual(sent.data["progress"]["pending"], 3)
+        self.assertIn("warnings", sent.data)
+        with self.captureOnCommitCallbacks(execute=True):
+            svc.run_campaign_dispatch()
+        detail = self.client.get(f"{self.URL}{pk}/").data
+        self.assertEqual(detail["progress"]["pending"], 1)
+        self.assertEqual(detail["progress"]["in_progress"], 2)
+        self.assertEqual(
+            self.client.get(f"{self.URL}{pk}/preview/").status_code, 400)
+        cancelled = self.client.post(f"{self.URL}{pk}/cancel/")
+        self.assertEqual(cancelled.status_code, 200, cancelled.data)
+        self.assertEqual(cancelled.data["status"], "CANCELLED")
+        # The one never dispatched plus the two not yet picked up.
+        self.assertEqual(cancelled.data["progress"]["cancelled"], 3)
+        self.assertEqual(cancelled.data["progress"]["failed"], 0)
+        self.assertEqual(
+            self.client.post(f"{self.URL}{pk}/cancel/").status_code, 400)
+        logs = self.client.get(
+            f"/api/v1/sms-logs/?campaign={pk}").data["results"]
+        self.assertEqual(len(logs), 2)
+
+    def test_an_edit_that_raced_with_a_send_cannot_revert_it(self):
+        from sms_api.constants import CampaignStatus
+        from sms_api.models import SmsCampaign
+        from sms_api.services import campaign as svc
+        make_customer(1, "+8801711000001")
+        pk = self._create().data["id"]
+        view_cls = __import__(
+            "sms_api.views.v1.sms_campaign", fromlist=["x"]
+        ).SmsCampaignViewSet
+        real = view_cls.get_object
+
+        def get_then_start(view):
+            obj = real(view)          # the PATCH has read a DRAFT ...
+            svc.start_campaign(pk, self.staff)   # ... then a send wins
+            return obj
+
+        with mock.patch.object(view_cls, "get_object", get_then_start):
+            resp = self.client.patch(
+                f"{self.URL}{pk}/", {"name": "Late edit"}, format="json")
+        self.assertEqual(resp.status_code, 400)
+        campaign = SmsCampaign.objects.get(pk=pk)
+        self.assertEqual(campaign.status, CampaignStatus.SENDING)
+        self.assertEqual(campaign.total_recipients, 1)
+        self.assertEqual(campaign.name, "Victory Day")
+
+    def test_schedule_reads_a_naive_time_in_the_campaign_timezone(self):
+        make_customer(1, "+8801711000001")
+        pk = self._create().data["id"]
+        when = (timezone.now() + timedelta(days=2)).strftime(
+            "%Y-%m-%dT10:00:00")
+        resp = self.client.post(
+            f"{self.URL}{pk}/send/", {"scheduled_at": when}, format="json")
+        self.assertEqual(resp.status_code, 200, resp.data)
+        self.assertEqual(resp.data["status"], "SCHEDULED")
+        self.assertEqual(resp.data["total_recipients"], 0)
+        # 10:00 in Dhaka (UTC+6) is 04:00 UTC.
+        from sms_api.models import SmsCampaign
+        self.assertEqual(
+            SmsCampaign.objects.get(pk=pk).scheduled_at.hour, 4)
+        soon = self.client.post(
+            f"{self.URL}{self._create().data['id']}/send/",
+            {"scheduled_at": (timezone.now() + timedelta(seconds=5))
+             .isoformat()}, format="json")
+        self.assertEqual(soon.status_code, 400)
+
+    def test_test_send(self):
+        pk = self._create().data["id"]
+        resp = self.client.post(
+            f"{self.URL}{pk}/test-send/", {"phone": "+8801521205142"},
+            format="json")
+        self.assertEqual(resp.status_code, 201, resp.data)
+        self.assertEqual(resp.data["recipient"], "+8801521205142")
+        self.assertEqual(resp.data["campaign"], pk)
+        self.assertEqual(self.client.post(
+            f"{self.URL}{pk}/test-send/", {"phone": "nope"},
+            format="json").status_code, 400)
+
+    def test_permissions(self):
+        pk = self._create().data["id"]
+        no_send = APIClient()
+        no_send.force_authenticate(user=self._user(
+            "camp-nosend", ["view", "add", "change"]))
+        for path in ("send/", "cancel/", "test-send/"):
+            resp = no_send.post(
+                f"{self.URL}{pk}/{path}", {"phone": "+8801521205142"},
+                format="json")
+            self.assertEqual(resp.status_code, 403, path)
+        sender_only = APIClient()
+        sender_only.force_authenticate(user=self._user(
+            "camp-sendonly", [], send=True))
+        self.assertEqual(sender_only.get(self.URL).status_code, 403)
+        viewer = APIClient()
+        viewer.force_authenticate(user=self._user("camp-view", ["view"]))
+        self.assertEqual(viewer.get(self.URL).status_code, 200)
+        self.assertEqual(viewer.post(
+            self.URL, {"name": "x", "message": "y"},
+            format="json").status_code, 403)
+        customer = User.objects.create_user(
+            username="camp-cust", email="camp-cust@example.com",
+            password="TestPass123!", role="CUSTOMER")
+        cust = APIClient()
+        cust.force_authenticate(user=customer)
+        self.assertEqual(cust.get(self.URL).status_code, 403)
+        self.assertIn(APIClient().get(self.URL).status_code, (401, 403))

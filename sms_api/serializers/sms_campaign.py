@@ -1,0 +1,133 @@
+# sms_api/serializers/sms_campaign.py
+from drf_spectacular.utils import extend_schema_field
+from rest_framework import serializers
+
+from EcommerceBackend.core.serializers.fields import PhoneField
+
+from customer_api.models import CustomerProfile
+
+from sms_api.constants import AudienceType, CampaignStatus
+from sms_api.models import SmsCampaign, SmsTemplate
+from sms_api.services import campaign as campaign_service
+from sms_api.services import templates
+
+
+class SmsCampaignSerializer(serializers.ModelSerializer):
+    template = serializers.PrimaryKeyRelatedField(
+        queryset=SmsTemplate.objects.filter(is_active=True),
+        required=False,
+        allow_null=True,
+    )
+    message = serializers.CharField(required=False)
+    customers = serializers.PrimaryKeyRelatedField(
+        queryset=CustomerProfile.objects.filter(is_active=True),
+        many=True,
+        required=False,
+    )
+    progress = serializers.SerializerMethodField()
+    size = serializers.SerializerMethodField()
+
+    class Meta:
+        model = SmsCampaign
+        fields = [
+            "id", "name", "template", "message", "audience_type",
+            "customers", "status", "scheduled_at", "started_at",
+            "finished_at", "total_recipients", "skipped", "progress",
+            "size", "created_by", "created_at", "updated_at",
+        ]
+        read_only_fields = [
+            "status", "scheduled_at", "started_at", "finished_at",
+            "total_recipients", "skipped", "created_by", "created_at",
+            "updated_at",
+        ]
+
+    @extend_schema_field(serializers.DictField())
+    def get_progress(self, obj):
+        row = obj
+        if not hasattr(obj, "n_pending"):
+            row = campaign_service.with_progress(
+                SmsCampaign.objects.filter(pk=obj.pk)).first()
+        return {
+            "pending": row.n_pending,
+            "in_progress": row.n_in_progress,
+            "sent": row.n_sent,
+            "failed": row.n_failed,
+            "skipped": row.n_skipped,
+            "cancelled": row.n_cancelled,
+        }
+
+    @extend_schema_field(serializers.DictField())
+    def get_size(self, obj):
+        """SMS size of the message for a customer without a name."""
+        return templates.describe_sms(templates.render_message(obj.message))
+
+    def validate_name(self, value):
+        value = " ".join(value.split())
+        if not value:
+            raise serializers.ValidationError("The name cannot be empty.")
+        return value
+
+    def validate(self, attrs):
+        instance = self.instance
+        if instance is not None and instance.status != CampaignStatus.DRAFT:
+            raise serializers.ValidationError(
+                "Only a draft campaign can be edited.")
+        template = attrs.get("template")
+        if "message" not in attrs:
+            if template is not None:
+                attrs["message"] = template.body
+            elif instance is None:
+                raise serializers.ValidationError(
+                    {"message": ["Write a message or choose a template."]})
+        if "message" in attrs:
+            attrs["message"] = templates.validate_template_body(
+                attrs["message"])
+        audience = attrs.get(
+            "audience_type",
+            instance.audience_type if instance else AudienceType.ALL)
+        if audience == AudienceType.ALL:
+            attrs["customers"] = []
+        else:
+            customers = attrs.get(
+                "customers",
+                list(instance.customers.all()) if instance else [])
+            if not customers:
+                raise serializers.ValidationError(
+                    {"customers": ["Choose at least one customer."]})
+        return attrs
+
+    def create(self, validated_data):
+        customers = validated_data.pop("customers", [])
+        campaign = super().create(validated_data)
+        campaign.customers.set(customers)
+        return campaign
+
+    def update(self, instance, validated_data):
+        customers = validated_data.pop("customers", None)
+        campaign = super().update(instance, validated_data)
+        if customers is not None:
+            campaign.customers.set(customers)
+        return campaign
+
+
+class SmsCampaignPreviewSerializer(serializers.Serializer):
+    recipients = serializers.IntegerField()
+    skipped = serializers.DictField(child=serializers.IntegerField())
+    skipped_total = serializers.IntegerField()
+    total_parts = serializers.IntegerField()
+    samples = serializers.ListField(child=serializers.DictField())
+    warnings = serializers.ListField(child=serializers.CharField())
+
+
+class SmsCampaignSendSerializer(serializers.Serializer):
+    scheduled_at = serializers.DateTimeField(
+        required=False,
+        allow_null=True,
+        help_text=(
+            "Omit to send now. A time without an offset is read in the "
+            "campaign timezone (SMS_CAMPAIGN_TIMEZONE_SETTINGS)."),
+    )
+
+
+class SmsCampaignTestSendSerializer(serializers.Serializer):
+    phone = PhoneField()

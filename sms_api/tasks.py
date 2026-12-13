@@ -58,3 +58,13 @@ def send_sms_task(self, sms_log_id):
 def recover_stale_sms_logs_task():
     """Periodic task scheduled by Celery Beat (CELERY_BEAT_SCHEDULE)."""
     return recover_stale_sms_logs()
+
+
+@shared_task
+def dispatch_sms_campaigns_task():
+    """
+    Periodic task scheduled by Celery Beat: starts due scheduled campaigns
+    and sends the next batch of every campaign that is due for one.
+    """
+    from sms_api.services.campaign import run_campaign_dispatch
+    return run_campaign_dispatch()

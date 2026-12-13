@@ -44,6 +44,7 @@ class SmsService:
         created_by=None,
         metadata=None,
         redacted_message=None,
+        campaign=None,
     ):
         """
         Create an SmsLog and send it through Celery after commit.
@@ -68,6 +69,7 @@ class SmsService:
             provider=settings.SMS_PROVIDER,
             related_user=related_user,
             created_by=created_by,
+            campaign=campaign,
             metadata={
                 **(metadata or {}),
                 **({"redacted_message": redacted_message}
