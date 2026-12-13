@@ -18,6 +18,7 @@ from customer_api.filters import CustomerFilter
 from customer_api.models import CustomerProfile
 from customer_api.services import (
     convert_customer_to_staff,
+    list_addresses,
     get_customer_cart,
     get_customer_summary,
     list_customer_wishlist,
@@ -33,6 +34,7 @@ from customer_api.serializers import (
     CustomerSummarySerializer,
     CustomerCartSerializer,
     CustomerWishlistItemSerializer,
+    CustomerAddressListSerializer,
 )
 
 
@@ -105,6 +107,13 @@ class CustomerWishlistPermission(CustomerDataPermission):
     required_perms = (
         "customer_api.view_customerprofile",
         "wishlist_api.view_wishlist",
+    )
+
+
+class CustomerAddressesPermission(CustomerDataPermission):
+    required_perms = (
+        "customer_api.view_customerprofile",
+        "customer_api.view_customeraddress",
     )
 
 
@@ -335,3 +344,32 @@ class CustomerViewSet(viewsets.ModelViewSet):
             page, many=True, context=self.get_serializer_context()
         )
         return self.get_paginated_response(serializer.data)
+
+    @extend_schema(
+        tags=["Customers"],
+        summary="Customer's addresses",
+        description=(
+            "The customer's active saved addresses, shipping and billing, "
+            "newest first, read-only. Requires "
+            "`customer_api.view_customerprofile` and "
+            "`customer_api.view_customeraddress`."
+        ),
+        request=None,
+        responses={200: CustomerAddressListSerializer(many=True)},
+    )
+    @action(
+        detail=True,
+        methods=["get"],
+        url_path="addresses",
+        filter_backends=[],
+        pagination_class=None,
+        permission_classes=[CustomerAddressesPermission],
+    )
+    def addresses(self, request, pk=None):
+        customer = self.get_object()
+        serializer = CustomerAddressListSerializer(
+            list_addresses(customer_profile=customer).order_by(
+                "-created_at", "-id"),
+            many=True,
+        )
+        return Response(serializer.data)
