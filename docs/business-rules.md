@@ -746,7 +746,11 @@ that are not (necessarily) customers.
   The name is unique case-insensitively, deleted names stay taken. It records
   who imported it, when, a free-text `source` and `consent_confirmed`.
 - **Import:** a CSV file (`file`, multipart, UTF-8 with or without a BOM, at
-  most 5 MB) or pasted `text` (JSON, subject to Django's request-size
+  most 5 MB), an Excel `.xlsx` workbook (same field and cap; recognised by
+  its content, not its name; only the first sheet is read, at most 100,000
+  rows and 10 columns; a number cell is read as a whole number, so a
+  stripped leading 0 is handled by `add_leading_zero`; old `.xls` is
+  refused; issue #714) or pasted `text` (JSON, subject to Django's request-size
   limit; there is no row limit). The header row is optional: with one, the
   phone column is `phone`/`mobile`/`number` and the name column `name`;
   without one, the first column is the phone and the second the name. `,`,

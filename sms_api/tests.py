@@ -1541,6 +1541,47 @@ class SmsContactParseTest(TestCase):
         self.assertEqual(
             contacts.decode_upload("﻿abc".encode("utf-8")), "abc")
 
+    def test_an_xlsx_workbook_is_read_like_a_csv(self):
+        from sms_api.services import contacts
+        data = _xlsx_bytes([
+            ["phone", "name"],
+            [1711000001, "Rina, Akter"],        # number cell, comma in name
+            ["01711000002", "Sam"],             # text cell keeps its 0
+            [1711000003.0, None],               # float cell, no name
+            [None, None],                       # blank row is skipped
+        ])
+        out = self.parse(contacts.decode_upload(data))
+        self.assertEqual(out["rows"], [("+8801711000002", "Sam")])
+        self.assertEqual(out["total_rows"], 3)
+        fixed = contacts.parse_contacts(
+            contacts.decode_upload(data), add_leading_zero=True)
+        self.assertEqual(fixed["rows"], [
+            ("+8801711000001", "Rina, Akter"),
+            ("+8801711000002", "Sam"),
+            ("+8801711000003", ""),
+        ])
+        self.assertEqual(fixed["leading_zero_added"], 2)
+
+    def test_old_xls_and_broken_workbooks_are_refused(self):
+        from rest_framework.exceptions import ValidationError
+        from sms_api.services import contacts
+        with self.assertRaises(ValidationError):
+            contacts.decode_upload(b"\xd0\xcf\x11\xe0" + b"0" * 20)
+        with self.assertRaises(ValidationError):
+            contacts.decode_upload(b"PK\x03\x04 not a workbook")
+
+
+def _xlsx_bytes(rows):
+    import io
+    from openpyxl import Workbook
+    workbook = Workbook()
+    sheet = workbook.active
+    for row in rows:
+        sheet.append(row)
+    out = io.BytesIO()
+    workbook.save(out)
+    return out.getvalue()
+
 
 class SmsContactApiTest(TestCase):
     """/api/v1/sms-contact-lists/ and /sms-do-not-message/ (issue #708)."""
@@ -1598,6 +1639,26 @@ class SmsContactApiTest(TestCase):
         upload.seek(0)
         made = self.client.post(
             self.URL, {"name": "From file", "file": upload,
+                       "consent_confirmed": "true"}, format="multipart")
+        self.assertEqual(made.status_code, 201, made.data)
+        self.assertEqual(made.data["contact_count"], 2)
+
+    def test_preview_and_create_accept_an_excel_upload(self):
+        from django.core.files.uploadedfile import SimpleUploadedFile
+        upload = SimpleUploadedFile(
+            "c.xlsx", _xlsx_bytes([
+                ["phone", "name"], ["01711000001", "Rina"],
+                ["01711000002", "Sam"]]),
+            content_type="application/vnd.openxmlformats-officedocument."
+                         "spreadsheetml.sheet")
+        resp = self.client.post(
+            self.URL + "import-preview/", {"file": upload},
+            format="multipart")
+        self.assertEqual(resp.status_code, 200, resp.data)
+        self.assertEqual(resp.data["valid"], 2)
+        upload.seek(0)
+        made = self.client.post(
+            self.URL, {"name": "From Excel", "file": upload,
                        "consent_confirmed": "true"}, format="multipart")
         self.assertEqual(made.status_code, 201, made.data)
         self.assertEqual(made.data["contact_count"], 2)

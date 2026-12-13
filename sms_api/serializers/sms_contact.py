@@ -25,7 +25,7 @@ class SmsContactSerializer(serializers.ModelSerializer):
 
 
 class _ImportSourceMixin(serializers.Serializer):
-    """The numbers to import: an uploaded CSV file or pasted text."""
+    """The numbers to import: an uploaded CSV/.xlsx file or pasted text."""
 
     file = serializers.FileField(required=False)
     text = serializers.CharField(
