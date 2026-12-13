@@ -34,7 +34,7 @@ class SmsLogViewSet(
     }
     serializer_class = SmsLogSerializer
     filter_backends = [DjangoFilterBackend, filters.SearchFilter]
-    filterset_fields = ["status", "sms_type", "provider"]
+    filterset_fields = ["status", "sms_type", "provider", "campaign"]
     search_fields = ["recipient", "provider_message_id"]
 
     def get_queryset(self):

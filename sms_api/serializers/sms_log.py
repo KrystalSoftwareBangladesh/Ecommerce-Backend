@@ -39,6 +39,7 @@ class SmsLogSerializer(serializers.ModelSerializer):
             "error_message",
             "sent_at",
             "related_user",
+            "campaign",
             "created_by",
             "created_by_name",
             "created_at",
