@@ -2,7 +2,7 @@
 import django_filters
 
 from django.db.models import Count, Q, Value
-from django.db.models.functions import Coalesce, Lower, NullIf, Replace
+from django.db.models.functions import Lower, NullIf, Replace
 
 from customer_api.models import CustomerProfile
 
@@ -54,20 +54,15 @@ class CustomerFilter(django_filters.FilterSet):
     def filter_phone_valid(self, queryset, name, value):
         if value is None:
             return queryset
-        # The phone the list shows, with the separators the shared rule
-        # ignores (EcommerceBackend.core.phone) removed. Replace() and
-        # __regex run on every database, unlike REGEXP_REPLACE.
-        phone = Coalesce(
-            NullIf("user__phone", Value("")),
-            NullIf("phone", Value("")),
-        )
+        # The phone the list shows (User.phone), with the separators the
+        # shared rule ignores (EcommerceBackend.core.phone) removed.
+        # Replace() and __regex run on every database, unlike
+        # REGEXP_REPLACE.
+        phone = NullIf("user__phone", Value(""))
         for separator in (" ", "\t", "\n", "\r", "-", "(", ")", "."):
             phone = Replace(phone, Value(separator), Value(""))
         queryset = queryset.annotate(
-            shown_phone=Coalesce(
-                NullIf("user__phone", Value("")),
-                NullIf("phone", Value("")),
-            ),
+            shown_phone=NullIf("user__phone", Value("")),
             cleaned_phone=phone,
         ).exclude(shown_phone__isnull=True)
         # [0-9], not \d: the same digits on every database.
@@ -86,13 +81,10 @@ class CustomerFilter(django_filters.FilterSet):
         if value is None:
             return queryset
 
-        # The phone staff see: User.phone, else the profile's own phone
-        # (CustomerProfile.account_phone). Compared by that value, so a
-        # number held in either field counts.
-        effective = Coalesce(
-            NullIf("user__phone", Value("")),
-            NullIf("phone", Value("")),
-        )
+        # The phone staff see: User.phone only (issue #726). It is unique
+        # in the database, so no two customers can share it and `true`
+        # matches nothing; the filter is kept so existing clients work.
+        effective = NullIf("user__phone", Value(""))
         duplicate_phones = (
             CustomerProfile.objects
             .annotate(effective_phone=effective)

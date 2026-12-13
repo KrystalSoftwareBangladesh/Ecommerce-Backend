@@ -564,12 +564,15 @@ replace `CustomerProfile.phone` and later serve as a login credential.
   fields in sync when a customer edits their profile.
 - **A customer's phone is read from `User.phone` first** (issue #675), else
   from `CustomerProfile.phone` until that field is migrated and removed
-  (`CustomerProfile.account_phone`). That value is what the customer list
-  and detail (`/api/v1/customers/`, also the `customer` inside a staff
-  order) and the signup response return, what the customer search and the
-  `duplicate_phone` filter compare, and what the staff-order "customer
-  needs a phone" check accepts. Writing `CustomerProfile.phone` through
-  `/api/v1/customers/` is unchanged and does not update `User.phone`.
+  (`CustomerProfile.account_phone`). **Issue #726 narrowed this:** the
+  customer list and detail (`/api/v1/customers/`, `/api/v1/customers/{id}/`)
+  now return `User.phone` only (`null` when the account has none), and the
+  phone search, `duplicate_phone` and `phone_valid` read `User.phone` only,
+  so `CustomerProfile.phone` is never shown or matched there. `User.phone`
+  is unique, so `duplicate_phone=true` matches no customer. The fallback
+  is still used by the staff-order "customer needs a phone" check. Writing
+  `CustomerProfile.phone` through `/api/v1/customers/` is unchanged and does
+  not update `User.phone`.
 - **Customers with a phone (issue #716).**
   `GET /api/v1/customers/?has_phone=true|false` keeps the customers whose
   user account has (or has no) phone. It reads `User.phone` only, so a phone
