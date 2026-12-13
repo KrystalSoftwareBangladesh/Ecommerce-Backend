@@ -439,6 +439,17 @@ CATEGORY_NAVIGATION_CACHE_TTL = 60 * 60 * 24  # 24 hours
 # staleness window for an invalidation event the code has no hook for.
 CMS_PUBLIC_CACHE_TTL = 60 * 5  # 5 minutes
 
+# Bulk SMS campaigns (issue #706): messages are sent batch by batch, never
+# all at once. A batch of SMS_CAMPAIGN_BATCH_SIZE, then at least
+# SMS_CAMPAIGN_BATCH_INTERVAL seconds before the next.
+SMS_CAMPAIGN_BATCH_SIZE = int(
+    getattr(env, "SMS_CAMPAIGN_BATCH_SIZE_SETTINGS", 100))
+SMS_CAMPAIGN_BATCH_INTERVAL = int(
+    getattr(env, "SMS_CAMPAIGN_BATCH_INTERVAL_SETTINGS", 60))
+# Quiet-hours warning only (9:00-21:00 local time); never blocks a send.
+SMS_CAMPAIGN_TIMEZONE = getattr(
+    env, "SMS_CAMPAIGN_TIMEZONE_SETTINGS", "Asia/Dhaka")
+
 # Celery
 CELERY_BROKER_URL = CELERY_BROKER_URL_SETTINGS
 # EcommerceBackend is not a Django app, so autodiscover skips it.
@@ -456,6 +467,11 @@ CELERY_BEAT_SCHEDULE = {
     "recover-stale-sms-logs": {
         "task": "sms_api.tasks.recover_stale_sms_logs_task",
         "schedule": 10 * 60,
+    },
+    "dispatch-sms-campaigns": {
+        "task": "sms_api.tasks.dispatch_sms_campaigns_task",
+        # Never slower than the gap, so a short gap is not stretched.
+        "schedule": max(5, min(30, SMS_CAMPAIGN_BATCH_INTERVAL)),
     },
     "cms-publish-scheduled": {
         "task": "cms_api.tasks.run_scheduled_publishing_task",

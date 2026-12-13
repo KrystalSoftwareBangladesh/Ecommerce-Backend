@@ -64,6 +64,13 @@ class SmsLog(TimeStampedModel):
         blank=True,
         related_name="sent_sms_logs",
     )
+    campaign = models.ForeignKey(
+        "sms_api.SmsCampaign",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="sms_logs",
+    )
     metadata = models.JSONField(default=dict, blank=True)
 
     class Meta:
