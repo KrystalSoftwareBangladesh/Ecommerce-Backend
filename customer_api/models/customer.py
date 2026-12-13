@@ -59,6 +59,7 @@ class CustomerProfile(models.Model):
         verbose_name = 'Customer Profile'
         permissions = [
             ("convert_customer_to_staff", "Can convert a customer to staff"),
+            ("change_customer_phone", "Can change a customer's phone"),
         ]
         verbose_name_plural = 'Customer Profiles'
 
