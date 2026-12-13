@@ -3,12 +3,17 @@ from rest_framework import serializers
 
 from django.contrib.auth.models import Group
 from django.contrib.auth.password_validation import validate_password
+from django.db import IntegrityError, transaction
+from django.db.models import Q
+from django.utils import timezone
 
 from drf_spectacular.utils import extend_schema_field
 
 from email_api.models import EmailVerification
 from user_api.models import User
-from user_api.phone import PhoneVerifiedMixin, UserPhoneValidationMixin
+from user_api.phone import (
+    PhoneVerifiedMixin, UserPhoneValidationMixin, clean_user_phone,
+)
 from .group import GroupSummarySerializer
 
 
@@ -23,14 +28,83 @@ class GroupPKRelatedField(serializers.PrimaryKeyRelatedField):
 class UserSelfUpdateSerializer(serializers.ModelSerializer):
     """
     What a signed-in user may change about their own account through
-    `PATCH /api/v1/users/me/` (issue #694): the name and the username only.
-    Email and phone are changed by staff, and role, groups and permissions
-    never from here. Any other field sent is ignored.
+    `PATCH /api/v1/users/me/` (issues #694, #696): the name and the username,
+    and an email or a phone **only while the account has none**; once set,
+    they are changed by staff, never from here. Role, groups and permissions
+    never. Any other field sent, and an email or phone sent while one is
+    already set, is ignored.
     """
+
+    email = serializers.EmailField(required=False, allow_blank=True)
+    phone = serializers.CharField(
+        required=False, allow_blank=True, allow_null=True,
+    )
 
     class Meta:
         model = User
-        fields = ['first_name', 'middle_name', 'last_name', 'username']
+        fields = [
+            'first_name', 'middle_name', 'last_name', 'username',
+            'email', 'phone',
+        ]
+
+    def to_internal_value(self, data):
+        # A value that is already set is dropped before validation, so a
+        # client sending the whole profile is never refused for it.
+        data = data.copy()
+        if self.instance is not None:
+            if self.instance.email:
+                data.pop('email', None)
+            if self.instance.phone:
+                data.pop('phone', None)
+        return super().to_internal_value(data)
+
+    def validate_email(self, value):
+        value = (value or '').strip().lower()
+        if not value:
+            return ''
+        if User.objects.filter(email__iexact=value).exclude(
+            pk=self.instance.pk
+        ).exists():
+            raise serializers.ValidationError(
+                "A user with this email already exists."
+            )
+        return value
+
+    def validate_phone(self, value):
+        return clean_user_phone(value, exclude_pk=self.instance.pk)
+
+    def update(self, instance, validated_data):
+        email = validated_data.pop('email', None)
+        phone = validated_data.pop('phone', None)
+        try:
+            with transaction.atomic():
+                # Save only the name fields. A full save() would write the
+                # email and phone this request read back over a value a
+                # parallel request has just set.
+                for field, value in validated_data.items():
+                    setattr(instance, field, value)
+                if validated_data:
+                    instance.save(
+                        update_fields=[*validated_data, 'updated_at']
+                    )
+                # One conditional update per field: it only fills an empty
+                # value, so a parallel request cannot overwrite one just set.
+                if email:
+                    User.objects.filter(pk=instance.pk).filter(
+                        Q(email__isnull=True) | Q(email='')
+                    ).update(email=email, updated_at=timezone.now())
+                if phone:
+                    User.objects.filter(pk=instance.pk).filter(
+                        Q(phone__isnull=True) | Q(phone='')
+                    ).update(phone=phone, updated_at=timezone.now())
+        except IntegrityError:
+            # Another account took that email or phone in the meantime.
+            raise serializers.ValidationError(
+                "That email or phone number is already used by another "
+                "account."
+            )
+        instance.refresh_from_db()
+        return instance
 
 
 class UserProfileSerializer(UserPhoneValidationMixin, PhoneVerifiedMixin,

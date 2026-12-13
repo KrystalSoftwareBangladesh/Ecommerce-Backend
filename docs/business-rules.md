@@ -596,16 +596,31 @@ or ordering, since `days` already defines the window — mirroring
 
 ### Self-service account update
 
-`PATCH`/`PUT /api/v1/users/me/` (issue #694) lets a signed-in user change
-only their `first_name`, `middle_name`, `last_name` and `username`
-(`UserSelfUpdateSerializer`). Any other field sent (`email`, `phone`,
-`role`, `groups`, ...) is ignored, not rejected, so a client sending the
-whole profile keeps working; the response is still the full profile. Email
-and phone are changed by staff (`change_user_email`, `change_customerprofile`);
-role and groups only through the staff user endpoints. Before #694 this
-endpoint used the full profile serializer, so any signed-in user could
-change their own email, phone and role and assign themselves any group,
-and so its permissions.
+`PATCH`/`PUT /api/v1/users/me/` (issues #694, #696) lets a signed-in user
+change their `first_name`, `middle_name`, `last_name` and `username`, and
+**add** an `email` or a `phone` while the account has none
+(`UserSelfUpdateSerializer`):
+
+- An email or phone is **never changed once set**. A value sent while one is
+  already set is ignored (not rejected, and not even validated), as is the
+  same value again or a blank one, so a client sending the whole profile
+  keeps working. Staff change them through `change_user_email` and
+  `change_customerprofile`.
+- Adding uses the same checks as elsewhere: a phone goes through
+  `clean_user_phone` (the stored `+88` form, one account each); an email is
+  lowercased, valid and unique ignoring case ("A user with this email
+  already exists.").
+- The fill is one conditional update (`WHERE <field> IS NULL OR = ''`) and
+  the name fields are saved with `update_fields`, so a parallel request
+  cannot overwrite a value that was just set. If another account takes the
+  value in the meantime the request fails with 400 and nothing is applied.
+- A new phone or email starts unverified (a verified record exists only for
+  the current phone; an email has none). No verification email is sent
+  automatically: the customer uses the existing resend button.
+- Any other field (`role`, `groups`, ...) is ignored; the response is the
+  full profile. Before #694 this endpoint used the full profile serializer,
+  so any signed-in user could change their own email, phone and role and
+  assign themselves any group, and so its permissions.
 
 ### Customer profile access
 
