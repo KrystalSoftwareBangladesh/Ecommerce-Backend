@@ -236,6 +236,16 @@ Then copy:
 python manage.py migrate_profile_phone_to_user
 ```
 It only fills users that have no phone, never overwrites, never changes `CustomerProfile.phone`, and is safe to re-run. Resolve the rows in the report (invalid number, user already has another phone, number taken by another user, number claimed by several profiles), then run it again. Optional: `--report-all` also lists the rows that are ready.
+Fill the phone of customers that still have none from their shipping address (run after the command above). Preview first; the CSV lists every customer that cannot be filled and why:
+```bash
+python manage.py migrate_shipping_phone_to_user --dry-run \
+    --report shipping_phone_report.csv
+```
+Then fill:
+```bash
+python manage.py migrate_shipping_phone_to_user
+```
+Only customers whose `User.phone` is empty are looked at; the newest active shipping address with a usable phone is used. It never overwrites a phone, never changes the addresses or `CustomerProfile.phone`, and is safe to re-run. In the report, `candidates` above 1 means the customer's shipping addresses had several different phones and the newest was picked, so review those rows; also resolve the invalid, taken and claimed-by-several rows, then run it again.
 Export CMS pages
 ```bash
 python scripts/export_cms_pages.py

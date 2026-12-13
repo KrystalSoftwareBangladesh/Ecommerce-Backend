@@ -12,7 +12,7 @@ relationships are in [domain-model.md](domain-model.md).
 
 | Concern | Implementation |
 |---|---|
-| Framework | Django 5.2.5 |
+| Framework | Django 5.2.20 |
 | API | Django REST Framework 3.16.1 |
 | Auth | `djangorestframework-simplejwt` (JWT) |
 | Schema/docs | `drf-spectacular` + `drf-spectacular-sidecar` |
