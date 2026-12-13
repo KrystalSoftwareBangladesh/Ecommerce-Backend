@@ -1,5 +1,5 @@
 from django.contrib.contenttypes.models import ContentType
-from django.test import TestCase
+from django.test import TestCase, override_settings
 from django.contrib.auth.models import Group, Permission
 from rest_framework.test import APIClient
 from rest_framework import status
@@ -715,3 +715,119 @@ class AddEmailPhoneWhenEmptyTest(TestCase):
         user.refresh_from_db()
         self.assertEqual(user.role, "CUSTOMER")
         self.assertFalse(user.groups.exists())
+
+
+class LoginCredentialTest(TestCase):
+    """Login by email, username or phone, with one error message (#698)."""
+
+    URL = "/api/v1/auth/login/"
+    PASSWORD = "TestPass123!"
+
+    def setUp(self):
+        self.user = User.objects.create_user(
+            username="JohnDoe", email="john@example.com",
+            password=self.PASSWORD, phone="+8801711000001")
+
+    def _login(self, credential, password=None):
+        return APIClient().post(self.URL, {
+            "credential": credential,
+            "password": password or self.PASSWORD}, format="json")
+
+    def test_email_and_username_ignore_case(self):
+        for credential in ("john@example.com", "JOHN@Example.COM",
+                           "JohnDoe", "johndoe", "  JOHNDOE "):
+            resp = self._login(credential)
+            self.assertEqual(resp.status_code, 200, credential)
+            self.assertEqual(resp.json()["user_id"], self.user.id)
+            self.assertIn("access", resp.json())
+
+    def test_phone_in_every_accepted_form(self):
+        for credential in ("+8801711000001", "8801711000001",
+                           "01711000001", "+880 1711-000001",
+                           "01711 000001"):
+            resp = self._login(credential)
+            self.assertEqual(resp.status_code, 200, credential)
+            self.assertEqual(resp.json()["user_id"], self.user.id)
+
+    def test_an_unverified_phone_can_log_in(self):
+        from sms_api.services.phone_verification import is_phone_verified
+        self.assertFalse(is_phone_verified(self.user))
+        self.assertEqual(self._login("01711000001").status_code, 200)
+
+    def test_wrong_password_and_unknown_user_look_the_same(self):
+        wrong = self._login("john@example.com", "bad-password")
+        unknown = self._login("nobody@example.com")
+        unknown_phone = self._login("01799999999")
+        for resp in (wrong, unknown, unknown_phone):
+            self.assertEqual(resp.status_code, 401)
+            self.assertNotIn("access", resp.json())
+        self.assertEqual(wrong.json(), unknown.json())
+        self.assertEqual(wrong.json(), unknown_phone.json())
+        self.assertIn("Invalid credential", str(wrong.json()))
+        self.assertNotIn("not found", str(unknown.json()).lower())
+
+    def test_a_wrong_password_with_a_phone_is_refused(self):
+        self.assertEqual(
+            self._login("01711000001", "bad-password").status_code, 401)
+
+    def test_not_phone_like_text_is_not_a_phone(self):
+        for credential in ("", "   ", "12345", "+", "abc01711000001"):
+            self.assertEqual(self._login(credential).status_code, 400
+                             if not credential.strip() else 401, credential)
+
+    def test_a_username_that_looks_like_a_phone_wins(self):
+        other = User.objects.create_user(
+            username="01711000001", email="digits@example.com",
+            password="OtherPass123!")
+        resp = self._login("01711000001", "OtherPass123!")
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp.json()["user_id"], other.id)
+        # ...so the phone owner's password does not work for that text.
+        self.assertEqual(self._login("01711000001").status_code, 401)
+        # The owner still logs in with the full number.
+        self.assertEqual(self._login("+8801711000001").status_code, 200)
+
+    def test_a_deactivated_account_gets_no_tokens(self):
+        User.objects.filter(pk=self.user.pk).update(is_active=False)
+        resp = self._login("01711000001")
+        self.assertEqual(resp.status_code, 403)
+        self.assertNotIn("access", resp.json())
+        self.assertIn("deactivated", str(resp.json()))
+        # A wrong password does not reveal that it is deactivated.
+        bad = self._login("john@example.com", "bad-password")
+        self.assertEqual(bad.status_code, 401)
+        self.assertIn("Invalid credential", str(bad.json()))
+
+    def test_a_soft_deleted_account_is_unknown(self):
+        User.objects.filter(pk=self.user.pk).update(is_deleted=True)
+        self.assertEqual(self._login("john@example.com").status_code, 401)
+        self.assertEqual(self._login("01711000001").status_code, 401)
+
+    def test_an_account_without_a_password_cannot_log_in(self):
+        guest = User(username="guest", email="guest@example.com",
+                     phone="+8801711000002")
+        guest.set_unusable_password()
+        guest.save()
+        self.assertEqual(
+            self._login("guest@example.com", "anything").status_code, 401)
+        self.assertEqual(self._login("01711000002").status_code, 401)
+
+    @override_settings(USER_PHONE_LOGIN_PREFIX="+1")
+    def test_the_local_prefix_is_a_setting(self):
+        User.objects.create_user(
+            username="us", email="us@example.com", password=self.PASSWORD,
+            phone="+10171100002")
+        # "0..." is completed with the configured prefix, not +88.
+        self.assertEqual(self._login("0171100002").status_code, 200)
+        self.assertEqual(self._login("01711000001").status_code, 401)
+
+    def test_the_django_backend_uses_the_same_lookup(self):
+        from django.contrib.auth import authenticate
+        self.assertEqual(
+            authenticate(username="01711000001", password=self.PASSWORD),
+            self.user)
+        self.assertEqual(
+            authenticate(username="JOHN@example.com", password=self.PASSWORD),
+            self.user)
+        self.assertIsNone(
+            authenticate(username="01711000001", password="bad"))

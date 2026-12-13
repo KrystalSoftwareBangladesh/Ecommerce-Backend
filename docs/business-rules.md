@@ -594,6 +594,32 @@ with no signups and grouped by `created_at` date. Soft-deleted
 or ordering, since `days` already defines the window — mirroring
 `GET /api/v1/sales/reports/performance/`.
 
+### Login
+
+`POST /api/v1/auth/login/` takes `{credential, password}` (issue #698). The
+credential is an email, a username or a phone number, looked up by
+`user_api.credentials.find_user_by_credential`, the same lookup
+`EmailOrUsernameBackend` uses:
+
+- Order: email, then username, then phone, so a username that looks like a
+  phone number still wins. Email and username ignore case; a soft-deleted
+  account is never found.
+- A phone is matched against `User.phone` (the stored form). Accepted:
+  `+8801711000001`, `8801711000001` and the local `01711000001`, whose
+  leading `0` is completed with `USER_PHONE_LOGIN_PREFIX_SETTINGS` (default
+  `+88`, like the default phone pattern), spaces and dashes ignored. **An
+  unverified phone can log in**; a password is always required, and a phone
+  is not a credential on its own.
+- An unknown credential and a wrong password both return
+  `401 Invalid credential`, with the same response time (a dummy hash is
+  spent for an unknown one), so login never reveals which accounts exist.
+- A correct password on an inactive account returns
+  `403 This account is deactivated.` and no tokens (only after the password
+  is right, so a guesser learns nothing). Before #698 such an account got
+  tokens that every later request rejected.
+- An account with no usable password (a guest account) cannot log in.
+- `last_login` is not updated and there is no rate limit yet (issue #663).
+
 ### Self-service account update
 
 `PATCH`/`PUT /api/v1/users/me/` (issues #694, #696) lets a signed-in user

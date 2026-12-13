@@ -1,6 +1,6 @@
 # user_api/serializers/auth.py
 from rest_framework import serializers
-from rest_framework.exceptions import AuthenticationFailed
+from rest_framework.exceptions import AuthenticationFailed, PermissionDenied
 from rest_framework_simplejwt.tokens import RefreshToken
 
 from django.conf import settings
@@ -14,8 +14,13 @@ from email_api.services import (
 from EcommerceBackend.core.serializers.fields import PhoneField
 from sms_api.services import queue_welcome_sms
 
+from user_api.credentials import find_user_by_credential
 from user_api.models import User
 from user_api.phone import clean_user_phone
+
+
+# One message for an unknown account and a wrong password (issue #698).
+INVALID_CREDENTIAL = "Invalid credential"
 
 
 class TokenSerializer(serializers.Serializer):
@@ -23,15 +28,21 @@ class TokenSerializer(serializers.Serializer):
     password = serializers.CharField(write_only=True)
 
     def validate(self, attrs):
-        credential = attrs["credential"].strip().lower()
         password = attrs["password"]
 
-        user = self._get_user(credential)
-        if not user:
-            raise AuthenticationFailed("User not found")
+        user = find_user_by_credential(attrs["credential"])
+        if user is None:
+            # Spend the same time as a real check, and say the same thing as
+            # for a wrong password: login never reveals which accounts exist.
+            User().set_password(password)
+            raise AuthenticationFailed(INVALID_CREDENTIAL)
 
         if not user.check_password(password):
-            raise AuthenticationFailed("Invalid password")
+            raise AuthenticationFailed(INVALID_CREDENTIAL)
+
+        # Only after the right password, so it reveals nothing to a guesser.
+        if not user.is_active:
+            raise PermissionDenied("This account is deactivated.")
 
         refresh = RefreshToken.for_user(user)
 
@@ -44,12 +55,6 @@ class TokenSerializer(serializers.Serializer):
             "roles": [g.name for g in user.groups.all()],
             "message": "Login successful",
         }
-
-    def _get_user(self, credential):
-        return (
-            User.objects.filter(email=credential).first()
-            or User.objects.filter(username=credential).first()
-        )
 
 
 class ChangePasswordSerializer(serializers.Serializer):
