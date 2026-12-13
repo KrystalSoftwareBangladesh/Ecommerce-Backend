@@ -30,7 +30,7 @@ repository. Business rules that govern these entities are in
 | `request_log_api` | API request logging and observability: one immutable record per HTTP request | `RequestLog` |
 | `blog_api` | Editorial content: posts with their publication lifecycle, blog tags, SEO metadata | `BlogPost`, `BlogTag` |
 | `email_api` | Transactional email delivery and its log, email verification, internal order notification recipients | `EmailLog`, `EmailVerification`, `OrderNotificationRecipient` |
-| `sms_api` | SMS delivery through a provider adapter (Songbird Telecom, or a logging console provider) and its log (issue #632); phone verification codes (issue #681) | `SmsLog`, `PhoneVerification` |
+| `sms_api` | SMS delivery through a provider adapter (Songbird Telecom, or a logging console provider) and its log (issue #632); phone verification codes (issue #681) | `SmsLog`, `PhoneVerification`, `SmsTemplate` |
 | `cms_api` | Wagtail CMS: pages and global sections with draft/publish lifecycle, revisions and rollback (issue #463) | `CmsPage`, `CmsPageSection`, `CmsSection` |
 | `system_builder_api` | PC/CC system builder configuration: named builders, their ordered steps, and each step's mapping onto existing `category_api` categories (issue #604) | `Builder`, `BuilderStepGroup`, `BuilderStep`, `BuilderStepCategory` |
 
