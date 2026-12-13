@@ -981,17 +981,18 @@ class CustomerDuplicateFilterTestCase(TestCase):
             {profile_only.id, none.id, empty.id})
         self.assertEqual(both.data["count"], 4)
 
-    def test_phone_valid_checks_the_phone_the_list_shows(self):
-        good = self._profile("v1", phone="01711000030")
-        spaced = self._profile("v2", phone="+880 1711-000031")
-        on_user = self._profile("v3")
-        User.objects.filter(pk=on_user.user_id).update(
-            phone="+8801711000032")
-        letters = self._profile("v4", phone="017abc")
-        short = self._profile("v5", phone="12345")
-        # The account's phone wins over a valid profile phone.
-        shadowed = self._profile("v6", phone="01711000033")
-        User.objects.filter(pk=shadowed.user_id).update(phone="N/A")
+    def test_phone_valid_checks_the_user_phone_only(self):
+        def with_phone(suffix, phone):
+            profile = self._profile(suffix)
+            User.objects.filter(pk=profile.user_id).update(phone=phone)
+            return profile
+
+        good = with_phone("v1", "+8801711000030")
+        spaced = with_phone("v2", "+880 1711-000031")
+        letters = with_phone("v4", "017abc")
+        short = with_phone("v5", "12345")
+        # A valid profile phone does not count: only User.phone is read.
+        profile_only = self._profile("v6", phone="01711000033")
         none = self._profile("v7")
 
         yes = self.client.get(f"{self.url}?phone_valid=true")
@@ -999,13 +1000,14 @@ class CustomerDuplicateFilterTestCase(TestCase):
         both = self.client.get(self.url)
 
         self.assertEqual(
-            {r["id"] for r in yes.data["results"]},
-            {good.id, spaced.id, on_user.id})
+            {r["id"] for r in yes.data["results"]}, {good.id, spaced.id})
         self.assertEqual(
-            {r["id"] for r in no.data["results"]},
-            {letters.id, short.id, shadowed.id})
-        self.assertEqual(both.data["count"], 7)
-        self.assertNotIn(none.id, {r["id"] for r in no.data["results"]})
+            {r["id"] for r in no.data["results"]}, {letters.id, short.id})
+        self.assertEqual(both.data["count"], 6)
+        for profile in (profile_only, none):
+            self.assertNotIn(
+                profile.id,
+                {r["id"] for r in yes.data["results"] + no.data["results"]})
 
     def test_has_email_true_false_and_omitted(self):
         with_email = self._profile("m1")
@@ -1024,29 +1026,18 @@ class CustomerDuplicateFilterTestCase(TestCase):
             {r["id"] for r in no.data["results"]}, {none.id, empty.id})
         self.assertEqual(both.data["count"], 3)
 
-    def test_duplicate_phone_true_returns_only_shared_numbers(self):
-        shared = self._profile("a", phone="01711000010")
-        shared2 = self._profile("b", phone="01711000010")
-        unique = self._profile("c", phone="01711000011")
+    def test_duplicate_phone_reads_the_unique_user_phone(self):
+        # Profile phones are ignored, so a shared profile phone is not a
+        # duplicate; User.phone is unique, so nothing can be (issue #726).
+        a = self._profile("a", phone="01711000010")
+        b = self._profile("b", phone="01711000010")
 
-        resp = self.client.get(f"{self.url}?duplicate_phone=true")
+        yes = self.client.get(f"{self.url}?duplicate_phone=true")
+        no = self.client.get(f"{self.url}?duplicate_phone=false")
 
-        ids = {row["id"] for row in resp.data["results"]}
-        self.assertEqual(ids, {shared.id, shared2.id})
-        self.assertNotIn(unique.id, ids)
-
-    def test_duplicate_phone_false_excludes_shared_but_keeps_blank(self):
-        shared = self._profile("d", phone="01711000012")
-        self._profile("e", phone="01711000012")
-        unique = self._profile("f", phone="01711000013")
-        blank = self._profile("g", phone=None)
-
-        resp = self.client.get(f"{self.url}?duplicate_phone=false")
-
-        ids = {row["id"] for row in resp.data["results"]}
-        self.assertNotIn(shared.id, ids)
-        self.assertIn(unique.id, ids)
-        self.assertIn(blank.id, ids)
+        self.assertEqual(yes.data["results"], [])
+        self.assertEqual(
+            {row["id"] for row in no.data["results"]}, {a.id, b.id})
 
     def test_blank_phones_are_not_duplicates_of_each_other(self):
         first_blank = self._profile("h", phone=None)
@@ -1315,7 +1306,7 @@ class CustomerAccountPhoneTestCase(TestCase):
         self.assertEqual(only_profile.account_phone, "01722000003")
         self.assertIsNone(neither.account_phone)
 
-    def test_list_and_detail_show_the_account_phone(self):
+    def test_list_and_detail_show_the_user_phone_only(self):
         both = self._profile(
             "both", user_phone="+8801711000001", profile_phone="01722000002")
         old = self._profile("old", profile_phone="01722000003")
@@ -1325,10 +1316,13 @@ class CustomerAccountPhoneTestCase(TestCase):
             for row in self.client.get(self.url).data["results"]
         }
         self.assertEqual(rows[both.id], "+8801711000001")
-        self.assertEqual(rows[old.id], "01722000003")
+        self.assertIsNone(rows[old.id])
 
-        detail = self.client.get(f"{self.url}{both.id}/")
-        self.assertEqual(detail.data["phone"], "+8801711000001")
+        self.assertEqual(
+            self.client.get(f"{self.url}{both.id}/").data["phone"],
+            "+8801711000001")
+        self.assertIsNone(
+            self.client.get(f"{self.url}{old.id}/").data["phone"])
 
     def test_search_finds_a_customer_by_the_user_phone(self):
         both = self._profile(
@@ -1337,18 +1331,9 @@ class CustomerAccountPhoneTestCase(TestCase):
         resp = self.client.get(f"{self.url}?search=%2B8801711000001")
         self.assertEqual(
             [row["id"] for row in resp.data["results"]], [both.id])
-
-    def test_duplicate_phone_compares_the_phone_staff_see(self):
-        # One holds the number in User.phone, the other only on the profile.
-        a = self._profile("a", user_phone="+8801711000010")
-        b = self._profile("b", profile_phone="+8801711000010")
-        c = self._profile("c", user_phone="+8801711000011")
-        resp = self.client.get(f"{self.url}?duplicate_phone=true")
-        self.assertEqual(
-            {row["id"] for row in resp.data["results"]}, {a.id, b.id})
-        resp = self.client.get(f"{self.url}?duplicate_phone=false")
-        ids = {row["id"] for row in resp.data["results"]}
-        self.assertEqual(ids, {c.id})
+        # A phone that exists only on the profile is not searched.
+        resp = self.client.get(f"{self.url}?search=01733000003")
+        self.assertEqual(resp.data["results"], [])
 
     def test_order_customer_check_accepts_a_user_phone_only(self):
         from rest_framework import serializers
