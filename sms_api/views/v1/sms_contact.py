@@ -61,7 +61,7 @@ class SmsContactListViewSet(
         contact_list, report = contact_service.create_contact_list(
             name=data["name"], source=data["source"],
             consent_confirmed=data["consent_confirmed"], text=data["text"],
-            user=request.user)
+            user=request.user, add_leading_zero=data["add_leading_zero"])
         listed = self.get_queryset().get(pk=contact_list.pk)
         return Response(
             {**SmsContactListSerializer(listed).data, "import": report},
@@ -85,8 +85,9 @@ class SmsContactListViewSet(
     def import_preview(self, request):
         serializer = SmsContactImportPreviewSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        return Response(
-            contact_service.import_preview(serializer.validated_data["text"]))
+        data = serializer.validated_data
+        return Response(contact_service.import_preview(
+            data["text"], add_leading_zero=data["add_leading_zero"]))
 
     @extend_schema(
         operation_id="sms_contact_lists_append_preview",
@@ -103,8 +104,9 @@ class SmsContactListViewSet(
         contact_list = self.get_object()
         serializer = SmsContactImportPreviewSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
         return Response(contact_service.import_preview(
-            serializer.validated_data["text"], contact_list))
+            data["text"], contact_list, data["add_leading_zero"]))
 
     @extend_schema(
         request=SmsContactImportSerializer,
@@ -123,7 +125,7 @@ class SmsContactListViewSet(
         data = serializer.validated_data
         report = contact_service.append_contacts(
             contact_list, data["consent_confirmed"], data["text"],
-            request.user)
+            request.user, data["add_leading_zero"])
         return Response(report)
 
     @extend_schema(

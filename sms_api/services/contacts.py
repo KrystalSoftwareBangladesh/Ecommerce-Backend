@@ -18,6 +18,7 @@ from django.db import transaction
 from rest_framework.exceptions import ValidationError
 
 from customer_api.models import CustomerProfile
+from EcommerceBackend.core.phone import normalize_phone
 
 from sms_api.constants import CampaignStatus
 from sms_api.models import SmsContact, SmsContactList, SmsDoNotMessage
@@ -79,7 +80,23 @@ def _invalid_reason(raw, phone):
     return ""
 
 
-def parse_contacts(text):
+def _with_leading_zero(raw):
+    """
+    The stored form of a number whose leading 0 a spreadsheet removed, or
+    "". The digits are completed as login completes a local number
+    (`USER_PHONE_LOGIN_PREFIX` + "0" + digits) and accepted only if that
+    matches `USER_PHONE_PATTERN`. A number that starts with `+` or `0` is
+    never touched.
+    """
+    digits = normalize_phone(raw)
+    if not digits or digits.startswith(("+", "0")):
+        return ""
+    candidate = f"{settings.USER_PHONE_LOGIN_PREFIX}0{digits}"
+    return candidate if re.match(settings.USER_PHONE_PATTERN, candidate) \
+        else ""
+
+
+def parse_contacts(text, add_leading_zero=False):
     """
     Parse CSV or pasted text into contacts.
 
@@ -87,8 +104,11 @@ def parse_contacts(text):
     `phone`/`mobile`/`number` and the name column `name`; without one, the
     first column is the phone and the second the name. Returns
     `{"rows": [(phone, name), ...], "invalid": [...], "invalid_total": n,
-    "duplicates": n, "total_rows": n}` where `rows` holds each valid number
-    once (the first occurrence wins).
+    "duplicates": n, "leading_zero_added": n, "total_rows": n}` where `rows`
+    holds each valid number once (the first occurrence wins). With
+    `add_leading_zero`, a number that is invalid as written is retried with
+    the leading 0 a spreadsheet may have removed (`leading_zero_added`
+    counts those that were saved by it).
     """
     text = (text or "").strip("﻿\r\n ")
     if not text.strip():
@@ -117,6 +137,7 @@ def parse_contacts(text):
 
     rows, seen = [], set()
     invalid, invalid_total, duplicates, total = [], 0, 0, 0
+    leading_zero_added = 0
     for number, record in enumerate(records, start=1):
         if number <= first_data:
             continue
@@ -138,6 +159,11 @@ def parse_contacts(text):
             total += 1
             phone = canonical_phone(raw)
             reason = _invalid_reason(raw, phone)
+            fixed = False
+            if reason and add_leading_zero:
+                repaired = _with_leading_zero(raw)
+                if repaired:
+                    phone, reason, fixed = repaired, "", True
             if reason:
                 invalid_total += 1
                 if len(invalid) < SAMPLE_INVALID:
@@ -149,11 +175,13 @@ def parse_contacts(text):
                 continue
             seen.add(phone)
             rows.append((phone, name))
+            leading_zero_added += fixed
     return {
         "rows": rows,
         "invalid": invalid,
         "invalid_total": invalid_total,
         "duplicates": duplicates,
+        "leading_zero_added": leading_zero_added,
         "total_rows": total,
     }
 
@@ -194,6 +222,7 @@ def analyze_import(parsed, contact_list=None):
         "valid": len(parsed["rows"]),
         "to_add": len(new),
         "duplicates_in_file": parsed["duplicates"],
+        "leading_zero_added": parsed["leading_zero_added"],
         "already_in_list": len(existing),
         "do_not_message": len(blocked),
         "already_customers": len(customers),
@@ -204,9 +233,10 @@ def analyze_import(parsed, contact_list=None):
     }
 
 
-def import_preview(text, contact_list=None):
+def import_preview(text, contact_list=None, add_leading_zero=False):
     """The preview shown before confirming an import."""
-    report = analyze_import(parse_contacts(text), contact_list)
+    report = analyze_import(
+        parse_contacts(text, add_leading_zero), contact_list)
     report.pop("_new")
     return report
 
@@ -227,10 +257,11 @@ def _insert(contact_list, new):
 
 
 @transaction.atomic
-def create_contact_list(name, source, consent_confirmed, text, user):
+def create_contact_list(name, source, consent_confirmed, text, user,
+                        add_leading_zero=False):
     """Create a list from an import. Returns `(list, report)`."""
     _require_consent(consent_confirmed)
-    report = analyze_import(parse_contacts(text))
+    report = analyze_import(parse_contacts(text, add_leading_zero))
     new = report.pop("_new")
     if not new:
         raise ValidationError(
@@ -243,12 +274,13 @@ def create_contact_list(name, source, consent_confirmed, text, user):
 
 
 @transaction.atomic
-def append_contacts(contact_list, consent_confirmed, text, user):
+def append_contacts(contact_list, consent_confirmed, text, user,
+                    add_leading_zero=False):
     """Add an import to a list. Returns the report."""
     _require_consent(consent_confirmed)
     locked = SmsContactList.objects.select_for_update().get(
         pk=contact_list.pk, is_active=True)
-    report = analyze_import(parse_contacts(text), locked)
+    report = analyze_import(parse_contacts(text, add_leading_zero), locked)
     new = report.pop("_new")
     if not new:
         raise ValidationError(
