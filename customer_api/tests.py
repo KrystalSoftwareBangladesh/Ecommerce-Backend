@@ -1397,6 +1397,178 @@ class CustomerDuplicateFilterTestCase(TestCase):
         self.assertIn(second.id, ids)
 
 
+class MigrateShippingPhoneToUserTestCase(TestCase):
+    """`migrate_shipping_phone_to_user` (issue #737)."""
+
+    def _customer(self, name, user_phone=None, profile_phone=None):
+        user = User.objects.create_user(
+            email=f"{name}@example.com", username=name,
+            password="SecurePassword123!", phone=user_phone)
+        profile = CustomerProfile.objects.create(
+            user=user, phone=profile_phone, customer_type="WEBSITE")
+        return user, profile
+
+    def _address(self, profile, phone, address_type="SHIPPING", **extra):
+        return CustomerAddress.objects.create(
+            customer=profile, address_type=address_type, first_name="Rina",
+            last_name="Akter", phone=phone, address_1="House 1",
+            city="Dhaka", country="BD", **extra)
+
+    def _run(self, *args):
+        from io import StringIO
+
+        from django.core.management import call_command
+        out = StringIO()
+        call_command("migrate_shipping_phone_to_user", *args, stdout=out)
+        return out.getvalue()
+
+    def test_fills_the_user_from_the_newest_shipping_address(self):
+        user, profile = self._customer("amina", profile_phone="01799999999")
+        self._address(profile, "01711000001")
+        newest = self._address(profile, "+880 1711-000002")
+
+        out = self._run()
+
+        user.refresh_from_db()
+        profile.refresh_from_db()
+        newest.refresh_from_db()
+        self.assertEqual(user.phone, "+8801711000002")
+        self.assertEqual(profile.phone, "01799999999")
+        self.assertEqual(newest.phone, "+880 1711-000002")
+        self.assertIn("Updated 1 user(s)", out)
+
+    def test_a_newest_unusable_phone_falls_back_to_an_older_one(self):
+        user, profile = self._customer("older")
+        self._address(profile, "01711000003")
+        self._address(profile, "not a phone")
+
+        self._run()
+
+        user.refresh_from_db()
+        self.assertEqual(user.phone, "+8801711000003")
+
+    def test_billing_inactive_and_phoneless_addresses_are_ignored(self):
+        user, profile = self._customer("ignored")
+        self._address(profile, "01711000004", address_type="BILLING")
+        self._address(profile, "01711000005", is_active=False)
+        self._address(profile, "")
+
+        out = self._run()
+
+        user.refresh_from_db()
+        self.assertIsNone(user.phone)
+        self.assertIn("with a shipping address that has a phone: 0", out)
+
+    def test_a_phone_is_never_overwritten(self):
+        user, profile = self._customer("has-phone", user_phone="+8801711000006")
+        self._address(profile, "01711000007")
+
+        self._run()
+
+        user.refresh_from_db()
+        self.assertEqual(user.phone, "+8801711000006")
+
+    def test_a_number_another_user_has_is_skipped(self):
+        self._customer("owner", user_phone="+8801711000008")
+        user, profile = self._customer("wants-it")
+        self._address(profile, "01711000008")
+
+        out = self._run()
+
+        user.refresh_from_db()
+        self.assertIsNone(user.phone)
+        self.assertIn("taken_by_other_user: 1", out)
+
+    def test_a_number_several_customers_claim_is_skipped(self):
+        first, first_profile = self._customer("claim-a")
+        second, second_profile = self._customer("claim-b")
+        self._address(first_profile, "01711000009")
+        self._address(second_profile, "01711000009")
+
+        out = self._run()
+
+        for user in (first, second):
+            user.refresh_from_db()
+            self.assertIsNone(user.phone)
+        self.assertIn("claimed_by_several_customers: 2", out)
+
+    def test_no_usable_phone_is_reported_invalid(self):
+        user, profile = self._customer("bad")
+        self._address(profile, "12345")
+
+        out = self._run()
+
+        user.refresh_from_db()
+        self.assertIsNone(user.phone)
+        self.assertIn("invalid: 1", out)
+
+    def test_a_deleted_account_is_skipped(self):
+        user, profile = self._customer("deleted")
+        User.objects.filter(pk=user.pk).update(is_deleted=True)
+        self._address(profile, "01711000010")
+
+        self._run()
+
+        user.refresh_from_db()
+        self.assertIsNone(user.phone)
+
+    def test_dry_run_writes_nothing_and_a_rerun_is_safe(self):
+        user, profile = self._customer("dry")
+        self._address(profile, "01711000011")
+
+        out = self._run("--dry-run")
+        user.refresh_from_db()
+        self.assertIsNone(user.phone)
+        self.assertIn("Dry run: 1 user(s) would get a phone", out)
+
+        self._run()
+        self._run()
+        user.refresh_from_db()
+        self.assertEqual(user.phone, "+8801711000011")
+        self.assertIn("Updated 0 user(s)", self._run())
+
+    def test_several_different_phones_are_counted_in_the_report(self):
+        import csv
+        import os
+        import tempfile
+        user, profile = self._customer("several")
+        self._address(profile, "01711000012")
+        self._address(profile, "01711000013")
+        # Same number twice is one candidate.
+        user2, profile2 = self._customer("same")
+        self._address(profile2, "01711000014")
+        self._address(profile2, "+8801711000014")
+        path = os.path.join(tempfile.mkdtemp(), "report.csv")
+
+        out = self._run("--dry-run", "--report", path, "--report-all")
+
+        with open(path, newline="", encoding="utf-8") as handle:
+            rows = {row["email"]: row for row in csv.DictReader(handle)}
+        self.assertEqual(rows["several@example.com"]["candidates"], "2")
+        self.assertEqual(
+            rows["several@example.com"]["new_phone"], "+8801711000013")
+        self.assertEqual(rows["same@example.com"]["candidates"], "1")
+        self.assertIn("1 ready customer(s) had several different", out)
+
+    def test_the_report_lists_only_skipped_rows_by_default(self):
+        import csv
+        import os
+        import tempfile
+        self._customer("owner2", user_phone="+8801711000015")
+        taken, taken_profile = self._customer("taken")
+        self._address(taken_profile, "01711000015")
+        ok, ok_profile = self._customer("fine")
+        self._address(ok_profile, "01711000016")
+        path = os.path.join(tempfile.mkdtemp(), "report.csv")
+
+        self._run("--dry-run", "--report", path)
+
+        with open(path, newline="", encoding="utf-8") as handle:
+            rows = list(csv.DictReader(handle))
+        self.assertEqual([r["email"] for r in rows], ["taken@example.com"])
+        self.assertEqual(rows[0]["status"], "taken_by_other_user")
+
+
 class MigrateProfilePhoneToUserTestCase(TestCase):
     """`migrate_profile_phone_to_user` (issue #671)."""
 
