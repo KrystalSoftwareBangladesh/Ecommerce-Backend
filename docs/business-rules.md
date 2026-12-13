@@ -752,6 +752,15 @@ that are not (necessarily) customers.
   was removed by a spreadsheet is reported as invalid (with its row number)
   instead of becoming a wrong international number. A number is kept once
   per file; the first occurrence (and its name) wins.
+- **Missing leading 0 (opt-in, issue #712):** the import preview, create and
+  append take `add_leading_zero` (default `false`). When set, a number that
+  is invalid as written is retried once as `USER_PHONE_LOGIN_PREFIX_SETTINGS`
+  + `0` + the digits (how login completes a local number) and accepted only
+  if that matches `USER_PHONE_PATTERN_SETTINGS`. A number starting with `+`
+  or `0` is never touched and nothing else is guessed. The report's
+  `leading_zero_added` counts the numbers corrected, so the preview can show
+  them. It assumes local numbers are written with a leading 0, as in
+  Bangladesh; a deployment whose numbers take none gets no corrections.
 - **Consent:** every import (create and append) needs
   `consent_confirmed: true`, confirming the people agreed to receive
   promotional SMS. This is a record, not legal advice: the business is
