@@ -5,6 +5,11 @@ from django.contrib.auth import get_user_model
 User = get_user_model()
 
 
+class SmsMarketingChangedBy(models.TextChoices):
+    CUSTOMER = "CUSTOMER", "Customer"
+    STAFF = "STAFF", "Staff"
+
+
 class CustomerProfile(models.Model):
     CUSTOMER_TYPE_CHOICES = [
         ("POS", "POS"),
@@ -24,6 +29,16 @@ class CustomerProfile(models.Model):
         default="POS",
     )
     notes = models.TextField(blank=True)
+    # Promotional SMS (campaigns) only; never blocks transactional SMS such
+    # as verification codes, welcome or order messages (issue #702).
+    sms_marketing_opt_out = models.BooleanField(default=False)
+    sms_marketing_changed_at = models.DateTimeField(null=True, blank=True)
+    sms_marketing_changed_by = models.CharField(
+        max_length=10,
+        choices=SmsMarketingChangedBy.choices,
+        blank=True,
+        default="",
+    )
     is_active = models.BooleanField(default=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
