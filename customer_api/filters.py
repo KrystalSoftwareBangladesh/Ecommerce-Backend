@@ -1,14 +1,16 @@
 # customer_api/filters.py
 import django_filters
 
-from django.db.models import Count, Q, Value
+from django.db.models import Count, Exists, OuterRef, Q, Value
 from django.db.models.functions import Lower, NullIf
 
-from customer_api.models import CustomerProfile
+from customer_api.models import CustomerAddress, CustomerProfile
 from customer_api.phone_query import (
     annotate_user_phone,
     valid_phone_q,
 )
+from customer_api.services.customer_overview import NOT_ORDERED
+from sale_api.models import Sale
 
 
 class CustomerFilter(django_filters.FilterSet):
@@ -31,6 +33,20 @@ class CustomerFilter(django_filters.FilterSet):
             "none. Reads User.email."),
     )
 
+    has_ordered = django_filters.BooleanFilter(
+        method="filter_has_ordered",
+        help_text=(
+            "true: the customer has at least one order that is not "
+            "cancelled or returned; false: none. The same orders the "
+            "customers overview counts as ordering customers."),
+    )
+    has_shipping_address = django_filters.BooleanFilter(
+        method="filter_has_shipping_address",
+        help_text=(
+            "true: the customer has at least one saved shipping address; "
+            "false: none. Billing, inactive and deleted addresses do not "
+            "count."),
+    )
     phone_valid = django_filters.BooleanFilter(
         method="filter_phone_valid",
         help_text=(
@@ -44,7 +60,7 @@ class CustomerFilter(django_filters.FilterSet):
         fields = [
             "customer_type", "is_active", "sms_marketing_opt_out",
             "duplicate_phone", "duplicate_email", "has_phone", "has_email",
-            "phone_valid",
+            "phone_valid", "has_ordered", "has_shipping_address",
         ]
 
     def filter_has_phone(self, queryset, name, value):
@@ -64,6 +80,34 @@ class CustomerFilter(django_filters.FilterSet):
             shown_phone__isnull=True)
         valid = valid_phone_q()
         return queryset.filter(valid) if value else queryset.exclude(valid)
+
+    def filter_has_ordered(self, queryset, name, value):
+        if value is None:
+            return queryset
+        # An active order on any channel that is not cancelled or returned:
+        # the definition behind the overview's ordering customers.
+        ordered = Exists(
+            Sale.objects
+            .filter(customer=OuterRef("pk"), is_active=True)
+            .exclude(status__in=NOT_ORDERED)
+        )
+        if value:
+            # Active profiles only, like the overview's ordering customers.
+            return queryset.filter(ordered, is_active=True)
+        return queryset.exclude(ordered)
+
+    def filter_has_shipping_address(self, queryset, name, value):
+        if value is None:
+            return queryset
+        has_address = Exists(
+            CustomerAddress.objects.filter(
+                customer=OuterRef("pk"),
+                address_type=CustomerAddress.AddressType.SHIPPING,
+                is_active=True, deleted_at__isnull=True,
+            )
+        )
+        return queryset.filter(has_address) if value else queryset.exclude(
+            has_address)
 
     def filter_has_email(self, queryset, name, value):
         if value is None:

@@ -584,6 +584,20 @@ replace `CustomerProfile.phone` and later serve as a login credential.
   (separators ignored, optional leading `+`, 7 to 15 digits): `true` keeps
   the valid ones, `false` the customers that have a phone which is not
   valid. A customer with no phone is in neither; use `has_phone` for them.
+- **Customers with a shipping address (issue #743).**
+  `GET /api/v1/customers/?has_shipping_address=true|false` keeps the
+  customers with (or without) at least one saved shipping address. Only
+  active, non-deleted `SHIPPING` addresses count; billing, inactive and
+  deleted ones do not, and a customer is listed once however many
+  addresses they have. Omitted means no filtering.
+- **Customers who have ordered (issue #740).**
+  `GET /api/v1/customers/?has_ordered=true|false` keeps the customers with
+  (or without) at least one qualifying order: an active order on any
+  channel in any status except `CANCELLED` and `RETURNED`, the same orders
+  the customers overview counts as *ordering customers*, so the filtered
+  count equals that card. A customer who only ever cancelled or returned
+  is not a customer who has ordered. Only active profiles are listed for
+  `true`, as in the overview. Omitted means no filtering.
 - **Customers with an email (issue #719).**
   `GET /api/v1/customers/?has_email=true|false` keeps the customers whose
   user account has (or has no) email, the same way `has_phone` does for

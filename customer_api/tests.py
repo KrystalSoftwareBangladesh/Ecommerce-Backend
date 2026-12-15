@@ -592,6 +592,52 @@ class CustomerOverviewTestCase(TestCase):
         # Out of the ordering customers, not out of everyone.
         self.assertEqual(data["repeat_rate"], "66.7")
 
+    def test_has_ordered_filter_matches_the_ordering_customers(self):
+        never = self.customer()
+        ordered = self.customer()
+        pending = self.customer()
+        cancelled = self.customer()
+        returned = self.customer()
+        deleted_order = self.customer()
+        self.sale(ordered)
+        self.sale(pending, SaleStatus.PENDING)
+        self.sale(cancelled, SaleStatus.CANCELLED)
+        self.sale(returned, SaleStatus.RETURNED)
+        self.sale(deleted_order, is_active=False)
+        listing = "/api/v1/customers/"
+
+        yes = self.client.get(f"{listing}?has_ordered=true")
+        no = self.client.get(f"{listing}?has_ordered=false")
+        both = self.client.get(listing)
+
+        self.assertEqual(
+            {r["id"] for r in yes.data["results"]}, {ordered.id, pending.id})
+        self.assertEqual(
+            {r["id"] for r in no.data["results"]},
+            {never.id, cancelled.id, returned.id, deleted_order.id})
+        self.assertEqual(both.data["count"], 6)
+        # The same number the overview card shows.
+        self.assertEqual(
+            yes.data["count"], self.get()["ordering_customers"])
+
+    def test_has_ordered_ignores_an_inactive_profile(self):
+        gone = self.customer()
+        self.sale(gone)
+        CustomerProfile.objects.filter(pk=gone.pk).update(is_active=False)
+
+        yes = self.client.get("/api/v1/customers/?has_ordered=true")
+
+        self.assertNotIn(gone.id, {r["id"] for r in yes.data["results"]})
+        self.assertEqual(
+            yes.data["count"], self.get()["ordering_customers"])
+
+    def test_has_ordered_counts_a_customer_once(self):
+        buyer = self.customer()
+        for _ in range(3):
+            self.sale(buyer)
+        resp = self.client.get("/api/v1/customers/?has_ordered=true")
+        self.assertEqual(resp.data["count"], 1)
+
     def test_orders_of_a_deleted_customer_are_ignored(self):
         gone = self.customer(is_active=False)
         self.sale(gone)
@@ -1332,6 +1378,40 @@ class CustomerDuplicateFilterTestCase(TestCase):
             self.assertNotIn(
                 profile.id,
                 {r["id"] for r in yes.data["results"] + no.data["results"]})
+
+    def test_has_shipping_address_counts_active_shipping_addresses_only(self):
+        def address(profile, **extra):
+            fields = {"address_type": "SHIPPING", **extra}
+            return CustomerAddress.objects.create(
+                customer=profile, first_name="Rina", last_name="Akter",
+                phone="01711000000", address_1="House 1", city="Dhaka",
+                country="BD", **fields)
+
+        shipping = self._profile("sa1")
+        twice = self._profile("sa2")
+        billing_only = self._profile("sa3")
+        inactive = self._profile("sa4")
+        deleted = self._profile("sa5")
+        none = self._profile("sa6")
+        address(shipping)
+        address(twice)
+        address(twice)
+        address(billing_only, address_type="BILLING")
+        address(inactive, is_active=False)
+        address(deleted, deleted_at=timezone.now())
+
+        yes = self.client.get(f"{self.url}?has_shipping_address=true")
+        no = self.client.get(f"{self.url}?has_shipping_address=false")
+        both = self.client.get(self.url)
+
+        self.assertEqual(
+            [r["id"] for r in yes.data["results"]].count(twice.id), 1)
+        self.assertEqual(
+            {r["id"] for r in yes.data["results"]}, {shipping.id, twice.id})
+        self.assertEqual(
+            {r["id"] for r in no.data["results"]},
+            {billing_only.id, inactive.id, deleted.id, none.id})
+        self.assertEqual(both.data["count"], 6)
 
     def test_has_email_true_false_and_omitted(self):
         with_email = self._profile("m1")
