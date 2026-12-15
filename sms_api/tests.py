@@ -85,6 +85,33 @@ class SongbirdProviderTest(TestCase):
         self.assertEqual(body["callerID"], "TestSender")
         self.assertEqual(body["messageContent"], "hi")
 
+    def test_non_masked_send_leaves_the_caller_id_out(self):
+        with mock.patch(POST, return_value=_response({
+            "Status": "0", "Text": "ACCEPTD", "Message_ID": "9",
+        })) as post:
+            result = self.provider.send(
+                to="01521000000", message="hi", sender_type="NON_MASKED")
+        self.assertTrue(result.accepted)
+        body = post.call_args.kwargs["json"]
+        self.assertNotIn("callerID", body)
+        self.assertEqual(body["toUser"], "8801521000000")
+        self.assertEqual(body["messageContent"], "hi")
+
+    @override_settings(SONGBIRD_SMS_CALLER_ID="")
+    def test_the_sender_id_is_only_required_for_masked_sending(self):
+        self.provider = SongbirdSmsProvider()  # re-read the settings
+        with mock.patch(POST, return_value=_response({
+            "Status": "0", "Text": "ACCEPTD", "Message_ID": "9",
+        })) as post:
+            result = self.provider.send(
+                to="01521000000", message="hi", sender_type="NON_MASKED")
+            self.assertTrue(result.accepted)
+            with self.assertRaises(SmsDeliveryError) as ctx:
+                self.provider.send(to="01521000000", message="hi")
+        self.assertIn(
+            "SONGBIRD_SMS_CALLER_ID_SETTINGS", str(ctx.exception))
+        self.assertEqual(post.call_count, 1)
+
     def test_refused_send_is_not_retryable(self):
         with mock.patch(POST, return_value=_response({
             "Status": "109", "Text": "Invalid api key/secret key",
@@ -280,6 +307,36 @@ class SmsLogAPITest(TestCase):
         self.assertEqual(log.created_by, self.staff)
         self.assertTrue(log.message)
         delay.assert_called_once_with(log.id)
+
+    def test_send_test_defaults_to_masked_and_can_be_non_masked(self):
+        self._grant("send_test_sms")
+        with mock.patch(DELAY), \
+                self.captureOnCommitCallbacks(execute=True):
+            masked = self.client.post(
+                f"{self.url}send-test/", {"phone": "01521000000"},
+                format="json")
+            plain = self.client.post(
+                f"{self.url}send-test/",
+                {"phone": "01521000000", "sender_type": "NON_MASKED"},
+                format="json")
+            bad = self.client.post(
+                f"{self.url}send-test/",
+                {"phone": "01521000000", "sender_type": "OTHER"},
+                format="json")
+        self.assertEqual(masked.data["sender_type"], "MASKED")
+        self.assertEqual(plain.data["sender_type"], "NON_MASKED")
+        self.assertEqual(bad.status_code, status.HTTP_400_BAD_REQUEST)
+
+    @override_settings(**SONGBIRD)
+    def test_the_send_task_passes_the_sender_type_to_the_provider(self):
+        log = _log(provider="songbird", sender_type="NON_MASKED")
+        with mock.patch(POST, return_value=_response({
+            "Status": "0", "Text": "ACCEPTD", "Message_ID": "5",
+        })) as post:
+            send_sms_task(log.id)
+        self.assertNotIn("callerID", post.call_args.kwargs["json"])
+        log.refresh_from_db()
+        self.assertEqual(log.status, SmsStatus.SENT)
 
     def test_send_test_refuses_an_invalid_phone(self):
         self._grant("send_test_sms")
@@ -1251,6 +1308,28 @@ class SmsCampaignServiceTest(TestCase):
         self.assertEqual(log.metadata["test"], True)
         self.delay.assert_called_once_with(log.pk)
 
+    def test_sender_type_defaults_to_masked_and_reaches_every_message(self):
+        from sms_api.services import campaign as svc
+        for n in range(1, 4):
+            make_customer(n, f"+880171100000{n}")
+        default = self.campaign()
+        self.assertEqual(default.sender_type, "MASKED")
+        plain = self.campaign(sender_type="NON_MASKED")
+        svc.start_campaign(plain.pk, self.staff)
+        with self.captureOnCommitCallbacks(execute=True):
+            svc.run_campaign_dispatch(now=timezone.now())
+        kinds = set(SmsLog.objects.filter(campaign=plain)
+                    .values_list("sender_type", flat=True))
+        self.assertEqual(kinds, {"NON_MASKED"})
+        self.assertTrue(SmsLog.objects.filter(campaign=plain).exists())
+
+    def test_test_send_follows_the_campaign_sender_type(self):
+        from sms_api.services import campaign as svc
+        campaign = self.campaign(sender_type="NON_MASKED")
+        with self.captureOnCommitCallbacks(execute=True):
+            log = svc.send_test(campaign, "+8801521205142", self.staff)
+        self.assertEqual(log.sender_type, "NON_MASKED")
+
     def test_the_recovery_job_leaves_waiting_campaigns_alone(self):
         from sms_api.services import campaign as svc
         for n in range(1, 4):
@@ -1315,6 +1394,26 @@ class SmsCampaignApiTest(TestCase):
             self.client.get(f"{self.URL}{pk}/").data["message"],
             "Eid Mubarak {first_name}")
         self.assertEqual(resp.data["created_by"], self.staff.id)
+
+    def test_sender_type_default_choice_and_draft_only_edit(self):
+        from sms_api.models import SmsCampaign
+        self.assertEqual(self._create().data["sender_type"], "MASKED")
+        self.assertEqual(
+            self._create(sender_type="OTHER").status_code, 400)
+        pk = self._create(sender_type="NON_MASKED").data["id"]
+        self.assertEqual(
+            self.client.get(f"{self.URL}{pk}/").data["sender_type"],
+            "NON_MASKED")
+        edit = self.client.patch(
+            f"{self.URL}{pk}/", {"sender_type": "MASKED"}, format="json")
+        self.assertEqual(edit.data["sender_type"], "MASKED")
+        SmsCampaign.objects.filter(pk=pk).update(status="SENDING")
+        locked = self.client.patch(
+            f"{self.URL}{pk}/", {"sender_type": "NON_MASKED"},
+            format="json")
+        self.assertEqual(locked.status_code, 400)
+        self.assertEqual(
+            SmsCampaign.objects.get(pk=pk).sender_type, "MASKED")
 
     def test_validation(self):
         self.assertEqual(

@@ -18,6 +18,13 @@ class SmsType(models.TextChoices):
     CAMPAIGN = "CAMPAIGN", "Campaign"
 
 
+class SenderType(models.TextChoices):
+    # Sent with the configured sender ID (the operator-approved mask).
+    MASKED = "MASKED", "Masked"
+    # Sent without a sender ID, so the gateway uses its own number.
+    NON_MASKED = "NON_MASKED", "Non-masked"
+
+
 class CampaignStatus(models.TextChoices):
     DRAFT = "DRAFT", "Draft"
     SCHEDULED = "SCHEDULED", "Scheduled"

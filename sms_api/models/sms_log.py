@@ -4,7 +4,7 @@ from django.db import models
 from EcommerceBackend.core.models import TimeStampedModel
 from user_api.models import User
 
-from sms_api.constants import SmsStatus, SmsType
+from sms_api.constants import SenderType, SmsStatus, SmsType
 
 
 class SmsLog(TimeStampedModel):
@@ -30,6 +30,12 @@ class SmsLog(TimeStampedModel):
         help_text="Normalised phone (EcommerceBackend/core/phone.py).",
     )
     message = models.TextField()
+    sender_type = models.CharField(
+        max_length=20,
+        choices=SenderType.choices,
+        default=SenderType.MASKED,
+        help_text="Whether the message goes out with the sender ID.",
+    )
     provider = models.CharField(max_length=50)
     provider_message_id = models.CharField(
         max_length=100,

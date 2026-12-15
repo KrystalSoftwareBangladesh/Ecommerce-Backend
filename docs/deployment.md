@@ -152,7 +152,7 @@ deployment logs SMS instead of sending them:
 | `SMS_PROVIDER_SETTINGS` | `console` (default, logs only) or `songbird` |
 | `SONGBIRD_SMS_BASE_URL_SETTINGS` | Required with `songbird`; no default in code (`.env.example` has the provider's address). Sending is refused with a "not configured" error while it is blank. |
 | `SONGBIRD_SMS_API_KEY_SETTINGS`, `SONGBIRD_SMS_SECRET_KEY_SETTINGS` | From the provider's interconnection mail. Never commit them. |
-| `SONGBIRD_SMS_CALLER_ID_SETTINGS` | The sender ID shown on the handset (operator-approved mask, or a number) |
+| `SONGBIRD_SMS_CALLER_ID_SETTINGS` | The sender ID shown on the handset for **masked** SMS (the operator-approved mask, e.g. the store's name). A campaign can instead send non-masked, which omits it (issue #753). Required only for masked sending. |
 | `SMS_CAMPAIGN_BATCH_SIZE_SETTINGS` | Optional, default `100`. Messages of one campaign dispatched per batch (issue #706). |
 | `SMS_CAMPAIGN_BATCH_INTERVAL_SETTINGS` | Optional, default `60`. Seconds to wait between two batches of a campaign (the real gap is this plus up to one Beat tick). |
 | `SMS_CAMPAIGN_TIMEZONE_SETTINGS` | Optional, default `Asia/Dhaka`. Used to read a schedule time sent without an offset and for the quiet-hours warning (9:00-21:00). |

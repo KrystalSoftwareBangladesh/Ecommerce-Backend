@@ -13,9 +13,10 @@ class ConsoleSmsProvider(SmsProvider):
 
     name = "console"
 
-    def send(self, *, to, message):
+    def send(self, *, to, message, sender_type="MASKED"):
         message_id = f"console-{uuid.uuid4().hex[:12]}"
-        logger.info("SMS %s to %s: %s", message_id, to, message)
+        logger.info(
+            "SMS %s (%s) to %s: %s", message_id, sender_type, to, message)
         return SmsSendResult(
             accepted=True,
             message_id=message_id,
