@@ -1275,6 +1275,29 @@ class SmsCampaignServiceTest(TestCase):
                 svc.cancel_campaign(campaign.pk, self.staff).pk,
                 self.staff)                              # already cancelled
 
+    def test_a_scheduled_campaign_can_be_rescheduled_or_sent_now(self):
+        from rest_framework.exceptions import ValidationError
+        from sms_api.constants import CampaignStatus
+        from sms_api.services import campaign as svc
+        make_customer(1, "+8801711000001")
+        t0 = timezone.now()
+        campaign = self.campaign()
+        svc.start_campaign(
+            campaign.pk, self.staff, scheduled_at=t0 + timedelta(hours=1),
+            now=t0)
+        later = t0 + timedelta(hours=3)
+        again, _ = svc.start_campaign(
+            campaign.pk, self.staff, scheduled_at=later, now=t0)
+        self.assertEqual(again.status, CampaignStatus.SCHEDULED)
+        self.assertEqual(again.scheduled_at, later)
+        self.assertEqual(SmsLog.objects.count(), 0)
+        sent, _ = svc.start_campaign(campaign.pk, self.staff, now=t0)
+        self.assertEqual(sent.status, CampaignStatus.SENDING)
+        self.assertIsNone(sent.scheduled_at)
+        with self.assertRaises(ValidationError):   # started: locked
+            svc.start_campaign(
+                campaign.pk, self.staff, scheduled_at=later, now=t0)
+
     def test_scheduled_campaign_starts_when_due_with_a_fresh_audience(self):
         from sms_api.constants import CampaignStatus
         from sms_api.services import campaign as svc
@@ -1433,6 +1456,42 @@ class SmsCampaignApiTest(TestCase):
         self.assertEqual(locked.status_code, 400)
         self.assertEqual(
             SmsCampaign.objects.get(pk=pk).sender_type, "MASKED")
+
+    def test_a_scheduled_campaign_can_be_edited_until_it_starts(self):
+        from sms_api.models import SmsCampaign
+        make_customer(1, "+8801711000001")
+        pk = self._create().data["id"]
+        when = (timezone.now() + timedelta(hours=2)).isoformat()
+        sent = self.client.post(
+            f"{self.URL}{pk}/send/", {"scheduled_at": when}, format="json")
+        self.assertEqual(sent.data["status"], "SCHEDULED")
+        edit = self.client.patch(
+            f"{self.URL}{pk}/",
+            {"message": "New text", "sender_type": "NON_MASKED"},
+            format="json")
+        self.assertEqual(edit.status_code, 200, edit.data)
+        self.assertEqual(edit.data["status"], "SCHEDULED")
+        self.assertEqual(edit.data["message"], "New text")
+        self.assertEqual(edit.data["sender_type"], "NON_MASKED")
+        self.assertIsNotNone(edit.data["scheduled_at"])
+        # A new time through the send action.
+        later = (timezone.now() + timedelta(hours=5)).isoformat()
+        moved = self.client.post(
+            f"{self.URL}{pk}/send/", {"scheduled_at": later},
+            format="json")
+        self.assertEqual(moved.status_code, 200, moved.data)
+        self.assertEqual(moved.data["status"], "SCHEDULED")
+        # Once it has started it is locked again.
+        SmsCampaign.objects.filter(pk=pk).update(status="SENDING")
+        for status_value in ("SENDING", "COMPLETED", "CANCELLED"):
+            SmsCampaign.objects.filter(pk=pk).update(status=status_value)
+            locked = self.client.patch(
+                f"{self.URL}{pk}/", {"message": "Late"}, format="json")
+            self.assertEqual(locked.status_code, 400)
+            resend = self.client.post(
+                f"{self.URL}{pk}/send/", {"scheduled_at": later},
+                format="json")
+            self.assertEqual(resend.status_code, 400)
 
     def test_validation(self):
         self.assertEqual(
