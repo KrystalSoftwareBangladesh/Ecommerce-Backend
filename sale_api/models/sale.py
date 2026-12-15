@@ -102,6 +102,13 @@ class Sale(TimeStampedModel, UserStampedModel, SoftDeleteModel):
         null=True,
         db_index=True,
     )
+    legacy_id = models.BigIntegerField(
+        unique=True,
+        null=True,
+        blank=True,
+        db_index=True,
+        help_text='The legacy WooCommerce order ID, for imported sales.',
+    )
     channel = models.CharField(
         max_length=20,
         choices=SaleChannel.choices,
