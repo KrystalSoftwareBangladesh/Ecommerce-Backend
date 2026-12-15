@@ -584,6 +584,12 @@ replace `CustomerProfile.phone` and later serve as a login credential.
   (separators ignored, optional leading `+`, 7 to 15 digits): `true` keeps
   the valid ones, `false` the customers that have a phone which is not
   valid. A customer with no phone is in neither; use `has_phone` for them.
+- **Repeat and reachable customers (issue #750).**
+  `GET /api/v1/customers/?repeat_customer=true|false` and
+  `?reachable=true|false` back the overview cards: `true` returns the
+  active profiles the card counts (two or more qualifying orders; a valid
+  `User.phone` or a valid email), `false` the rest, so a filtered count
+  equals its card. Omitted means no filtering.
 - **Customers with a shipping address (issue #743).**
   `GET /api/v1/customers/?has_shipping_address=true|false` keeps the
   customers with (or without) at least one saved shipping address. Only

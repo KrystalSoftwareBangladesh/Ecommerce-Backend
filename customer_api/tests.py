@@ -631,6 +631,45 @@ class CustomerOverviewTestCase(TestCase):
         self.assertEqual(
             yes.data["count"], self.get()["ordering_customers"])
 
+    def test_repeat_customer_filter_matches_the_overview(self):
+        once = self.customer()
+        twice = self.customer()
+        cancelled_twice = self.customer()
+        self.sale(once)
+        self.sale(twice)
+        self.sale(twice, SaleStatus.PENDING)
+        self.sale(cancelled_twice)
+        self.sale(cancelled_twice, SaleStatus.CANCELLED)
+        listing = "/api/v1/customers/"
+
+        yes = self.client.get(f"{listing}?repeat_customer=true")
+        no = self.client.get(f"{listing}?repeat_customer=false")
+
+        self.assertEqual({r["id"] for r in yes.data["results"]}, {twice.id})
+        self.assertEqual(
+            {r["id"] for r in no.data["results"]},
+            {once.id, cancelled_twice.id})
+        self.assertEqual(
+            yes.data["count"], self.get()["repeat_customers"])
+
+    def test_reachable_filter_matches_the_overview(self):
+        both = self.customer(phone="+8801711000101", email="b@example.com")
+        phone_only = self.customer(phone="+8801711000102", email=False)
+        email_only = self.customer(email="e@example.com")
+        bad_email = self.customer(email="not-an-email")
+        listing = "/api/v1/customers/"
+
+        yes = self.client.get(f"{listing}?reachable=true")
+        no = self.client.get(f"{listing}?reachable=false")
+
+        self.assertEqual(
+            {r["id"] for r in yes.data["results"]},
+            {both.id, phone_only.id, email_only.id})
+        self.assertEqual({r["id"] for r in no.data["results"]},
+                         {bad_email.id})
+        self.assertEqual(
+            yes.data["count"], self.get()["reachable_customers"])
+
     def test_has_ordered_counts_a_customer_once(self):
         buyer = self.customer()
         for _ in range(3):
