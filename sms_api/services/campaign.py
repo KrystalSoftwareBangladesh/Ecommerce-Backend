@@ -262,6 +262,11 @@ def _snapshot(campaign):
     return total, dict(skipped)
 
 
+# A campaign can be edited, sent and rescheduled until it starts: it has
+# no audience snapshot or messages before that (issue #757).
+EDITABLE_STATUSES = (CampaignStatus.DRAFT, CampaignStatus.SCHEDULED)
+
+
 def _begin(campaign, now, allow_empty):
     """Snapshot the audience and start sending (campaign is locked)."""
     total, skipped = _snapshot(campaign)
@@ -294,16 +299,17 @@ def _kick_dispatcher():
 @transaction.atomic
 def start_campaign(campaign_id, user, scheduled_at=None, now=None):
     """
-    Send a DRAFT campaign now, or schedule it. The campaign row is locked,
-    so a double click cannot take the audience snapshot twice. Returns
-    `(campaign, warnings)`.
+    Send a DRAFT campaign now, or schedule it. A SCHEDULED campaign (not
+    started yet, so it has no audience snapshot) can be given a new time
+    or sent now instead. The campaign row is locked, so a double click
+    cannot take the audience snapshot twice. Returns `(campaign, warnings)`.
     """
     now = now or timezone.now()
     campaign = SmsCampaign.objects.select_for_update().get(pk=campaign_id)
-    if campaign.status != CampaignStatus.DRAFT:
+    if campaign.status not in EDITABLE_STATUSES:
         raise ValidationError(
-            f"Only a draft campaign can be sent (this one is "
-            f"{campaign.get_status_display().lower()}).")
+            f"Only a draft or scheduled campaign can be sent (this one "
+            f"is {campaign.get_status_display().lower()}).")
     templates.validate_template_body(campaign.message)
     if campaign.audience_type == AudienceType.SELECTED \
             and not campaign.customers.exists():
