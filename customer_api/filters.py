@@ -91,8 +91,10 @@ class CustomerFilter(django_filters.FilterSet):
             .filter(customer=OuterRef("pk"), is_active=True)
             .exclude(status__in=NOT_ORDERED)
         )
-        return queryset.filter(ordered) if value else queryset.exclude(
-            ordered)
+        if value:
+            # Active profiles only, like the overview's ordering customers.
+            return queryset.filter(ordered, is_active=True)
+        return queryset.exclude(ordered)
 
     def filter_has_shipping_address(self, queryset, name, value):
         if value is None:
