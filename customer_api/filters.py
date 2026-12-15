@@ -1,7 +1,7 @@
 # customer_api/filters.py
 import django_filters
 
-from django.db.models import Count, Q, Value
+from django.db.models import Count, Exists, OuterRef, Q, Value
 from django.db.models.functions import Lower, NullIf
 
 from customer_api.models import CustomerProfile
@@ -9,6 +9,8 @@ from customer_api.phone_query import (
     annotate_user_phone,
     valid_phone_q,
 )
+from customer_api.services.customer_overview import NOT_ORDERED
+from sale_api.models import Sale
 
 
 class CustomerFilter(django_filters.FilterSet):
@@ -31,6 +33,13 @@ class CustomerFilter(django_filters.FilterSet):
             "none. Reads User.email."),
     )
 
+    has_ordered = django_filters.BooleanFilter(
+        method="filter_has_ordered",
+        help_text=(
+            "true: the customer has at least one order that is not "
+            "cancelled or returned; false: none. The same orders the "
+            "customers overview counts as ordering customers."),
+    )
     phone_valid = django_filters.BooleanFilter(
         method="filter_phone_valid",
         help_text=(
@@ -44,7 +53,7 @@ class CustomerFilter(django_filters.FilterSet):
         fields = [
             "customer_type", "is_active", "sms_marketing_opt_out",
             "duplicate_phone", "duplicate_email", "has_phone", "has_email",
-            "phone_valid",
+            "phone_valid", "has_ordered",
         ]
 
     def filter_has_phone(self, queryset, name, value):
@@ -64,6 +73,19 @@ class CustomerFilter(django_filters.FilterSet):
             shown_phone__isnull=True)
         valid = valid_phone_q()
         return queryset.filter(valid) if value else queryset.exclude(valid)
+
+    def filter_has_ordered(self, queryset, name, value):
+        if value is None:
+            return queryset
+        # An active order on any channel that is not cancelled or returned:
+        # the definition behind the overview's ordering customers.
+        ordered = Exists(
+            Sale.objects
+            .filter(customer=OuterRef("pk"), is_active=True)
+            .exclude(status__in=NOT_ORDERED)
+        )
+        return queryset.filter(ordered) if value else queryset.exclude(
+            ordered)
 
     def filter_has_email(self, queryset, name, value):
         if value is None:
