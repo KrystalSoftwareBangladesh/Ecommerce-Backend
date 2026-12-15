@@ -33,6 +33,7 @@ SONGBIRD = dict(
     SONGBIRD_SMS_API_KEY="test-api-key",
     SONGBIRD_SMS_SECRET_KEY="test-secret-key",
     SONGBIRD_SMS_CALLER_ID="TestSender",
+    SONGBIRD_SMS_NON_MASKED_CALLER_ID="01700000000",
 )
 
 
@@ -85,7 +86,7 @@ class SongbirdProviderTest(TestCase):
         self.assertEqual(body["callerID"], "TestSender")
         self.assertEqual(body["messageContent"], "hi")
 
-    def test_non_masked_send_leaves_the_caller_id_out(self):
+    def test_non_masked_send_uses_the_non_masked_caller_id(self):
         with mock.patch(POST, return_value=_response({
             "Status": "0", "Text": "ACCEPTD", "Message_ID": "9",
         })) as post:
@@ -93,23 +94,40 @@ class SongbirdProviderTest(TestCase):
                 to="01521000000", message="hi", sender_type="NON_MASKED")
         self.assertTrue(result.accepted)
         body = post.call_args.kwargs["json"]
-        self.assertNotIn("callerID", body)
+        self.assertEqual(body["callerID"], "01700000000")
         self.assertEqual(body["toUser"], "8801521000000")
         self.assertEqual(body["messageContent"], "hi")
 
     @override_settings(SONGBIRD_SMS_CALLER_ID="")
-    def test_the_sender_id_is_only_required_for_masked_sending(self):
-        self.provider = SongbirdSmsProvider()  # re-read the settings
+    def test_masked_sending_needs_the_masked_sender_id_only(self):
+        provider = SongbirdSmsProvider()  # re-read the settings
         with mock.patch(POST, return_value=_response({
             "Status": "0", "Text": "ACCEPTD", "Message_ID": "9",
         })) as post:
-            result = self.provider.send(
+            result = provider.send(
                 to="01521000000", message="hi", sender_type="NON_MASKED")
             self.assertTrue(result.accepted)
             with self.assertRaises(SmsDeliveryError) as ctx:
-                self.provider.send(to="01521000000", message="hi")
+                provider.send(to="01521000000", message="hi")
         self.assertIn(
             "SONGBIRD_SMS_CALLER_ID_SETTINGS", str(ctx.exception))
+        self.assertEqual(post.call_count, 1)
+
+    @override_settings(SONGBIRD_SMS_NON_MASKED_CALLER_ID="")
+    def test_non_masked_sending_needs_the_non_masked_sender_only(self):
+        provider = SongbirdSmsProvider()
+        with mock.patch(POST, return_value=_response({
+            "Status": "0", "Text": "ACCEPTD", "Message_ID": "9",
+        })) as post:
+            self.assertTrue(
+                provider.send(to="01521000000", message="hi").accepted)
+            with self.assertRaises(SmsDeliveryError) as ctx:
+                provider.send(
+                    to="01521000000", message="hi",
+                    sender_type="NON_MASKED")
+        self.assertIn(
+            "SONGBIRD_SMS_NON_MASKED_CALLER_ID_SETTINGS",
+            str(ctx.exception))
         self.assertEqual(post.call_count, 1)
 
     def test_refused_send_is_not_retryable(self):
@@ -334,7 +352,8 @@ class SmsLogAPITest(TestCase):
             "Status": "0", "Text": "ACCEPTD", "Message_ID": "5",
         })) as post:
             send_sms_task(log.id)
-        self.assertNotIn("callerID", post.call_args.kwargs["json"])
+        self.assertEqual(
+            post.call_args.kwargs["json"]["callerID"], "01700000000")
         log.refresh_from_db()
         self.assertEqual(log.status, SmsStatus.SENT)
 
