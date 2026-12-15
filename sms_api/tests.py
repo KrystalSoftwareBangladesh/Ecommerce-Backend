@@ -1437,6 +1437,16 @@ class SmsCampaignApiTest(TestCase):
             "Eid Mubarak {first_name}")
         self.assertEqual(resp.data["created_by"], self.staff.id)
 
+    def test_the_list_is_newest_first_unless_asked_otherwise(self):
+        ids = [self._create(name=f"Campaign {n}").data["id"]
+               for n in range(3)]
+        listed = [row["id"] for row in
+                  self.client.get(self.URL).data["results"]]
+        self.assertEqual(listed, ids[::-1])
+        asc = [row["id"] for row in self.client.get(
+            self.URL, {"ordering": "created_at"}).data["results"]]
+        self.assertEqual(asc, ids)
+
     def test_sender_type_default_choice_and_draft_only_edit(self):
         from sms_api.models import SmsCampaign
         self.assertEqual(self._create().data["sender_type"], "MASKED")
