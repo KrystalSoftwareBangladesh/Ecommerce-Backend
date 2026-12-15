@@ -741,19 +741,19 @@ many customers, batch by batch (`sms_api.SmsCampaign`).
   validation as [SMS templates](#sms-templates). Only a `DRAFT` can be edited.
 - **Sender (masked or non-masked, issue #753):** `sender_type` is `MASKED`
   (default) or `NON_MASKED`. A masked message goes out with the configured
-  sender ID (`SONGBIRD_SMS_CALLER_ID_SETTINGS`, the operator-approved name);
-  a non-masked one is sent without `callerID`, so the gateway uses its own
-  number. Chosen when the campaign is created and editable only while it is
+  sender ID (`SONGBIRD_SMS_CALLER_ID_SETTINGS`, the operator-approved mask);
+  a non-masked one sends `SONGBIRD_SMS_NON_MASKED_CALLER_ID_SETTINGS`, a
+  phone number the gateway has not registered as a mask, so it delivers it
+  from its own number (issue #755). The gateway refuses a message without a
+  sender value (`-61 Invalid parameter`), so omitting it is not an option. Chosen when the campaign is created and editable only while it is
   a `DRAFT`. It is copied onto every `SmsLog` the campaign creates
   (`SmsLog.sender_type`), so a retry goes out the same way and the history
   shows how each SMS was sent; the campaign test send follows it too. The
-  sender ID is required only for masked sending. Welcome, phone verification
+  sender setting for a mode is required only when sending in that mode. Welcome, phone verification
   and the staff test send stay masked unless the test send passes
   `sender_type`. The mode is not a permission of its own: choosing it needs
   the campaign's add/change permission, sending needs `send_sms_campaign`.
-  Whether omitting `callerID` is accepted by the gateway must be checked
-  with one test SMS to a staff number before the first non-masked campaign;
-  the portal lists a separate non-masking rate plan, so the price may differ.
+  The gateway bills non-masked messages at its separate non-masking rate.
 - **Audience:** all customers, or customers chosen by hand
   (`audience_type`, `customers`). Eligible means an active customer with a
   valid phone (`User.phone`, else the profile phone) who has not opted out
