@@ -4,7 +4,7 @@ import django_filters
 from django.db.models import Count, Exists, OuterRef, Q, Value
 from django.db.models.functions import Lower, NullIf
 
-from customer_api.models import CustomerProfile
+from customer_api.models import CustomerAddress, CustomerProfile
 from customer_api.phone_query import (
     annotate_user_phone,
     valid_phone_q,
@@ -40,6 +40,13 @@ class CustomerFilter(django_filters.FilterSet):
             "cancelled or returned; false: none. The same orders the "
             "customers overview counts as ordering customers."),
     )
+    has_shipping_address = django_filters.BooleanFilter(
+        method="filter_has_shipping_address",
+        help_text=(
+            "true: the customer has at least one saved shipping address; "
+            "false: none. Billing, inactive and deleted addresses do not "
+            "count."),
+    )
     phone_valid = django_filters.BooleanFilter(
         method="filter_phone_valid",
         help_text=(
@@ -53,7 +60,7 @@ class CustomerFilter(django_filters.FilterSet):
         fields = [
             "customer_type", "is_active", "sms_marketing_opt_out",
             "duplicate_phone", "duplicate_email", "has_phone", "has_email",
-            "phone_valid", "has_ordered",
+            "phone_valid", "has_ordered", "has_shipping_address",
         ]
 
     def filter_has_phone(self, queryset, name, value):
@@ -86,6 +93,19 @@ class CustomerFilter(django_filters.FilterSet):
         )
         return queryset.filter(ordered) if value else queryset.exclude(
             ordered)
+
+    def filter_has_shipping_address(self, queryset, name, value):
+        if value is None:
+            return queryset
+        has_address = Exists(
+            CustomerAddress.objects.filter(
+                customer=OuterRef("pk"),
+                address_type=CustomerAddress.AddressType.SHIPPING,
+                is_active=True, deleted_at__isnull=True,
+            )
+        )
+        return queryset.filter(has_address) if value else queryset.exclude(
+            has_address)
 
     def filter_has_email(self, queryset, name, value):
         if value is None:
