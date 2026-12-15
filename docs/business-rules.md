@@ -596,7 +596,8 @@ replace `CustomerProfile.phone` and later serve as a login credential.
   channel in any status except `CANCELLED` and `RETURNED`, the same orders
   the customers overview counts as *ordering customers*, so the filtered
   count equals that card. A customer who only ever cancelled or returned
-  is not a customer who has ordered. Omitted means no filtering.
+  is not a customer who has ordered. Only active profiles are listed for
+  `true`, as in the overview. Omitted means no filtering.
 - **Customers with an email (issue #719).**
   `GET /api/v1/customers/?has_email=true|false` keeps the customers whose
   user account has (or has no) email, the same way `has_phone` does for

@@ -620,6 +620,17 @@ class CustomerOverviewTestCase(TestCase):
         self.assertEqual(
             yes.data["count"], self.get()["ordering_customers"])
 
+    def test_has_ordered_ignores_an_inactive_profile(self):
+        gone = self.customer()
+        self.sale(gone)
+        CustomerProfile.objects.filter(pk=gone.pk).update(is_active=False)
+
+        yes = self.client.get("/api/v1/customers/?has_ordered=true")
+
+        self.assertNotIn(gone.id, {r["id"] for r in yes.data["results"]})
+        self.assertEqual(
+            yes.data["count"], self.get()["ordering_customers"])
+
     def test_has_ordered_counts_a_customer_once(self):
         buyer = self.customer()
         for _ in range(3):
