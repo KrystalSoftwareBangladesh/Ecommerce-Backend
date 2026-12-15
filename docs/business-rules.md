@@ -739,7 +739,7 @@ many customers, batch by batch (`sms_api.SmsCampaign`).
 - **Message:** copied from a template (or typed) when the campaign is
   created, so a later template edit never changes it. Same placeholders and
   validation as [SMS templates](#sms-templates). A `DRAFT` or `SCHEDULED`
-  campaign can be edited (see [Editing before it starts](#editing-before-it-starts)).
+  campaign can be edited (see "Editing before it starts" below).
 - **Sender (masked or non-masked, issue #753):** `sender_type` is `MASKED`
   (default) or `NON_MASKED`. A masked message goes out with the configured
   sender ID (`SONGBIRD_SMS_CALLER_ID_SETTINGS`, the operator-approved mask);
