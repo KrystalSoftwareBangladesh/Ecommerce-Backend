@@ -1,9 +1,12 @@
+import json
+import tempfile
 import uuid
 from datetime import date, timedelta
 from decimal import Decimal
 
 from django.conf import settings
 from django.contrib.auth.models import Permission
+from django.core.management import call_command
 from django.db import connection
 from django.test import TestCase
 from django.test.utils import CaptureQueriesContext
@@ -15,7 +18,7 @@ from category_api.models import Category
 from customer_api.models import CustomerProfile
 from product_api.models import Brand, Product, ProductVariant
 from inventory_api.models import InventoryMovement, MovementType, ReferenceType
-from sale_api.models import PaymentMethod, Sale, SaleItem, SaleStatus
+from sale_api.models import PaymentMethod, PaymentStatus, Sale, SaleItem, SaleStatus
 from sale_api.services import create_sale, update_sale_status
 from transaction_api.models import TransactionStatus, TransactionType
 from user_api.models import User
@@ -2668,3 +2671,186 @@ class RecentOrdersApiTests(APITestCase):
         response = self.client.get('/api/v1/sales/recent/')
 
         self.assertEqual(response.data['data'], [])
+
+
+class ImportOrdersCommandTests(TestCase):
+    """import_orders: resources/orders.json -> Sale/SaleItem (issue #747)."""
+
+    def setUp(self):
+        self.registered_user = User.objects.create_user(
+            username='registered@example.com',
+            email='registered@example.com',
+            password='testpass123',
+            legacy_id=501,
+            role='CUSTOMER',
+        )
+        CustomerProfile.objects.create(
+            user=self.registered_user, customer_type='WEBSITE',
+        )
+
+        self.existing_user = User.objects.create_user(
+            username='guest-match@example.com',
+            email='guest-match@example.com',
+            password='testpass123',
+            role='CUSTOMER',
+        )
+        self.existing_profile = CustomerProfile.objects.create(
+            user=self.existing_user, customer_type='WEBSITE',
+        )
+
+        product = Product.objects.create(
+            name='Imported Test Product',
+            slug='imported-test-product',
+            legacy_id=9001,
+            current_selling_price=Decimal('100.00'),
+        )
+        self.variant = ProductVariant.objects.create(
+            product=product, sku='IMP-001',
+        )
+
+        PaymentMethod.objects.get_or_create(
+            code='COD', defaults={'name': 'Cash on Delivery'},
+        )
+
+        self.orders = [
+            {
+                "legacy_id": 1001,
+                "status": "wc-completed",
+                "total_amount": "200.00",
+                "tax_amount": "0",
+                "shipping_amount": "0",
+                "discount_amount": "0",
+                "customer_id": 501,
+                "billing_email": "registered@example.com",
+                "date_created_gmt": "2024-01-10T10:00:00",
+                "date_paid_gmt": "2024-01-10T10:05:00",
+                "payment_method": "cod",
+                "billing_address": {
+                    "first_name": "Reg", "last_name": "User", "phone": "",
+                },
+                "shipping_address": None,
+                "items": [{
+                    "product_id": 9001, "quantity": 2,
+                    "unit_price": "100.00", "line_total": "200.00",
+                }],
+            },
+            {
+                "legacy_id": 1002,
+                "status": "wc-processing",
+                "total_amount": "100.00",
+                "tax_amount": "0",
+                "shipping_amount": "0",
+                "discount_amount": "0",
+                "customer_id": 0,
+                "billing_email": "guest-match@example.com",
+                "date_created_gmt": "2024-02-01T09:00:00",
+                "date_paid_gmt": None,
+                "payment_method": "cod",
+                "billing_address": {
+                    "first_name": "Guest", "last_name": "Match", "phone": "",
+                },
+                "shipping_address": None,
+                "items": [{
+                    "product_id": 9001, "quantity": 1,
+                    "unit_price": "100.00", "line_total": "100.00",
+                }],
+            },
+            {
+                "legacy_id": 1003,
+                "status": "wc-cancelled",
+                "total_amount": "100.00",
+                "tax_amount": "0",
+                "shipping_amount": "0",
+                "discount_amount": "0",
+                "customer_id": 0,
+                "billing_email": "brandnew@example.com",
+                "date_created_gmt": "2024-03-05T08:00:00",
+                "date_paid_gmt": None,
+                "payment_method": "cod",
+                "billing_address": {
+                    "first_name": "Brand", "last_name": "New",
+                    "phone": "01712345678",
+                },
+                "shipping_address": None,
+                "items": [{
+                    "product_id": 9001, "quantity": 1,
+                    "unit_price": "100.00", "line_total": "100.00",
+                }],
+            },
+            {
+                "legacy_id": 1004,
+                "status": "trash",
+                "total_amount": "50.00",
+                "tax_amount": "0",
+                "shipping_amount": "0",
+                "discount_amount": "0",
+                "customer_id": 0,
+                "billing_email": "badproduct@example.com",
+                "date_created_gmt": "2024-04-01T08:00:00",
+                "date_paid_gmt": None,
+                "payment_method": "sslcommerz",
+                "billing_address": {"first_name": "Bad", "last_name": "P"},
+                "shipping_address": None,
+                "items": [{
+                    "product_id": 9999, "quantity": 1,
+                    "unit_price": "50.00", "line_total": "50.00",
+                }],
+            },
+        ]
+
+    def _write_orders_file(self, orders):
+        tmp = tempfile.NamedTemporaryFile(
+            mode='w', suffix='.json', delete=False,
+        )
+        json.dump(orders, tmp)
+        tmp.close()
+        return tmp.name
+
+    def test_imports_registered_guest_match_and_new_guest(self):
+        path = self._write_orders_file(self.orders)
+
+        call_command('import_orders', path)
+
+        self.assertEqual(Sale.objects.count(), 3)
+
+        registered_sale = Sale.objects.get(legacy_id=1001)
+        self.assertEqual(
+            registered_sale.customer.user_id, self.registered_user.pk,
+        )
+        self.assertEqual(registered_sale.status, SaleStatus.DELIVERED)
+        self.assertEqual(
+            registered_sale.payment_status, PaymentStatus.COLLECTED,
+        )
+        self.assertEqual(registered_sale.created_at.date(), date(2024, 1, 10))
+
+        matched_sale = Sale.objects.get(legacy_id=1002)
+        self.assertEqual(matched_sale.customer_id, self.existing_profile.pk)
+        self.assertEqual(
+            User.objects.filter(email='guest-match@example.com').count(), 1,
+        )
+
+        new_sale = Sale.objects.get(legacy_id=1003)
+        self.assertEqual(new_sale.status, SaleStatus.CANCELLED)
+        new_user = new_sale.customer.user
+        self.assertEqual(new_user.email, 'brandnew@example.com')
+        self.assertEqual(new_user.phone, '+8801712345678')
+        self.assertFalse(new_user.has_usable_password())
+        self.assertEqual(new_user.date_joined.date(), date(2024, 3, 5))
+
+        self.assertFalse(Sale.objects.filter(legacy_id=1004).exists())
+
+    def test_rerun_is_idempotent(self):
+        path = self._write_orders_file(self.orders)
+        call_command('import_orders', path)
+        self.assertEqual(Sale.objects.count(), 3)
+
+        call_command('import_orders', path)
+        self.assertEqual(Sale.objects.count(), 3)
+
+    def test_dry_run_commits_nothing(self):
+        path = self._write_orders_file(self.orders)
+        call_command('import_orders', path, dry_run=True)
+        self.assertEqual(Sale.objects.count(), 0)
+        self.assertEqual(
+            User.objects.filter(email='brandnew@example.com').count(), 0,
+        )

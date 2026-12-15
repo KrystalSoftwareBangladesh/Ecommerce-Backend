@@ -226,6 +226,19 @@ Import and map customer addresses
 ```bash
 python manage.py import_customer_addresses
 ```
+Export historical orders (requires `import_users` and `import_products` to have already been run):
+```bash
+python scripts/export_woocommerce_orders.py
+```
+Import historical orders. Preview first; nothing is committed:
+```bash
+python manage.py import_orders resources/orders.json --dry-run
+```
+Then import:
+```bash
+python manage.py import_orders resources/orders.json
+```
+Matched by `Sale.legacy_id`, so it is safe to re-run: an order already imported is skipped. A guest checkout is matched to an existing customer by email first; only creates a new customer when none matches. Each order is imported in its own savepoint, so one bad order (e.g. a referenced product that was never imported) is reported and skipped without affecting the rest.
 Copy customer phone numbers onto user accounts (`CustomerProfile.phone` to `User.phone`). Preview first; the CSV lists every profile that cannot be copied and why:
 ```bash
 python manage.py migrate_profile_phone_to_user --dry-run \
