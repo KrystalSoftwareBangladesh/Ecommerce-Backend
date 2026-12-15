@@ -592,6 +592,41 @@ class CustomerOverviewTestCase(TestCase):
         # Out of the ordering customers, not out of everyone.
         self.assertEqual(data["repeat_rate"], "66.7")
 
+    def test_has_ordered_filter_matches_the_ordering_customers(self):
+        never = self.customer()
+        ordered = self.customer()
+        pending = self.customer()
+        cancelled = self.customer()
+        returned = self.customer()
+        deleted_order = self.customer()
+        self.sale(ordered)
+        self.sale(pending, SaleStatus.PENDING)
+        self.sale(cancelled, SaleStatus.CANCELLED)
+        self.sale(returned, SaleStatus.RETURNED)
+        self.sale(deleted_order, is_active=False)
+        listing = "/api/v1/customers/"
+
+        yes = self.client.get(f"{listing}?has_ordered=true")
+        no = self.client.get(f"{listing}?has_ordered=false")
+        both = self.client.get(listing)
+
+        self.assertEqual(
+            {r["id"] for r in yes.data["results"]}, {ordered.id, pending.id})
+        self.assertEqual(
+            {r["id"] for r in no.data["results"]},
+            {never.id, cancelled.id, returned.id, deleted_order.id})
+        self.assertEqual(both.data["count"], 6)
+        # The same number the overview card shows.
+        self.assertEqual(
+            yes.data["count"], self.get()["ordering_customers"])
+
+    def test_has_ordered_counts_a_customer_once(self):
+        buyer = self.customer()
+        for _ in range(3):
+            self.sale(buyer)
+        resp = self.client.get("/api/v1/customers/?has_ordered=true")
+        self.assertEqual(resp.data["count"], 1)
+
     def test_orders_of_a_deleted_customer_are_ignored(self):
         gone = self.customer(is_active=False)
         self.sale(gone)
