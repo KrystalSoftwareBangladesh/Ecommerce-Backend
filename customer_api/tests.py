@@ -1368,6 +1368,40 @@ class CustomerDuplicateFilterTestCase(TestCase):
                 profile.id,
                 {r["id"] for r in yes.data["results"] + no.data["results"]})
 
+    def test_has_shipping_address_counts_active_shipping_addresses_only(self):
+        def address(profile, **extra):
+            fields = {"address_type": "SHIPPING", **extra}
+            return CustomerAddress.objects.create(
+                customer=profile, first_name="Rina", last_name="Akter",
+                phone="01711000000", address_1="House 1", city="Dhaka",
+                country="BD", **fields)
+
+        shipping = self._profile("sa1")
+        twice = self._profile("sa2")
+        billing_only = self._profile("sa3")
+        inactive = self._profile("sa4")
+        deleted = self._profile("sa5")
+        none = self._profile("sa6")
+        address(shipping)
+        address(twice)
+        address(twice)
+        address(billing_only, address_type="BILLING")
+        address(inactive, is_active=False)
+        address(deleted, deleted_at=timezone.now())
+
+        yes = self.client.get(f"{self.url}?has_shipping_address=true")
+        no = self.client.get(f"{self.url}?has_shipping_address=false")
+        both = self.client.get(self.url)
+
+        self.assertEqual(
+            [r["id"] for r in yes.data["results"]].count(twice.id), 1)
+        self.assertEqual(
+            {r["id"] for r in yes.data["results"]}, {shipping.id, twice.id})
+        self.assertEqual(
+            {r["id"] for r in no.data["results"]},
+            {billing_only.id, inactive.id, deleted.id, none.id})
+        self.assertEqual(both.data["count"], 6)
+
     def test_has_email_true_false_and_omitted(self):
         with_email = self._profile("m1")
         none = self._profile("m2")
