@@ -7,6 +7,9 @@ the keys never appear in a URL. The documented answer is
 `{"Status": "<code>", "Text": "<text>", "Message_ID": "<id>"}`; `"0"` is
 accepted. `101` (internal error) and `137` (TPS limit) are worth
 retrying; every other code is a configuration or request problem.
+
+`callerID` is the sender shown on the handset. A masked message sends the
+configured sender ID; a non-masked message omits it (issue #753).
 """
 from django.conf import settings
 
@@ -14,6 +17,7 @@ import requests
 
 from EcommerceBackend.core.phone import normalize_phone
 
+from sms_api.constants import SenderType
 from sms_api.providers.base import (
     SmsDeliveryError,
     SmsProvider,
@@ -109,20 +113,28 @@ class SongbirdSmsProvider(SmsProvider):
             return f"{text} ({description})" if text else description
         return text
 
-    def send(self, *, to, message):
-        self._require(
-            SONGBIRD_SMS_BASE_URL_SETTINGS=self.base_url,
-            SONGBIRD_SMS_API_KEY_SETTINGS=self.api_key,
-            SONGBIRD_SMS_SECRET_KEY_SETTINGS=self.secret_key,
-            SONGBIRD_SMS_CALLER_ID_SETTINGS=self.caller_id,
-        )
-        data = self._post("sendtext", {
+    def send(self, *, to, message, sender_type=SenderType.MASKED):
+        required = {
+            "SONGBIRD_SMS_BASE_URL_SETTINGS": self.base_url,
+            "SONGBIRD_SMS_API_KEY_SETTINGS": self.api_key,
+            "SONGBIRD_SMS_SECRET_KEY_SETTINGS": self.secret_key,
+        }
+        masked = sender_type != SenderType.NON_MASKED
+        if masked:
+            # Only a masked message needs the sender ID.
+            required["SONGBIRD_SMS_CALLER_ID_SETTINGS"] = self.caller_id
+        self._require(**required)
+        payload = {
             "apikey": self.api_key,
             "secretkey": self.secret_key,
-            "callerID": self.caller_id,
             "toUser": to_songbird_number(to),
             "messageContent": message,
-        })
+        }
+        if masked:
+            payload["callerID"] = self.caller_id
+        # A non-masked message leaves `callerID` out: the gateway then
+        # sends it from its own number.
+        data = self._post("sendtext", payload)
         status_code = str(data.get("Status", "")).strip()
         return SmsSendResult(
             accepted=status_code == ACCEPTED,

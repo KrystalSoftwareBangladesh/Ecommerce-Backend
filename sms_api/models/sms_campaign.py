@@ -6,6 +6,7 @@ from user_api.models import User
 
 from sms_api.constants import (
     AudienceType,
+    SenderType,
     CampaignStatus,
     RecipientStatus,
     SkipReason,
@@ -30,6 +31,12 @@ class SmsCampaign(TimeStampedModel, UserStampedModel):
         related_name="campaigns",
     )
     message = models.TextField()
+    sender_type = models.CharField(
+        max_length=20,
+        choices=SenderType.choices,
+        default=SenderType.MASKED,
+        help_text="Masked (sender ID) or non-masked (gateway's own number).",
+    )
     audience_type = models.CharField(
         max_length=20,
         choices=AudienceType.choices,

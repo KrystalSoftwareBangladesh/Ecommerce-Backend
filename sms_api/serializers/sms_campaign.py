@@ -35,10 +35,10 @@ class SmsCampaignSerializer(serializers.ModelSerializer):
     class Meta:
         model = SmsCampaign
         fields = [
-            "id", "name", "template", "message", "audience_type",
-            "customers", "contact_lists", "status", "scheduled_at",
-            "started_at", "finished_at", "total_recipients", "skipped",
-            "progress",
+            "id", "name", "template", "message", "sender_type",
+            "audience_type", "customers", "contact_lists", "status",
+            "scheduled_at", "started_at", "finished_at",
+            "total_recipients", "skipped", "progress",
             "size", "created_by", "created_at", "updated_at",
         ]
         read_only_fields = [

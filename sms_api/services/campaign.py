@@ -374,6 +374,7 @@ def send_test(campaign, phone, user):
         message=message,
         created_by=user,
         campaign=campaign,
+        sender_type=campaign.sender_type,
         metadata={"campaign_id": campaign.pk, "test": True},
     )
 
@@ -416,6 +417,7 @@ def _dispatch_batch(campaign_id, now):
                 status=SmsStatus.PENDING,
                 recipient=recipient.phone,
                 message=_render_recipient(campaign.message, recipient),
+                sender_type=campaign.sender_type,
                 provider=settings.SMS_PROVIDER,
                 related_user=recipient.user,
                 created_by=campaign.created_by,
