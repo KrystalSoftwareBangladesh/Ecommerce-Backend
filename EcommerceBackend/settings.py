@@ -527,4 +527,10 @@ SONGBIRD_SMS_SECRET_KEY = getattr(
 SONGBIRD_SMS_CALLER_ID = getattr(
     env, "SONGBIRD_SMS_CALLER_ID_SETTINGS", ""
 )
+# Sender value for non-masked messages (issue #755): any phone number. The
+# gateway refuses an empty value, and sends a value it has not registered
+# as a mask from its own number.
+SONGBIRD_SMS_NON_MASKED_CALLER_ID = getattr(
+    env, "SONGBIRD_SMS_NON_MASKED_CALLER_ID_SETTINGS", ""
+)
 SMS_TIMEOUT = 15  # seconds
