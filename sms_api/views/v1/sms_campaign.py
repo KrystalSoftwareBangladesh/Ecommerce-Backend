@@ -55,6 +55,9 @@ class SmsCampaignViewSet(
     filterset_fields = ["status", "audience_type"]
     search_fields = ["name"]
     ordering_fields = ["created_at", "scheduled_at", "started_at"]
+    # Newest first. Explicit, because the progress counts in the queryset
+    # make it a grouped query, which ignores `Meta.ordering`.
+    ordering = ["-created_at", "-id"]
 
     def get_queryset(self):
         return campaign_service.with_progress(
