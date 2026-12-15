@@ -7,6 +7,7 @@ from django.db.models.functions import Lower, NullIf
 from customer_api.models import CustomerAddress, CustomerProfile
 from customer_api.phone_query import (
     annotate_user_phone,
+    valid_email_q,
     valid_phone_q,
 )
 from customer_api.services.customer_overview import NOT_ORDERED
@@ -47,6 +48,20 @@ class CustomerFilter(django_filters.FilterSet):
             "false: none. Billing, inactive and deleted addresses do not "
             "count."),
     )
+    repeat_customer = django_filters.BooleanFilter(
+        method="filter_repeat_customer",
+        help_text=(
+            "true: active customers with two or more orders that are not "
+            "cancelled or returned (the overview's repeat customers); "
+            "false: the others."),
+    )
+    reachable = django_filters.BooleanFilter(
+        method="filter_reachable",
+        help_text=(
+            "true: active customers with a valid User.phone or a valid "
+            "email (the overview's reachable contacts); false: the "
+            "others."),
+    )
     phone_valid = django_filters.BooleanFilter(
         method="filter_phone_valid",
         help_text=(
@@ -61,6 +76,7 @@ class CustomerFilter(django_filters.FilterSet):
             "customer_type", "is_active", "sms_marketing_opt_out",
             "duplicate_phone", "duplicate_email", "has_phone", "has_email",
             "phone_valid", "has_ordered", "has_shipping_address",
+            "repeat_customer", "reachable",
         ]
 
     def filter_has_phone(self, queryset, name, value):
@@ -95,6 +111,35 @@ class CustomerFilter(django_filters.FilterSet):
             # Active profiles only, like the overview's ordering customers.
             return queryset.filter(ordered, is_active=True)
         return queryset.exclude(ordered)
+
+    def filter_repeat_customer(self, queryset, name, value):
+        if value is None:
+            return queryset
+        repeat_ids = (
+            Sale.objects
+            .filter(is_active=True)
+            .exclude(status__in=NOT_ORDERED)
+            .order_by()
+            .values("customer")
+            .annotate(orders=Count("id"))
+            .filter(orders__gte=2)
+            .values("customer")
+        )
+        if value:
+            return queryset.filter(pk__in=repeat_ids, is_active=True)
+        return queryset.exclude(pk__in=repeat_ids)
+
+    def filter_reachable(self, queryset, name, value):
+        if value is None:
+            return queryset
+        reachable_ids = (
+            annotate_user_phone(CustomerProfile.objects.all())
+            .filter(valid_phone_q() | valid_email_q())
+            .values("pk")
+        )
+        if value:
+            return queryset.filter(pk__in=reachable_ids, is_active=True)
+        return queryset.exclude(pk__in=reachable_ids)
 
     def filter_has_shipping_address(self, queryset, name, value):
         if value is None:
