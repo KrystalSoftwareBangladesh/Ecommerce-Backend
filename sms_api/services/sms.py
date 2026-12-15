@@ -14,7 +14,7 @@ from EcommerceBackend.core.phone import (
     normalize_phone,
 )
 
-from sms_api.constants import SmsStatus
+from sms_api.constants import SenderType, SmsStatus
 from sms_api.models import SmsLog
 from sms_api.providers import SmsDeliveryError, get_provider
 
@@ -45,6 +45,7 @@ class SmsService:
         metadata=None,
         redacted_message=None,
         campaign=None,
+        sender_type=SenderType.MASKED,
     ):
         """
         Create an SmsLog and send it through Celery after commit.
@@ -66,6 +67,7 @@ class SmsService:
             status=SmsStatus.PENDING,
             recipient=phone,
             message=message,
+            sender_type=sender_type,
             provider=settings.SMS_PROVIDER,
             related_user=related_user,
             created_by=created_by,
@@ -91,6 +93,7 @@ class SmsService:
             result = provider.send(
                 to=sms_log.recipient,
                 message=sms_log.message,
+                sender_type=sms_log.sender_type,
             )
         except SmsDeliveryError as exc:
             if exc.response:

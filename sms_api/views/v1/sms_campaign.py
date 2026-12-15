@@ -16,7 +16,6 @@ from rest_framework.response import Response
 
 from EcommerceBackend.core.permission import ModelPermissionAccess
 
-from sms_api.constants import CampaignStatus
 from sms_api.models import SmsCampaign
 from sms_api.serializers import (
     SmsCampaignPreviewSerializer,
@@ -38,9 +37,9 @@ class SmsCampaignViewSet(
 ):
     """
     Bulk promotional SMS campaigns (issue #706). Standard model permissions
-    for create, read and edit (a draft only); `send_sms_campaign` for
-    `send`, `cancel` and `test-send`. There is no delete: a campaign is
-    cancelled and stays as a record.
+    for create, read and edit (a draft or scheduled one);
+    `send_sms_campaign` for `send`, `cancel` and `test-send`. There is no
+    delete: a campaign is cancelled and stays as a record.
     """
 
     permission_classes = [ModelPermissionAccess]
@@ -56,6 +55,9 @@ class SmsCampaignViewSet(
     filterset_fields = ["status", "audience_type"]
     search_fields = ["name"]
     ordering_fields = ["created_at", "scheduled_at", "started_at"]
+    # Newest first. Explicit, because the progress counts in the queryset
+    # make it a grouped query, which ignores `Meta.ordering`.
+    ordering = ["-created_at", "-id"]
 
     def get_queryset(self):
         return campaign_service.with_progress(
@@ -68,12 +70,14 @@ class SmsCampaignViewSet(
 
     def perform_update(self, serializer):
         # Lock the row and re-check, so an edit that raced with a send
-        # cannot write its stale draft state over a started campaign.
+        # (or with the dispatcher starting a scheduled campaign) cannot
+        # write its stale state over a started campaign.
         with transaction.atomic():
             locked = SmsCampaign.objects.select_for_update().get(
                 pk=serializer.instance.pk)
-            if locked.status != CampaignStatus.DRAFT:
-                raise ValidationError("Only a draft campaign can be edited.")
+            if locked.status not in campaign_service.EDITABLE_STATUSES:
+                raise ValidationError(
+                    "Only a draft or scheduled campaign can be edited.")
             serializer.save(updated_by=self.request.user)
 
     def _data(self, pk):
@@ -99,8 +103,10 @@ class SmsCampaignViewSet(
         responses={200: SmsCampaignSerializer},
         description=(
             "Send a draft campaign now, or schedule it with "
-            "`scheduled_at`. The audience is fixed at that moment (when "
-            "it starts, for a scheduled one) and is sent batch by batch. "
+            "`scheduled_at`. A scheduled campaign can be given a new "
+            "`scheduled_at` or sent now. The audience is fixed at that "
+            "moment (when it starts, for a scheduled one) and is sent "
+            "batch by batch. "
             "The response adds `warnings`. Requires "
             "`sms_api.send_sms_campaign`."
         ),

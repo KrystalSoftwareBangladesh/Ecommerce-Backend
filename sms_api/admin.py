@@ -99,10 +99,11 @@ class SmsCampaignAdmin(admin.ModelAdmin):
     """Read-only: campaigns are run through the API (send, cancel)."""
 
     list_display = (
-        "id", "name", "status", "audience_type", "total_recipients",
+        "id", "name", "status", "sender_type", "audience_type",
+        "total_recipients",
         "scheduled_at", "started_at", "finished_at",
     )
-    list_filter = ("status", "audience_type")
+    list_filter = ("status", "sender_type", "audience_type")
     search_fields = ("name",)
     readonly_fields = [
         field.name for field in SmsCampaign._meta.fields

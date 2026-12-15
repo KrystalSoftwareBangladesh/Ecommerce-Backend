@@ -7,6 +7,13 @@ the keys never appear in a URL. The documented answer is
 `{"Status": "<code>", "Text": "<text>", "Message_ID": "<id>"}`; `"0"` is
 accepted. `101` (internal error) and `137` (TPS limit) are worth
 retrying; every other code is a configuration or request problem.
+
+`callerID` is the sender shown on the handset and the gateway refuses a
+message without one (`-61 Invalid parameter`). A masked message sends the
+registered mask (`SONGBIRD_SMS_CALLER_ID`); a non-masked message sends
+`SONGBIRD_SMS_NON_MASKED_CALLER_ID`, a number the gateway has not
+registered as a mask, so it delivers it from its own number (issues #753,
+#755).
 """
 from django.conf import settings
 
@@ -14,6 +21,7 @@ import requests
 
 from EcommerceBackend.core.phone import normalize_phone
 
+from sms_api.constants import SenderType
 from sms_api.providers.base import (
     SmsDeliveryError,
     SmsProvider,
@@ -41,6 +49,8 @@ class SongbirdSmsProvider(SmsProvider):
         self.api_key = settings.SONGBIRD_SMS_API_KEY
         self.secret_key = settings.SONGBIRD_SMS_SECRET_KEY
         self.caller_id = settings.SONGBIRD_SMS_CALLER_ID
+        self.non_masked_caller_id = (
+            settings.SONGBIRD_SMS_NON_MASKED_CALLER_ID)
         self.timeout = settings.SMS_TIMEOUT
 
     @staticmethod
@@ -109,17 +119,24 @@ class SongbirdSmsProvider(SmsProvider):
             return f"{text} ({description})" if text else description
         return text
 
-    def send(self, *, to, message):
-        self._require(
-            SONGBIRD_SMS_BASE_URL_SETTINGS=self.base_url,
-            SONGBIRD_SMS_API_KEY_SETTINGS=self.api_key,
-            SONGBIRD_SMS_SECRET_KEY_SETTINGS=self.secret_key,
-            SONGBIRD_SMS_CALLER_ID_SETTINGS=self.caller_id,
-        )
+    def send(self, *, to, message, sender_type=SenderType.MASKED):
+        required = {
+            "SONGBIRD_SMS_BASE_URL_SETTINGS": self.base_url,
+            "SONGBIRD_SMS_API_KEY_SETTINGS": self.api_key,
+            "SONGBIRD_SMS_SECRET_KEY_SETTINGS": self.secret_key,
+        }
+        # Each mode needs only its own sender value.
+        if sender_type == SenderType.NON_MASKED:
+            caller_id = self.non_masked_caller_id
+            required["SONGBIRD_SMS_NON_MASKED_CALLER_ID_SETTINGS"] = caller_id
+        else:
+            caller_id = self.caller_id
+            required["SONGBIRD_SMS_CALLER_ID_SETTINGS"] = caller_id
+        self._require(**required)
         data = self._post("sendtext", {
             "apikey": self.api_key,
             "secretkey": self.secret_key,
-            "callerID": self.caller_id,
+            "callerID": caller_id,
             "toUser": to_songbird_number(to),
             "messageContent": message,
         })

@@ -6,7 +6,7 @@ from EcommerceBackend.core.serializers.fields import PhoneField
 
 from customer_api.models import CustomerProfile
 
-from sms_api.constants import AudienceType, CampaignStatus
+from sms_api.constants import AudienceType
 from sms_api.models import SmsCampaign, SmsContactList, SmsTemplate
 from sms_api.services import campaign as campaign_service
 from sms_api.services import templates
@@ -35,10 +35,10 @@ class SmsCampaignSerializer(serializers.ModelSerializer):
     class Meta:
         model = SmsCampaign
         fields = [
-            "id", "name", "template", "message", "audience_type",
-            "customers", "contact_lists", "status", "scheduled_at",
-            "started_at", "finished_at", "total_recipients", "skipped",
-            "progress",
+            "id", "name", "template", "message", "sender_type",
+            "audience_type", "customers", "contact_lists", "status",
+            "scheduled_at", "started_at", "finished_at",
+            "total_recipients", "skipped", "progress",
             "size", "created_by", "created_at", "updated_at",
         ]
         read_only_fields = [
@@ -75,9 +75,10 @@ class SmsCampaignSerializer(serializers.ModelSerializer):
 
     def validate(self, attrs):
         instance = self.instance
-        if instance is not None and instance.status != CampaignStatus.DRAFT:
+        if instance is not None \
+                and instance.status not in campaign_service.EDITABLE_STATUSES:
             raise serializers.ValidationError(
-                "Only a draft campaign can be edited.")
+                "Only a draft or scheduled campaign can be edited.")
         template = attrs.get("template")
         if "message" not in attrs:
             if template is not None:

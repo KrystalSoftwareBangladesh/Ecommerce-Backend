@@ -33,6 +33,7 @@ SONGBIRD = dict(
     SONGBIRD_SMS_API_KEY="test-api-key",
     SONGBIRD_SMS_SECRET_KEY="test-secret-key",
     SONGBIRD_SMS_CALLER_ID="TestSender",
+    SONGBIRD_SMS_NON_MASKED_CALLER_ID="01700000000",
 )
 
 
@@ -84,6 +85,50 @@ class SongbirdProviderTest(TestCase):
         self.assertEqual(body["toUser"], "8801521000000")
         self.assertEqual(body["callerID"], "TestSender")
         self.assertEqual(body["messageContent"], "hi")
+
+    def test_non_masked_send_uses_the_non_masked_caller_id(self):
+        with mock.patch(POST, return_value=_response({
+            "Status": "0", "Text": "ACCEPTD", "Message_ID": "9",
+        })) as post:
+            result = self.provider.send(
+                to="01521000000", message="hi", sender_type="NON_MASKED")
+        self.assertTrue(result.accepted)
+        body = post.call_args.kwargs["json"]
+        self.assertEqual(body["callerID"], "01700000000")
+        self.assertEqual(body["toUser"], "8801521000000")
+        self.assertEqual(body["messageContent"], "hi")
+
+    @override_settings(SONGBIRD_SMS_CALLER_ID="")
+    def test_masked_sending_needs_the_masked_sender_id_only(self):
+        provider = SongbirdSmsProvider()  # re-read the settings
+        with mock.patch(POST, return_value=_response({
+            "Status": "0", "Text": "ACCEPTD", "Message_ID": "9",
+        })) as post:
+            result = provider.send(
+                to="01521000000", message="hi", sender_type="NON_MASKED")
+            self.assertTrue(result.accepted)
+            with self.assertRaises(SmsDeliveryError) as ctx:
+                provider.send(to="01521000000", message="hi")
+        self.assertIn(
+            "SONGBIRD_SMS_CALLER_ID_SETTINGS", str(ctx.exception))
+        self.assertEqual(post.call_count, 1)
+
+    @override_settings(SONGBIRD_SMS_NON_MASKED_CALLER_ID="")
+    def test_non_masked_sending_needs_the_non_masked_sender_only(self):
+        provider = SongbirdSmsProvider()
+        with mock.patch(POST, return_value=_response({
+            "Status": "0", "Text": "ACCEPTD", "Message_ID": "9",
+        })) as post:
+            self.assertTrue(
+                provider.send(to="01521000000", message="hi").accepted)
+            with self.assertRaises(SmsDeliveryError) as ctx:
+                provider.send(
+                    to="01521000000", message="hi",
+                    sender_type="NON_MASKED")
+        self.assertIn(
+            "SONGBIRD_SMS_NON_MASKED_CALLER_ID_SETTINGS",
+            str(ctx.exception))
+        self.assertEqual(post.call_count, 1)
 
     def test_refused_send_is_not_retryable(self):
         with mock.patch(POST, return_value=_response({
@@ -280,6 +325,37 @@ class SmsLogAPITest(TestCase):
         self.assertEqual(log.created_by, self.staff)
         self.assertTrue(log.message)
         delay.assert_called_once_with(log.id)
+
+    def test_send_test_defaults_to_masked_and_can_be_non_masked(self):
+        self._grant("send_test_sms")
+        with mock.patch(DELAY), \
+                self.captureOnCommitCallbacks(execute=True):
+            masked = self.client.post(
+                f"{self.url}send-test/", {"phone": "01521000000"},
+                format="json")
+            plain = self.client.post(
+                f"{self.url}send-test/",
+                {"phone": "01521000000", "sender_type": "NON_MASKED"},
+                format="json")
+            bad = self.client.post(
+                f"{self.url}send-test/",
+                {"phone": "01521000000", "sender_type": "OTHER"},
+                format="json")
+        self.assertEqual(masked.data["sender_type"], "MASKED")
+        self.assertEqual(plain.data["sender_type"], "NON_MASKED")
+        self.assertEqual(bad.status_code, status.HTTP_400_BAD_REQUEST)
+
+    @override_settings(**SONGBIRD)
+    def test_the_send_task_passes_the_sender_type_to_the_provider(self):
+        log = _log(provider="songbird", sender_type="NON_MASKED")
+        with mock.patch(POST, return_value=_response({
+            "Status": "0", "Text": "ACCEPTD", "Message_ID": "5",
+        })) as post:
+            send_sms_task(log.id)
+        self.assertEqual(
+            post.call_args.kwargs["json"]["callerID"], "01700000000")
+        log.refresh_from_db()
+        self.assertEqual(log.status, SmsStatus.SENT)
 
     def test_send_test_refuses_an_invalid_phone(self):
         self._grant("send_test_sms")
@@ -1199,6 +1275,29 @@ class SmsCampaignServiceTest(TestCase):
                 svc.cancel_campaign(campaign.pk, self.staff).pk,
                 self.staff)                              # already cancelled
 
+    def test_a_scheduled_campaign_can_be_rescheduled_or_sent_now(self):
+        from rest_framework.exceptions import ValidationError
+        from sms_api.constants import CampaignStatus
+        from sms_api.services import campaign as svc
+        make_customer(1, "+8801711000001")
+        t0 = timezone.now()
+        campaign = self.campaign()
+        svc.start_campaign(
+            campaign.pk, self.staff, scheduled_at=t0 + timedelta(hours=1),
+            now=t0)
+        later = t0 + timedelta(hours=3)
+        again, _ = svc.start_campaign(
+            campaign.pk, self.staff, scheduled_at=later, now=t0)
+        self.assertEqual(again.status, CampaignStatus.SCHEDULED)
+        self.assertEqual(again.scheduled_at, later)
+        self.assertEqual(SmsLog.objects.count(), 0)
+        sent, _ = svc.start_campaign(campaign.pk, self.staff, now=t0)
+        self.assertEqual(sent.status, CampaignStatus.SENDING)
+        self.assertIsNone(sent.scheduled_at)
+        with self.assertRaises(ValidationError):   # started: locked
+            svc.start_campaign(
+                campaign.pk, self.staff, scheduled_at=later, now=t0)
+
     def test_scheduled_campaign_starts_when_due_with_a_fresh_audience(self):
         from sms_api.constants import CampaignStatus
         from sms_api.services import campaign as svc
@@ -1250,6 +1349,28 @@ class SmsCampaignServiceTest(TestCase):
         self.assertTrue(log.message.startswith("Hi Sam from "))
         self.assertEqual(log.metadata["test"], True)
         self.delay.assert_called_once_with(log.pk)
+
+    def test_sender_type_defaults_to_masked_and_reaches_every_message(self):
+        from sms_api.services import campaign as svc
+        for n in range(1, 4):
+            make_customer(n, f"+880171100000{n}")
+        default = self.campaign()
+        self.assertEqual(default.sender_type, "MASKED")
+        plain = self.campaign(sender_type="NON_MASKED")
+        svc.start_campaign(plain.pk, self.staff)
+        with self.captureOnCommitCallbacks(execute=True):
+            svc.run_campaign_dispatch(now=timezone.now())
+        kinds = set(SmsLog.objects.filter(campaign=plain)
+                    .values_list("sender_type", flat=True))
+        self.assertEqual(kinds, {"NON_MASKED"})
+        self.assertTrue(SmsLog.objects.filter(campaign=plain).exists())
+
+    def test_test_send_follows_the_campaign_sender_type(self):
+        from sms_api.services import campaign as svc
+        campaign = self.campaign(sender_type="NON_MASKED")
+        with self.captureOnCommitCallbacks(execute=True):
+            log = svc.send_test(campaign, "+8801521205142", self.staff)
+        self.assertEqual(log.sender_type, "NON_MASKED")
 
     def test_the_recovery_job_leaves_waiting_campaigns_alone(self):
         from sms_api.services import campaign as svc
@@ -1315,6 +1436,72 @@ class SmsCampaignApiTest(TestCase):
             self.client.get(f"{self.URL}{pk}/").data["message"],
             "Eid Mubarak {first_name}")
         self.assertEqual(resp.data["created_by"], self.staff.id)
+
+    def test_the_list_is_newest_first_unless_asked_otherwise(self):
+        ids = [self._create(name=f"Campaign {n}").data["id"]
+               for n in range(3)]
+        listed = [row["id"] for row in
+                  self.client.get(self.URL).data["results"]]
+        self.assertEqual(listed, ids[::-1])
+        asc = [row["id"] for row in self.client.get(
+            self.URL, {"ordering": "created_at"}).data["results"]]
+        self.assertEqual(asc, ids)
+
+    def test_sender_type_default_choice_and_draft_only_edit(self):
+        from sms_api.models import SmsCampaign
+        self.assertEqual(self._create().data["sender_type"], "MASKED")
+        self.assertEqual(
+            self._create(sender_type="OTHER").status_code, 400)
+        pk = self._create(sender_type="NON_MASKED").data["id"]
+        self.assertEqual(
+            self.client.get(f"{self.URL}{pk}/").data["sender_type"],
+            "NON_MASKED")
+        edit = self.client.patch(
+            f"{self.URL}{pk}/", {"sender_type": "MASKED"}, format="json")
+        self.assertEqual(edit.data["sender_type"], "MASKED")
+        SmsCampaign.objects.filter(pk=pk).update(status="SENDING")
+        locked = self.client.patch(
+            f"{self.URL}{pk}/", {"sender_type": "NON_MASKED"},
+            format="json")
+        self.assertEqual(locked.status_code, 400)
+        self.assertEqual(
+            SmsCampaign.objects.get(pk=pk).sender_type, "MASKED")
+
+    def test_a_scheduled_campaign_can_be_edited_until_it_starts(self):
+        from sms_api.models import SmsCampaign
+        make_customer(1, "+8801711000001")
+        pk = self._create().data["id"]
+        when = (timezone.now() + timedelta(hours=2)).isoformat()
+        sent = self.client.post(
+            f"{self.URL}{pk}/send/", {"scheduled_at": when}, format="json")
+        self.assertEqual(sent.data["status"], "SCHEDULED")
+        edit = self.client.patch(
+            f"{self.URL}{pk}/",
+            {"message": "New text", "sender_type": "NON_MASKED"},
+            format="json")
+        self.assertEqual(edit.status_code, 200, edit.data)
+        self.assertEqual(edit.data["status"], "SCHEDULED")
+        self.assertEqual(edit.data["message"], "New text")
+        self.assertEqual(edit.data["sender_type"], "NON_MASKED")
+        self.assertIsNotNone(edit.data["scheduled_at"])
+        # A new time through the send action.
+        later = (timezone.now() + timedelta(hours=5)).isoformat()
+        moved = self.client.post(
+            f"{self.URL}{pk}/send/", {"scheduled_at": later},
+            format="json")
+        self.assertEqual(moved.status_code, 200, moved.data)
+        self.assertEqual(moved.data["status"], "SCHEDULED")
+        # Once it has started it is locked again.
+        SmsCampaign.objects.filter(pk=pk).update(status="SENDING")
+        for status_value in ("SENDING", "COMPLETED", "CANCELLED"):
+            SmsCampaign.objects.filter(pk=pk).update(status=status_value)
+            locked = self.client.patch(
+                f"{self.URL}{pk}/", {"message": "Late"}, format="json")
+            self.assertEqual(locked.status_code, 400)
+            resend = self.client.post(
+                f"{self.URL}{pk}/send/", {"scheduled_at": later},
+                format="json")
+            self.assertEqual(resend.status_code, 400)
 
     def test_validation(self):
         self.assertEqual(

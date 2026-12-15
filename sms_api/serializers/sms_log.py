@@ -3,6 +3,7 @@ from rest_framework import serializers
 
 from EcommerceBackend.core.serializers.fields import PhoneField
 
+from sms_api.constants import SenderType
 from sms_api.models import SmsLog
 from sms_api.services.sms import sms_sender_label
 
@@ -30,6 +31,7 @@ class SmsLogSerializer(serializers.ModelSerializer):
             "status_label",
             "recipient",
             "message",
+            "sender_type",
             "provider",
             "provider_message_id",
             "provider_status",
@@ -63,6 +65,12 @@ class SendTestSmsSerializer(serializers.Serializer):
         required=False,
         max_length=MAX_TEST_MESSAGE_LENGTH,
         help_text="Defaults to a short test message.",
+    )
+    sender_type = serializers.ChoiceField(
+        choices=SenderType.choices,
+        required=False,
+        default=SenderType.MASKED,
+        help_text="Masked (default) or non-masked.",
     )
 
     def validate_message(self, value):

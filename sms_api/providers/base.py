@@ -34,8 +34,11 @@ class SmsProvider:
 
     name = ""
 
-    def send(self, *, to, message):
-        """Send `message` to `to` (a normalised phone)."""
+    def send(self, *, to, message, sender_type="MASKED"):
+        """
+        Send `message` to `to` (a normalised phone). `sender_type` is
+        `MASKED` (with the sender ID) or `NON_MASKED` (without one).
+        """
         raise NotImplementedError
 
     def get_status(self, message_id):

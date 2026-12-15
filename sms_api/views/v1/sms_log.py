@@ -64,6 +64,7 @@ class SmsLogViewSet(
             recipient=serializer.validated_data["phone"],
             message=serializer.validated_data["message"],
             created_by=request.user,
+            sender_type=serializer.validated_data["sender_type"],
         )
         return Response(
             SmsLogSerializer(sms_log).data,

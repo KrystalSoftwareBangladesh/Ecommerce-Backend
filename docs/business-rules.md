@@ -584,6 +584,12 @@ replace `CustomerProfile.phone` and later serve as a login credential.
   (separators ignored, optional leading `+`, 7 to 15 digits): `true` keeps
   the valid ones, `false` the customers that have a phone which is not
   valid. A customer with no phone is in neither; use `has_phone` for them.
+- **Repeat and reachable customers (issue #750).**
+  `GET /api/v1/customers/?repeat_customer=true|false` and
+  `?reachable=true|false` back the overview cards: `true` returns the
+  active profiles the card counts (two or more qualifying orders; a valid
+  `User.phone` or a valid email), `false` the rest, so a filtered count
+  equals its card. Omitted means no filtering.
 - **Customers with a shipping address (issue #743).**
   `GET /api/v1/customers/?has_shipping_address=true|false` keeps the
   customers with (or without) at least one saved shipping address. Only
@@ -732,7 +738,33 @@ many customers, batch by batch (`sms_api.SmsCampaign`).
 
 - **Message:** copied from a template (or typed) when the campaign is
   created, so a later template edit never changes it. Same placeholders and
-  validation as [SMS templates](#sms-templates). Only a `DRAFT` can be edited.
+  validation as [SMS templates](#sms-templates). A `DRAFT` or `SCHEDULED`
+  campaign can be edited (see "Editing before it starts" below).
+- **Sender (masked or non-masked, issue #753):** `sender_type` is `MASKED`
+  (default) or `NON_MASKED`. A masked message goes out with the configured
+  sender ID (`SONGBIRD_SMS_CALLER_ID_SETTINGS`, the operator-approved mask);
+  a non-masked one sends `SONGBIRD_SMS_NON_MASKED_CALLER_ID_SETTINGS`, a
+  phone number the gateway has not registered as a mask, so it delivers it
+  from its own number (issue #755). The gateway refuses a message without a
+  sender value (`-61 Invalid parameter`), so omitting it is not an option. Chosen when the campaign is created and
+  editable until it starts (draft or scheduled). It is copied onto every `SmsLog` the campaign creates
+  (`SmsLog.sender_type`), so a retry goes out the same way and the history
+  shows how each SMS was sent; the campaign test send follows it too. The
+  sender setting for a mode is required only when sending in that mode. Welcome, phone verification
+  and the staff test send stay masked unless the test send passes
+  `sender_type`. The mode is not a permission of its own: choosing it needs
+  the campaign's add/change permission, sending needs `send_sms_campaign`.
+  The gateway bills non-masked messages at its separate non-masking rate.
+- **Editing before it starts (issue #757):** a `DRAFT` or `SCHEDULED`
+  campaign can be edited (name, template, message, sender, audience,
+  lists) because nothing has been snapshotted or sent yet; a scheduled
+  campaign stays scheduled at its time. Its time can be changed, or it can
+  be sent now, through the send action (`scheduled_at` or none). Once it is
+  `SENDING`, `COMPLETED` or `CANCELLED` it is locked. The edit and the
+  start both lock the campaign row and re-check the status, so an edit
+  cannot overlap the dispatcher starting it (it skips a locked row until
+  the next tick). Retrying the failed messages of a finished campaign is
+  not supported.
 - **Audience:** all customers, or customers chosen by hand
   (`audience_type`, `customers`). Eligible means an active customer with a
   valid phone (`User.phone`, else the profile phone) who has not opted out
