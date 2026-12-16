@@ -303,6 +303,7 @@ Ecommerce-Backend/
 │   ├── filters.py                     # SmsLogFilter (multi-status filter)
 │   ├── providers/                     # get_provider(); base.py, console.py,
 │   │                                 # songbird.py (Songbird Telecom adapter)
+│   ├── services/summary.py           # headline counts for the admin cards (issue #764)
 │   ├── services/sms.py                # SmsService.queue/send, check_delivery,
 │   │                                 # stale-log recovery, redaction
 │   ├── services/phone_verification.py # request_code, confirm_code,
