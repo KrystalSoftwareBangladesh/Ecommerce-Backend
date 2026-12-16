@@ -18,6 +18,8 @@ from .sms_campaign import (
 )
 from .sms_summary import (
     SmsCampaignSummarySerializer,
+    SmsContactListSummarySerializer,
+    SmsDoNotMessageSummarySerializer,
     SmsMessageSummarySerializer,
 )
 from .sms_template import (
@@ -29,6 +31,8 @@ from .sms_template import (
 
 __all__ = [
     "SmsCampaignSummarySerializer",
+    "SmsContactListSummarySerializer",
+    "SmsDoNotMessageSummarySerializer",
     "SmsMessageSummarySerializer",
     "PhoneVerificationSerializer",
     "SendTestSmsSerializer",
