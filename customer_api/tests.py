@@ -2234,3 +2234,83 @@ class CustomerVerificationAPITestCase(TestCase):
         self.assertEqual(
             self.client.get(self.url).status_code,
             status.HTTP_401_UNAUTHORIZED)
+
+
+class CustomerVerifiedFilterTestCase(TestCase):
+    """GET /api/v1/customers/?phone_verified=&email_verified="""
+
+    def setUp(self):
+        from email_api.models import EmailVerification
+        from sms_api.models import PhoneVerification
+
+        self.client = APIClient()
+        staff = User.objects.create_user(
+            username="vf-staff", email="vf-staff@example.com",
+            password="pass12345",
+        )
+        staff.user_permissions.add(*Permission.objects.filter(
+            codename="view_customerprofile",
+            content_type__app_label="customer_api",
+        ))
+        self.client.force_authenticate(staff)
+        soon = timezone.now() + timedelta(days=1)
+
+        def make(name, phone, email, email_ok, phone_ok):
+            user = User.objects.create_user(
+                username=name, email=email, password="pass12345",
+                phone=phone,
+            )
+            profile = CustomerProfile.objects.create(
+                user=user, customer_type="WEBSITE")
+            if email_ok:
+                EmailVerification.objects.create(
+                    user=user, token_hash=name.ljust(64, "e"),
+                    expires_at=soon, verified_at=timezone.now())
+            if phone_ok:
+                PhoneVerification.objects.create(
+                    user=user, phone=phone, code_hash="c" * 64,
+                    expires_at=soon, verified_at=timezone.now())
+            return profile.id
+
+        self.both = make("vf-both", "+8801711000001", "b@example.com",
+                         True, True)
+        self.email_only = make("vf-email", "+8801711000002",
+                               "e@example.com", True, False)
+        self.phone_only = make("vf-phone", "+8801711000003",
+                               "p@example.com", False, True)
+        self.none = make("vf-none", "+8801711000004", "n@example.com",
+                         False, False)
+        self.no_contact = make("vf-empty", None, "x@example.com", True,
+                               False)
+        User.objects.filter(username="vf-empty").update(email="")
+
+    def ids(self, query):
+        resp = self.client.get(f"/api/v1/customers/?{query}")
+        self.assertEqual(resp.status_code, status.HTTP_200_OK)
+        data = resp.json()
+        rows = data["results"] if isinstance(data, dict) else data
+        return {row["id"] for row in rows}
+
+    def test_phone_verified_true_and_false(self):
+        self.assertEqual(
+            self.ids("phone_verified=true"), {self.both, self.phone_only})
+        self.assertEqual(
+            self.ids("phone_verified=false"),
+            {self.email_only, self.none, self.no_contact})
+
+    def test_email_verified_true_and_false(self):
+        self.assertEqual(
+            self.ids("email_verified=true"), {self.both, self.email_only})
+        self.assertEqual(
+            self.ids("email_verified=false"),
+            {self.phone_only, self.none, self.no_contact})
+
+    def test_filters_combine(self):
+        self.assertEqual(
+            self.ids("phone_verified=true&email_verified=false"),
+            {self.phone_only})
+
+    def test_changed_phone_is_not_verified(self):
+        User.objects.filter(username="vf-both").update(
+            phone="+8801799999999")
+        self.assertNotIn(self.both, self.ids("phone_verified=true"))
