@@ -304,6 +304,44 @@ class SmsLogAPITest(TestCase):
         self.staff = User.objects.get(pk=self.staff.pk)
         self.client.force_authenticate(user=self.staff)
 
+    def _log(self, status_value):
+        return SmsLog.objects.create(
+            recipient="+8801521000000", message="m",
+            sms_type=SmsType.TEST, status=status_value)
+
+    def test_status_filter_takes_several_statuses(self):
+        self._grant("view_smslog")
+        sent = self._log(SmsStatus.SENT)
+        failed = self._log(SmsStatus.FAILED)
+        self._log(SmsStatus.PENDING)
+
+        response = self.client.get(
+            f"{self.url}?status={SmsStatus.SENT},{SmsStatus.FAILED}")
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(
+            {row["id"] for row in response.data["results"]},
+            {sent.id, failed.id})
+
+    def test_status_filter_still_takes_one_status(self):
+        self._grant("view_smslog")
+        failed = self._log(SmsStatus.FAILED)
+        self._log(SmsStatus.SENT)
+
+        response = self.client.get(f"{self.url}?status={SmsStatus.FAILED}")
+
+        self.assertEqual(
+            [row["id"] for row in response.data["results"]], [failed.id])
+
+    def test_status_filter_rejects_an_unknown_status(self):
+        self._grant("view_smslog")
+        self._log(SmsStatus.SENT)
+
+        for value in ("99", "3,99", "abc"):
+            response = self.client.get(f"{self.url}?status={value}")
+            self.assertEqual(
+                response.status_code, status.HTTP_400_BAD_REQUEST, value)
+
     def test_send_test_needs_its_permission(self):
         response = self.client.post(
             f"{self.url}send-test/", {"phone": "01521000000"},
