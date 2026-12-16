@@ -7,7 +7,7 @@ from django.utils import timezone
 
 from django_filters.rest_framework import DjangoFilterBackend
 
-from drf_spectacular.utils import extend_schema
+from drf_spectacular.utils import OpenApiParameter, extend_schema
 
 from rest_framework import filters, mixins, status, viewsets
 from rest_framework.decorators import action
@@ -21,10 +21,12 @@ from sms_api.serializers import (
     SmsCampaignPreviewSerializer,
     SmsCampaignSendSerializer,
     SmsCampaignSerializer,
+    SmsCampaignSummarySerializer,
     SmsCampaignTestSendSerializer,
     SmsLogSerializer,
 )
 from sms_api.services import campaign as campaign_service
+from sms_api.services import summary as summary_service
 
 
 @extend_schema(tags=["SMS"])
@@ -82,6 +84,30 @@ class SmsCampaignViewSet(
 
     def _data(self, pk):
         return self.get_serializer(self.get_queryset().get(pk=pk)).data
+
+    @extend_schema(
+        parameters=[
+            OpenApiParameter(
+                "period", str, enum=list(summary_service.PERIODS),
+                description=(
+                    "Window: `today` (since midnight in the campaign "
+                    "timezone), `7d` (default), `30d` or `all`."),
+            ),
+        ],
+        responses={200: SmsCampaignSummarySerializer},
+        description=(
+            "Campaigns by status, the next scheduled send and the messages "
+            "sent and failed by campaigns in the period, for the summary "
+            "cards. Requires `sms_api.view_smscampaign`."
+        ),
+    )
+    @action(detail=False, methods=["get"], url_path="summary",
+            filter_backends=[], pagination_class=None)
+    def summary(self, request):
+        period = summary_service.parse_period(
+            request.query_params.get("period"))
+        data = summary_service.campaign_summary(period)
+        return Response(SmsCampaignSummarySerializer(data).data)
 
     @extend_schema(
         responses={200: SmsCampaignPreviewSerializer},
