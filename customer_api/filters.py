@@ -11,6 +11,10 @@ from customer_api.phone_query import (
     valid_phone_q,
 )
 from customer_api.services.customer_overview import NOT_ORDERED
+from customer_api.services.customer_verification import (
+    email_verified_q,
+    phone_verified_q,
+)
 from sale_api.models import Sale
 
 
@@ -69,6 +73,18 @@ class CustomerFilter(django_filters.FilterSet):
             "customer has a phone that is not valid. A customer with no "
             "phone is in neither."),
     )
+    phone_verified = django_filters.BooleanFilter(
+        method="filter_phone_verified",
+        help_text=(
+            "true: the account's current phone is verified; false: not "
+            "verified (including no phone)."),
+    )
+    email_verified = django_filters.BooleanFilter(
+        method="filter_email_verified",
+        help_text=(
+            "true: the account has an email and a verified email record; "
+            "false: not verified (including no email)."),
+    )
 
     class Meta:
         model = CustomerProfile
@@ -77,6 +93,7 @@ class CustomerFilter(django_filters.FilterSet):
             "duplicate_phone", "duplicate_email", "has_phone", "has_email",
             "phone_valid", "has_ordered", "has_shipping_address",
             "repeat_customer", "reachable",
+            "phone_verified", "email_verified",
         ]
 
     def filter_has_phone(self, queryset, name, value):
@@ -153,6 +170,18 @@ class CustomerFilter(django_filters.FilterSet):
         )
         return queryset.filter(has_address) if value else queryset.exclude(
             has_address)
+
+    def filter_phone_verified(self, queryset, name, value):
+        if value is None:
+            return queryset
+        return queryset.filter(phone_verified_q()) if value else (
+            queryset.exclude(phone_verified_q()))
+
+    def filter_email_verified(self, queryset, name, value):
+        if value is None:
+            return queryset
+        return queryset.filter(email_verified_q()) if value else (
+            queryset.exclude(email_verified_q()))
 
     def filter_has_email(self, queryset, name, value):
         if value is None:

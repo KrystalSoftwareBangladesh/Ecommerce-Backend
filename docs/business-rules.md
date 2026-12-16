@@ -995,6 +995,12 @@ and `/api/v1/wishlist/` responses are unchanged.
   verified email record, the same rule as `email_verified` in the users
   API. No email or phone gives `false`. Requires
   `customer_api.view_customerprofile`.
+- The customers list takes `?phone_verified=true|false` and
+  `?email_verified=true|false` (issue #772), with exactly these rules
+  (one shared definition in `customer_verification.py`, run as `EXISTS`
+  subqueries so the list stays fast). `false` means not verified, so it
+  includes a customer with no phone or no email, as the endpoint does.
+  The list response is unchanged.
 
 The customer cannot read their own data through these endpoints.
 
