@@ -12,6 +12,9 @@ from PIL import Image, ImageOps
 import logging
 
 from product_api.models import ProductImage
+from product_api.services.product_image_variants import (
+    refresh_product_image_variants,
+)
 from product_api.utils import optimize_image_file
 
 
@@ -47,12 +50,19 @@ def read_image_dimensions(image_source):
         return image.size
 
 
-def set_product_image_resolution(product_image):
-    """Compute and persist width/height from the stored image file."""
+def set_product_image_resolution(product_image, build_variants=True):
+    """
+    Compute and persist width/height from the stored image file. Every
+    upload or replacement goes through here, so it also (re)creates the
+    small and medium copies unless `build_variants` is False (the bulk
+    resolution recalculation does not resize anything).
+    """
     width, height = read_image_dimensions(product_image.image)
     product_image.width = width
     product_image.height = height
     product_image.save(update_fields=['width', 'height'])
+    if build_variants:
+        refresh_product_image_variants(product_image)
     return product_image
 
 
@@ -114,7 +124,9 @@ def recalculate_product_image_resolution(product_images):
     for product_image in product_images.iterator(chunk_size=100):
         total += 1
         try:
-            set_product_image_resolution(product_image)
+            set_product_image_resolution(
+                product_image, build_variants=False
+            )
         except Exception:
             logger.exception(
                 'Failed to recalculate resolution for product '
@@ -192,6 +204,8 @@ def optimize_product_image(image_instance, updated_by=None):
                     'updated_at',
                 ]
             )
+            # The original changed: refresh its small and medium copies.
+            refresh_product_image_variants(image_instance)
 
             new_name = image_instance.image.name
 

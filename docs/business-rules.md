@@ -47,6 +47,29 @@ resolution-based reads never open the stored file.
   and left unchanged. Run counters live in the default cache and expire
   after seven days.
 
+### Image sizes (small and medium)
+
+To keep product grids light on phones, each `ProductImage` also has two
+optional derived files (issue #774), `image_small` (longest side 400 px)
+and `image_medium` (800 px), as WebP.
+
+- They are created whenever the file is written, in the same place the
+  dimensions are computed (upload, replacement, bulk upload, admin,
+  optimization). The bulk resolution recalculation does not resize.
+- A size is created only when the original is larger than it; otherwise
+  the field is empty and clients use `image`. The original is never
+  changed.
+- A failure to create them is logged and never fails the upload.
+  Replacing an image rebuilds them and deletes the old files after the
+  commit.
+- The product default image and the product image list/detail return
+  `image_small` and `image_medium` (absolute URLs or `null`) next to the
+  unchanged `image`.
+- Existing images are filled by `python manage.py
+  generate_product_image_variants` (`--dry-run`, `--limit N`, `--all` to
+  rebuild): additive and safe to re-run; it skips images that already
+  have a copy or are no larger than 400 px.
+
 ### Category slugs
 
 A category is looked up by its slug on its own (detail, update, delete,

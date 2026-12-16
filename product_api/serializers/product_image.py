@@ -21,6 +21,8 @@ class ProductDefaultImageSerializer(serializers.Serializer):
     """Lightweight serializer for a product's default image."""
     id = serializers.IntegerField(read_only=True)
     image = AbsoluteImageField(read_only=True)
+    image_small = AbsoluteImageField(read_only=True)
+    image_medium = AbsoluteImageField(read_only=True)
     alt_text = serializers.CharField(read_only=True)
     display_order = serializers.IntegerField(read_only=True)
     is_default = serializers.BooleanField(read_only=True)
@@ -35,6 +37,8 @@ class ProductDefaultImageSerializer(serializers.Serializer):
 class ProductImageListSerializer(serializers.ModelSerializer):
     """Serializer for listing product images."""
     image = AbsoluteImageField(read_only=True)
+    image_small = AbsoluteImageField(read_only=True)
+    image_medium = AbsoluteImageField(read_only=True)
     product = ProductImageProductSummarySerializer(read_only=True)
 
     class Meta:
@@ -43,6 +47,8 @@ class ProductImageListSerializer(serializers.ModelSerializer):
             'id',
             'product',
             'image',
+            'image_small',
+            'image_medium',
             'alt_text',
             'display_order',
             'is_default',
@@ -57,6 +63,8 @@ class ProductImageDetailSerializer(serializers.ModelSerializer):
     """Serializer for full product image details."""
     product = serializers.StringRelatedField(read_only=True)
     image = AbsoluteImageField(read_only=True)
+    image_small = AbsoluteImageField(read_only=True)
+    image_medium = AbsoluteImageField(read_only=True)
     created_by = serializers.StringRelatedField(read_only=True)
     updated_by = serializers.StringRelatedField(read_only=True)
 
@@ -66,6 +74,8 @@ class ProductImageDetailSerializer(serializers.ModelSerializer):
             'id',
             'product',
             'image',
+            'image_small',
+            'image_medium',
             'alt_text',
             'display_order',
             'is_default',
