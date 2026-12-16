@@ -1,8 +1,45 @@
 # customer_api/services/customer_verification.py
-from django.db.models import Exists, OuterRef
+from django.db.models import Exists, OuterRef, Q
 from rest_framework.exceptions import NotFound
 
 from customer_api.models import CustomerProfile
+
+
+def verified_email_exists():
+    """`Exists` over a verified email record of the profile's user."""
+    from email_api.models import EmailVerification
+
+    return Exists(
+        EmailVerification.objects.filter(
+            user_id=OuterRef("user_id"),
+            verified_at__isnull=False,
+        )
+    )
+
+
+def verified_phone_exists():
+    """`Exists` over a verified record for the user's *current* phone."""
+    from sms_api.models import PhoneVerification
+
+    return Exists(
+        PhoneVerification.objects.filter(
+            user_id=OuterRef("user_id"),
+            phone=OuterRef("user__phone"),
+            verified_at__isnull=False,
+        )
+    )
+
+
+def email_verified_q():
+    """Profiles whose account has an email and a verified email record."""
+    return Q(verified_email_exists()) & ~Q(user__email__isnull=True) & ~Q(
+        user__email="")
+
+
+def phone_verified_q():
+    """Profiles whose account has a phone with a verified record."""
+    return Q(verified_phone_exists()) & ~Q(user__phone__isnull=True) & ~Q(
+        user__phone="")
 
 
 def get_customer_verification(customer_id):
@@ -14,28 +51,13 @@ def get_customer_verification(customer_id):
     the account has an email and a verified email record (the users API's
     `email_verified`). Raises `NotFound` for an unknown customer.
     """
-    # Imported here: both apps import from customer_api at load time.
-    from email_api.models import EmailVerification
-    from sms_api.models import PhoneVerification
-
     if not str(customer_id).isdigit():
         raise NotFound("Customer not found.")
     row = (
         CustomerProfile.objects.filter(pk=customer_id)
         .annotate(
-            has_verified_email=Exists(
-                EmailVerification.objects.filter(
-                    user_id=OuterRef("user_id"),
-                    verified_at__isnull=False,
-                )
-            ),
-            has_verified_phone=Exists(
-                PhoneVerification.objects.filter(
-                    user_id=OuterRef("user_id"),
-                    phone=OuterRef("user__phone"),
-                    verified_at__isnull=False,
-                )
-            ),
+            has_verified_email=verified_email_exists(),
+            has_verified_phone=verified_phone_exists(),
         )
         .values(
             "id", "user__email", "user__phone",
