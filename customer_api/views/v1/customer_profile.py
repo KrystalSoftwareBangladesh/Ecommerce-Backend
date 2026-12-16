@@ -23,6 +23,7 @@ from customer_api.services import (
     get_customer_cart,
     get_customer_overview,
     get_customer_summary,
+    get_customer_verification,
     list_customer_wishlist,
 )
 from customer_api.serializers import (
@@ -35,6 +36,7 @@ from customer_api.serializers import (
     CustomerSignupReportSerializer,
     CustomerSummarySerializer,
     CustomerOverviewSerializer,
+    CustomerVerificationSerializer,
     CustomerCartSerializer,
     CustomerWishlistItemSerializer,
     CustomerAddressListSerializer,
@@ -361,6 +363,32 @@ class CustomerViewSet(viewsets.ModelViewSet):
             get_customer_summary(customer)
         )
         return Response(serializer.data)
+
+    @extend_schema(
+        tags=["Customers"],
+        summary="Customer's email and phone verification",
+        description=(
+            "Whether the customer's email and phone are verified, from "
+            "one database query. Requires "
+            "`customer_api.view_customerprofile`."
+        ),
+        request=None,
+        responses={200: CustomerVerificationSerializer},
+    )
+    @action(
+        detail=True,
+        methods=["get"],
+        url_path="verification",
+        filter_backends=[],
+        pagination_class=None,
+        permission_classes=[CustomerDataPermission],
+    )
+    def verification(self, request, pk=None):
+        return Response(
+            CustomerVerificationSerializer(
+                get_customer_verification(pk)
+            ).data
+        )
 
     @extend_schema(
         tags=["Customers"],

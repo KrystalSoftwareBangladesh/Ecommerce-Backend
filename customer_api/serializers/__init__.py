@@ -17,6 +17,7 @@ from .customer_activity import (  # noqa: F401
 from .customer_summary import (  # noqa: F401
     CustomerSummarySerializer,
     CustomerOverviewSerializer,
+    CustomerVerificationSerializer,
 )
 from .customer_address import (
     CustomerAddressListSerializer,
