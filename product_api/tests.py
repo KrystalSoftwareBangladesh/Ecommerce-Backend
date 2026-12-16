@@ -2119,6 +2119,13 @@ class ProductImageVariantTests(TestCase):
         self.assertTrue(data['image_small'].endswith('.webp'))
         self.assertTrue(data['image_medium'].endswith('.webp'))
         self.assertFalse(data['image'].endswith('.webp'))
+        listing = client.get('/api/v1/products/').json()
+        rows = listing['results'] if isinstance(listing, dict) else listing
+        default = next(
+            row['default_image'] for row in rows
+            if row.get('id') == self.product.id)
+        self.assertTrue(default['image_small'].endswith('.webp'))
+        self.assertEqual(default['width'], 1250)
 
     def test_command_backfills_idempotently(self):
         image = upload_product_image(

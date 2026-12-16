@@ -23,6 +23,9 @@ class ProductDefaultImageSerializer(serializers.Serializer):
     image = AbsoluteImageField(read_only=True)
     image_small = AbsoluteImageField(read_only=True)
     image_medium = AbsoluteImageField(read_only=True)
+    # The original's size, so clients can build a `srcset` with it.
+    width = serializers.IntegerField(read_only=True)
+    height = serializers.IntegerField(read_only=True)
     alt_text = serializers.CharField(read_only=True)
     display_order = serializers.IntegerField(read_only=True)
     is_default = serializers.BooleanField(read_only=True)

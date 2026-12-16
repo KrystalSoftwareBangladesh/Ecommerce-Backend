@@ -64,7 +64,8 @@ and `image_medium` (800 px), as WebP.
   commit.
 - The product default image and the product image list/detail return
   `image_small` and `image_medium` (absolute URLs or `null`) next to the
-  unchanged `image`.
+  unchanged `image`; the default image also returns the original's
+  `width` and `height` so clients can build a `srcset`.
 - Existing images are filled by `python manage.py
   generate_product_image_variants` (`--dry-run`, `--limit N`, `--all` to
   rebuild): additive and safe to re-run; it skips images that already
