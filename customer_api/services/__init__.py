@@ -12,6 +12,9 @@ from .customer_phone import change_customer_phone  # noqa: F401
 from .sms_preferences import set_sms_marketing_opt_out  # noqa: F401
 from .customer_summary import get_customer_summary  # noqa: F401
 from .customer_overview import get_customer_overview  # noqa: F401
+from .customer_verification import (  # noqa: F401
+    get_customer_verification,
+)
 from .customer_activity import (  # noqa: F401
     get_customer_cart,
     list_customer_wishlist,

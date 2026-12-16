@@ -30,6 +30,14 @@ class CustomerSummarySerializer(serializers.Serializer):
     last_order = CustomerSummaryLastOrderSerializer(allow_null=True)
 
 
+class CustomerVerificationSerializer(serializers.Serializer):
+    """Response of `GET /api/v1/customers/{id}/verification/`."""
+
+    customer_id = serializers.IntegerField()
+    email_verified = serializers.BooleanField()
+    phone_verified = serializers.BooleanField()
+
+
 class CustomerOverviewSerializer(serializers.Serializer):
     """Response of `GET /api/v1/customers/reports/overview/` (read-only)."""
 
