@@ -6,6 +6,7 @@ from unittest import mock
 from django.contrib.auth.models import Permission
 from django.test import TestCase, override_settings
 from django.utils import timezone
+from django.utils.dateparse import parse_datetime
 
 import requests
 
@@ -436,6 +437,162 @@ class SmsLogAPITest(TestCase):
             response = self.client.post(
                 f"{self.url}{log.id}/check-status/")
         self.assertEqual(response.status_code, status.HTTP_502_BAD_GATEWAY)
+
+
+class SmsSummaryTest(TestCase):
+    """/sms-logs/summary/ and /sms-campaigns/summary/ (issue #764)."""
+
+    LOGS = "/api/v1/sms-logs/summary/"
+    CAMPAIGNS = "/api/v1/sms-campaigns/summary/"
+
+    def setUp(self):
+        self.client = APIClient()
+        self.staff = User.objects.create_user(
+            username="sum@example.com", email="sum@example.com",
+            password="TestPass123!", role="STAFF")
+        self.client.force_authenticate(user=self.staff)
+
+    def _grant(self, *codenames):
+        self.staff.user_permissions.add(*Permission.objects.filter(
+            content_type__app_label="sms_api", codename__in=codenames))
+        self.staff = User.objects.get(pk=self.staff.pk)
+        self.client.force_authenticate(user=self.staff)
+
+    def _log(self, status_value, age=timedelta(0), **kwargs):
+        log = SmsLog.objects.create(
+            recipient="+8801521000000", message="m",
+            sms_type=kwargs.pop("sms_type", SmsType.TEST),
+            status=status_value, **kwargs)
+        SmsLog.objects.filter(pk=log.pk).update(
+            created_at=timezone.now() - age)
+        return log
+
+    def test_both_endpoints_need_their_view_permission(self):
+        self.assertEqual(
+            self.client.get(self.LOGS).status_code,
+            status.HTTP_403_FORBIDDEN)
+        self.assertEqual(
+            self.client.get(self.CAMPAIGNS).status_code,
+            status.HTTP_403_FORBIDDEN)
+
+    def test_logs_count_by_status_and_failure_rate(self):
+        self._grant("view_smslog")
+        for value in (SmsStatus.SENT,) * 3 + (SmsStatus.FAILED,):
+            self._log(value)
+        self._log(SmsStatus.PENDING)
+        self._log(SmsStatus.PROCESSING)
+
+        data = self.client.get(self.LOGS).data
+
+        self.assertEqual(data["total"], 6)
+        self.assertEqual(data["sent"], 3)
+        self.assertEqual(data["failed"], 1)
+        self.assertEqual(data["pending"], 1)
+        self.assertEqual(data["processing"], 1)
+        self.assertEqual(data["in_progress"], 2)
+        self.assertEqual(data["failure_rate"], 25.0)
+        self.assertEqual(data["period"], "7d")
+
+    def test_failure_rate_is_null_until_something_finished(self):
+        self._grant("view_smslog")
+        self._log(SmsStatus.PENDING)
+        self.assertIsNone(self.client.get(self.LOGS).data["failure_rate"])
+
+    def test_period_limits_the_window(self):
+        self._grant("view_smslog")
+        self._log(SmsStatus.SENT)
+        self._log(SmsStatus.SENT, age=timedelta(days=3))
+        self._log(SmsStatus.SENT, age=timedelta(days=20))
+        self._log(SmsStatus.SENT, age=timedelta(days=60))
+
+        def total(period):
+            return self.client.get(
+                self.LOGS, {"period": period}).data["total"]
+
+        self.assertEqual(total("7d"), 2)
+        self.assertEqual(total("30d"), 3)
+        self.assertEqual(total("all"), 4)
+        self.assertLessEqual(total("today"), 2)
+        self.assertGreaterEqual(total("today"), 1)
+
+    @override_settings(SMS_CAMPAIGN_TIMEZONE="Asia/Dhaka")
+    def test_today_starts_at_local_midnight(self):
+        self._grant("view_smslog")
+        self._log(SmsStatus.SENT)
+        self._log(SmsStatus.SENT, age=timedelta(hours=30))
+        self.assertEqual(
+            self.client.get(self.LOGS, {"period": "today"}).data["total"], 1)
+
+    def test_an_unknown_period_is_a_400(self):
+        self._grant("view_smslog")
+        response = self.client.get(self.LOGS, {"period": "year"})
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_the_status_filter_is_ignored_but_the_others_apply(self):
+        from sms_api.models import SmsCampaign
+        self._grant("view_smslog")
+        campaign = SmsCampaign.objects.create(name="C", message="Hi")
+        self._log(SmsStatus.SENT, campaign=campaign)
+        self._log(SmsStatus.FAILED, campaign=campaign)
+        self._log(SmsStatus.SENT)
+
+        data = self.client.get(self.LOGS, {
+            "campaign": campaign.pk, "status": SmsStatus.FAILED}).data
+
+        self.assertEqual(data["total"], 2)
+        self.assertEqual(data["sent"], 1)
+        self.assertEqual(data["failed"], 1)
+
+    def test_search_and_type_filters_apply(self):
+        self._grant("view_smslog")
+        self._log(SmsStatus.SENT, sms_type=SmsType.WELCOME)
+        self._log(SmsStatus.SENT)
+
+        by_type = self.client.get(
+            self.LOGS, {"sms_type": SmsType.WELCOME}).data
+        by_search = self.client.get(self.LOGS, {"search": "99999"}).data
+
+        self.assertEqual(by_type["total"], 1)
+        self.assertEqual(by_search["total"], 0)
+
+    def test_campaigns_by_status_next_send_and_messages(self):
+        from sms_api.models import SmsCampaign
+        self._grant("view_smscampaign")
+        soon = timezone.now() + timedelta(hours=2)
+        later = timezone.now() + timedelta(days=2)
+        SmsCampaign.objects.create(name="a", message="x", status="SENDING")
+        SmsCampaign.objects.create(
+            name="b", message="x", status="SCHEDULED", scheduled_at=later)
+        SmsCampaign.objects.create(
+            name="c", message="x", status="SCHEDULED", scheduled_at=soon)
+        done = SmsCampaign.objects.create(
+            name="d", message="x", status="COMPLETED")
+        self._log(SmsStatus.SENT, campaign=done)
+        self._log(SmsStatus.SENT, campaign=done)
+        self._log(SmsStatus.FAILED, campaign=done)
+        self._log(SmsStatus.SENT)  # not a campaign message
+
+        data = self.client.get(self.CAMPAIGNS).data
+
+        self.assertEqual(data["total"], 4)
+        self.assertEqual(data["by_status"]["SENDING"], 1)
+        self.assertEqual(data["by_status"]["SCHEDULED"], 2)
+        self.assertEqual(data["by_status"]["COMPLETED"], 1)
+        self.assertEqual(data["by_status"]["DRAFT"], 0)
+        self.assertEqual(
+            parse_datetime(data["next_scheduled_at"]).replace(
+                microsecond=0),
+            soon.replace(microsecond=0))
+        self.assertEqual(data["messages"]["sent"], 2)
+        self.assertEqual(data["messages"]["failed"], 1)
+        self.assertEqual(data["messages"]["failure_rate"], 33.3)
+
+    def test_campaign_summary_without_campaigns(self):
+        self._grant("view_smscampaign")
+        data = self.client.get(self.CAMPAIGNS).data
+        self.assertEqual(data["total"], 0)
+        self.assertIsNone(data["next_scheduled_at"])
+        self.assertIsNone(data["messages"]["failure_rate"])
 
 
 class ProviderSelectionTest(TestCase):
