@@ -2490,3 +2490,64 @@ class SmsImportLeadingZeroTest(TestCase):
         self.assertEqual(done.data["leading_zero_added"], 1)
         self.assertEqual(
             self.client.get(f"{self.URL}{pk}/").data["contact_count"], 3)
+
+
+class SmsListAndDoNotMessageSummaryTest(TestCase):
+    """The lists and do-not-message summaries (issue #767)."""
+
+    LISTS = "/api/v1/sms-contact-lists/summary/"
+    BLOCKED = "/api/v1/sms-do-not-message/summary/"
+
+    def setUp(self):
+        self.client = APIClient()
+        self.staff = User.objects.create_user(
+            username="lsum@example.com", email="lsum@example.com",
+            password="TestPass123!", role="STAFF")
+        self.client.force_authenticate(user=self.staff)
+
+    def _grant(self, *codenames):
+        self.staff.user_permissions.add(*Permission.objects.filter(
+            content_type__app_label="sms_api", codename__in=codenames))
+        self.staff = User.objects.get(pk=self.staff.pk)
+        self.client.force_authenticate(user=self.staff)
+
+    def test_both_need_their_view_permission(self):
+        self.assertEqual(
+            self.client.get(self.LISTS).status_code,
+            status.HTTP_403_FORBIDDEN)
+        self.assertEqual(
+            self.client.get(self.BLOCKED).status_code,
+            status.HTTP_403_FORBIDDEN)
+        self._grant("view_smscontactlist")
+        self.assertEqual(
+            self.client.get(self.LISTS).status_code, status.HTTP_200_OK)
+        self.assertEqual(
+            self.client.get(self.BLOCKED).status_code,
+            status.HTTP_403_FORBIDDEN)
+
+    def test_list_summary_counts_active_lists_and_their_numbers(self):
+        self._grant("view_smscontactlist")
+        make_contact_list(
+            "One", [("+8801711000001", "A"), ("+8801711000002", "B")])
+        make_contact_list("Two", [("+8801711000001", "A")])
+        make_contact_list(
+            "Deleted", [("+8801711000003", "C")], active=False)
+        response = self.client.get(self.LISTS)
+        self.assertEqual(response.data, {"lists": 2, "contacts": 3})
+
+    def test_list_summary_is_zero_when_empty(self):
+        self._grant("view_smscontactlist")
+        self.assertEqual(
+            self.client.get(self.LISTS).data, {"lists": 0, "contacts": 0})
+
+    def test_do_not_message_summary(self):
+        from sms_api.models import SmsDoNotMessage
+        self._grant("view_smsdonotmessage")
+        SmsDoNotMessage.objects.create(phone="+8801711000001")
+        SmsDoNotMessage.objects.create(phone="+8801711000002")
+        make_customer(1, phone="+8801711000011", opt_out=True)
+        make_customer(2, phone="+8801711000012", opt_out=True, active=False)
+        make_customer(3, phone="+8801711000013")
+        response = self.client.get(self.BLOCKED)
+        self.assertEqual(
+            response.data, {"blocked": 2, "customers_opted_out": 1})
