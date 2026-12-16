@@ -11,6 +11,7 @@ from rest_framework.response import Response
 from EcommerceBackend.core.permission import CustomPermissionAccessMixin
 
 from sms_api.constants import SmsType
+from sms_api.filters import SmsLogFilter
 from sms_api.models import SmsLog
 from sms_api.serializers import SendTestSmsSerializer, SmsLogSerializer
 from sms_api.services import SmsService, check_delivery
@@ -34,7 +35,7 @@ class SmsLogViewSet(
     }
     serializer_class = SmsLogSerializer
     filter_backends = [DjangoFilterBackend, filters.SearchFilter]
-    filterset_fields = ["status", "sms_type", "provider", "campaign"]
+    filterset_class = SmsLogFilter
     search_fields = ["recipient", "provider_message_id"]
 
     def get_queryset(self):

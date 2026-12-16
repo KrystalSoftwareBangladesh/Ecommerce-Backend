@@ -1803,6 +1803,9 @@ and a staff test send; login codes and order messages will use the same
   SMS to the given phone (default text: "Test message from
   <FRONTEND_BASE_URL>."). `GET /api/v1/sms-logs/` and `/{id}/` need
   `view_smslog`. There is no create, update or delete.
+- `GET /api/v1/sms-logs/?status=` takes one status or several,
+  comma-separated (`3,4` = Sent and Failed; 1 Pending, 2 Processing,
+  3 Sent, 4 Failed); an unknown value is a 400 (issue #761).
 - **Welcome SMS (issue #692).** A self sign-up (`POST /api/v1/auth/register/`)
   queues one `WELCOME` SMS to the signup phone: "Welcome to <store address>,
   <first name>! Your account is ready.", exactly where the welcome email is
