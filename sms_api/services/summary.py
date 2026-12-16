@@ -10,7 +10,10 @@ from django.utils import timezone
 from rest_framework.exceptions import ValidationError
 
 from sms_api.constants import CampaignStatus, SmsStatus
-from sms_api.models import SmsCampaign, SmsLog
+from customer_api.models import CustomerProfile
+from sms_api.models import (
+    SmsCampaign, SmsContact, SmsContactList, SmsDoNotMessage, SmsLog,
+)
 
 PERIODS = ("today", "7d", "30d", "all")
 DEFAULT_PERIOD = "7d"
@@ -94,4 +97,22 @@ def campaign_summary(period):
             for key in ("total", "sent", "failed", "in_progress",
                         "failure_rate")
         },
+    }
+
+
+def contact_list_summary():
+    """Imported lists and the numbers in them (soft-deleted lists excluded)."""
+    return {
+        "lists": SmsContactList.objects.filter(is_active=True).count(),
+        "contacts": SmsContact.objects.filter(
+            contact_list__is_active=True).count(),
+    }
+
+
+def do_not_message_summary():
+    """Blocked numbers and active customers who opted out of promotions."""
+    return {
+        "blocked": SmsDoNotMessage.objects.count(),
+        "customers_opted_out": CustomerProfile.objects.filter(
+            is_active=True, sms_marketing_opt_out=True).count(),
     }

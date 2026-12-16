@@ -33,3 +33,16 @@ class SmsCampaignSummarySerializer(serializers.Serializer):
     by_status = serializers.DictField(child=serializers.IntegerField())
     next_scheduled_at = serializers.DateTimeField(allow_null=True)
     messages = SmsCampaignMessagesSerializer()
+
+
+class SmsContactListSummarySerializer(serializers.Serializer):
+    lists = serializers.IntegerField()
+    contacts = serializers.IntegerField(
+        help_text="Imported numbers in the active lists.")
+
+
+class SmsDoNotMessageSummarySerializer(serializers.Serializer):
+    blocked = serializers.IntegerField(
+        help_text="Numbers on the do-not-message list.")
+    customers_opted_out = serializers.IntegerField(
+        help_text="Active customers who opted out of promotional SMS.")

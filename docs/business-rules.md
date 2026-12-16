@@ -1818,6 +1818,13 @@ and a staff test send; login codes and order messages will use the same
   else is a 400. The window applies to messages (by creation time), not to
   the campaign counts. Failure rate = failed / (sent + failed) in percent,
   `null` while nothing has finished, so queued messages never skew it.
+- **Lists and do-not-message summaries (issue #767).**
+  `GET /api/v1/sms-contact-lists/summary/` (`view_smscontactlist`) returns
+  the number of active imported lists and of numbers in them (a number in
+  two lists counts twice; deleted lists are excluded).
+  `GET /api/v1/sms-do-not-message/summary/` (`view_smsdonotmessage`) returns
+  the numbers on the do-not-message list and the active customers who opted
+  out of promotional SMS. Neither takes a `period`; they are current totals.
 - **Welcome SMS (issue #692).** A self sign-up (`POST /api/v1/auth/register/`)
   queues one `WELCOME` SMS to the signup phone: "Welcome to <store address>,
   <first name>! Your account is ready.", exactly where the welcome email is

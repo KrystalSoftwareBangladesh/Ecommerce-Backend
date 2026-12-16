@@ -17,10 +17,13 @@ from sms_api.serializers import (
     SmsContactImportSerializer,
     SmsContactListCreateSerializer,
     SmsContactListSerializer,
+    SmsContactListSummarySerializer,
     SmsContactSerializer,
     SmsDoNotMessageSerializer,
+    SmsDoNotMessageSummarySerializer,
 )
 from sms_api.services import contacts as contact_service
+from sms_api.services import summary as summary_service
 
 
 @extend_schema(tags=["SMS"])
@@ -134,6 +137,19 @@ class SmsContactListViewSet(
             "The numbers in this list, with `?search=` on number or name."
         ),
     )
+    @extend_schema(
+        responses={200: SmsContactListSummarySerializer},
+        description=(
+            "Number of imported lists and of numbers in them, for the "
+            "summary cards. Requires `sms_api.view_smscontactlist`."
+        ),
+    )
+    @action(detail=False, methods=["get"], url_path="summary",
+            filter_backends=[], pagination_class=None)
+    def summary(self, request):
+        return Response(SmsContactListSummarySerializer(
+            summary_service.contact_list_summary()).data)
+
     # No filter backend: `get_object()` would apply `?search=` to the
     # lists themselves; the search below is on the contacts.
     @action(detail=True, methods=["get"], url_path="contacts",
@@ -182,3 +198,17 @@ class SmsDoNotMessageViewSet(
         return Response(
             SmsDoNotMessageSerializer(entry).data,
             status=status.HTTP_201_CREATED)
+
+    @extend_schema(
+        responses={200: SmsDoNotMessageSummarySerializer},
+        description=(
+            "Blocked numbers and customers who opted out of promotional "
+            "SMS, for the summary cards. Requires "
+            "`sms_api.view_smsdonotmessage`."
+        ),
+    )
+    @action(detail=False, methods=["get"], url_path="summary",
+            filter_backends=[], pagination_class=None)
+    def summary(self, request):
+        return Response(SmsDoNotMessageSummarySerializer(
+            summary_service.do_not_message_summary()).data)
