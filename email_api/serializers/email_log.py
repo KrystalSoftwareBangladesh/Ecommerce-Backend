@@ -26,6 +26,7 @@ class EmailLogSerializer(serializers.ModelSerializer):
             "error_message",
             "sent_at",
             "related_user",
+            "campaign",
             "created_at",
             "updated_at",
         ]
@@ -70,3 +71,22 @@ class EmailMessageSummarySerializer(serializers.Serializer):
         allow_null=True,
         help_text="Failed / (sent + failed) in percent; null when none "
                   "has finished.")
+
+
+class EmailCampaignMessagesSerializer(serializers.Serializer):
+    total = serializers.IntegerField()
+    in_progress = serializers.IntegerField()
+    sent = serializers.IntegerField()
+    failed = serializers.IntegerField()
+    failure_rate = serializers.FloatField(allow_null=True)
+
+
+class EmailCampaignSummarySerializer(serializers.Serializer):
+    period = serializers.CharField()
+    total = serializers.IntegerField()
+    by_status = serializers.DictField(child=serializers.IntegerField())
+    next_scheduled_at = serializers.DateTimeField(allow_null=True)
+    stalled = serializers.IntegerField(
+        help_text="Campaigns whose dispatcher is overdue (Beat or the "
+                  "worker is probably stopped).")
+    messages = EmailCampaignMessagesSerializer()

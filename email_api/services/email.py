@@ -120,6 +120,18 @@ class EmailService:
                 context,
             )
 
+        headers = None
+        if email_log.email_type == EmailType.CAMPAIGN:
+            one_click_url = email_log.metadata.get(
+                "unsubscribe_one_click_url")
+            if one_click_url:
+                # RFC 8058: a mail client may POST here directly, no
+                # human in the loop, instead of opening the footer link.
+                headers = {
+                    "List-Unsubscribe": f"<{one_click_url}>",
+                    "List-Unsubscribe-Post": "List-Unsubscribe=One-Click",
+                }
+
         try:
             email = EmailMultiAlternatives(
                 subject=email_log.subject,
@@ -127,7 +139,7 @@ class EmailService:
                 from_email=email_log.sender,
                 to=[email_log.recipient],
                 connection=None,
-                headers=None,
+                headers=headers,
             )
 
             email.attach_alternative(

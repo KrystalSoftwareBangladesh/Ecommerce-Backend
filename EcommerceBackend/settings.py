@@ -455,6 +455,23 @@ SMS_CAMPAIGN_STALL_AFTER = max(60, int(
 SMS_CAMPAIGN_TIMEZONE = getattr(
     env, "SMS_CAMPAIGN_TIMEZONE_SETTINGS", "Asia/Dhaka")
 
+# Bulk email campaigns (issue #789): the same batch-by-batch sending as
+# SMS campaigns, a separate pair of settings since email and SMS gateways
+# have different safe rates.
+EMAIL_CAMPAIGN_BATCH_SIZE = int(
+    getattr(env, "EMAIL_CAMPAIGN_BATCH_SIZE_SETTINGS", 100))
+EMAIL_CAMPAIGN_BATCH_INTERVAL = int(
+    getattr(env, "EMAIL_CAMPAIGN_BATCH_INTERVAL_SETTINGS", 60))
+EMAIL_CAMPAIGN_STALL_AFTER = max(60, int(
+    getattr(env, "EMAIL_CAMPAIGN_STALL_AFTER_SETTINGS", 300)))
+
+# This backend's own public base URL (no trailing slash), used only to
+# build the one-click unsubscribe link (RFC 8058) a mail client POSTs to
+# directly. The API is its own host (see NUXT_PUBLIC_API_BASE in the
+# frontend), so there is no sane fallback: left empty, campaign email
+# simply goes out without a List-Unsubscribe header.
+API_BASE_URL = getattr(env, "API_BASE_URL_SETTINGS", "").rstrip("/")
+
 # Celery
 CELERY_BROKER_URL = CELERY_BROKER_URL_SETTINGS
 # EcommerceBackend is not a Django app, so autodiscover skips it.
@@ -477,6 +494,10 @@ CELERY_BEAT_SCHEDULE = {
         "task": "sms_api.tasks.dispatch_sms_campaigns_task",
         # Never slower than the gap, so a short gap is not stretched.
         "schedule": max(5, min(30, SMS_CAMPAIGN_BATCH_INTERVAL)),
+    },
+    "dispatch-email-campaigns": {
+        "task": "email_api.tasks.dispatch_email_campaigns_task",
+        "schedule": max(5, min(30, EMAIL_CAMPAIGN_BATCH_INTERVAL)),
     },
     "cms-publish-scheduled": {
         "task": "cms_api.tasks.run_scheduled_publishing_task",

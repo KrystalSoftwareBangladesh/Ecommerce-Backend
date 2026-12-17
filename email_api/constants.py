@@ -27,6 +27,38 @@ class EmailType(models.TextChoices):
     TEST = 'TEST', 'Test'
 
 
+class CampaignStatus(models.TextChoices):
+    DRAFT = 'DRAFT', 'Draft'
+    SCHEDULED = 'SCHEDULED', 'Scheduled'
+    SENDING = 'SENDING', 'Sending'
+    COMPLETED = 'COMPLETED', 'Completed'
+    CANCELLED = 'CANCELLED', 'Cancelled'
+
+
+class AudienceType(models.TextChoices):
+    ALL = 'ALL', 'All customers'
+    SELECTED = 'SELECTED', 'Selected customers'
+    # No customers: the audience is the imported contact lists only.
+    NONE = 'NONE', 'No customers (imported lists only)'
+
+
+class RecipientStatus(models.TextChoices):
+    PENDING = 'PENDING', 'Pending'
+    # The message (EmailLog) was created and handed to the send task.
+    DISPATCHED = 'DISPATCHED', 'Dispatched'
+    SKIPPED = 'SKIPPED', 'Skipped'
+    CANCELLED = 'CANCELLED', 'Cancelled'
+
+
+class SkipReason(models.TextChoices):
+    OPTED_OUT = 'OPTED_OUT', 'Opted out of promotional email'
+    INACTIVE = 'INACTIVE', 'Inactive customer'
+    NO_EMAIL = 'NO_EMAIL', 'No email address'
+    INVALID_EMAIL = 'INVALID_EMAIL', 'Invalid email address'
+    DUPLICATE = 'DUPLICATE', 'Same address as another recipient'
+    DO_NOT_MESSAGE = 'DO_NOT_MESSAGE', 'On the do-not-email list'
+
+
 EMAIL_TEMPLATE_REGISTRY = {
     EmailType.WELCOME: {
         "subject": "Welcome to Best Computer Hub",

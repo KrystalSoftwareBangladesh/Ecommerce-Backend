@@ -10,7 +10,14 @@ from .email_contact import (
     EmailDoNotMessageSerializer,
     EmailDoNotMessageSummarySerializer,
 )
+from .email_campaign import (
+    EmailCampaignPreviewSerializer,
+    EmailCampaignSendSerializer,
+    EmailCampaignSerializer,
+    EmailCampaignTestSendSerializer,
+)
 from .email_log import (
+    EmailCampaignSummarySerializer,
     EmailLogSerializer,
     EmailMessageSummarySerializer,
     SendTestEmailSerializer,
@@ -33,6 +40,11 @@ from .order_notification_recipient import (
 
 
 __all__ = [
+    'EmailCampaignPreviewSerializer',
+    'EmailCampaignSendSerializer',
+    'EmailCampaignSerializer',
+    'EmailCampaignSummarySerializer',
+    'EmailCampaignTestSendSerializer',
     'EmailContactImportPreviewSerializer',
     'EmailContactImportReportSerializer',
     'EmailContactImportSerializer',
