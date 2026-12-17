@@ -77,12 +77,12 @@ Ecommerce-Backend/
 │       ├── {test_models.py,test_services.py}
 │       └── {test_admin_blog_tag.py,test_api_blog_post.py,test_api_blog_tag.py}
 │
-├── email_api/                        # email log, verification, order notifications
-│   ├── models/{email_log.py,email_verification.py,order_notification_recipient.py}
-│   ├── serializers/{email_verification.py,order_notification_recipient.py}
-│   ├── services/{email.py,email_verification.py,order_notification.py}
-│   ├── views/v1/order_notification_recipient.py
-│   ├── urls/{__init__.py,v1.py}
+├── email_api/                        # email log, verification, order notifications, templates
+│   ├── models/{email_log.py,email_template.py,email_verification.py,order_notification_recipient.py}
+│   ├── serializers/{email_template.py,email_verification.py,order_notification_recipient.py}
+│   ├── services/{email.py,email_verification.py,order_notification.py,templates.py}
+│   ├── views/v1/{email_template.py,order_notification_recipient.py}
+│   ├── urls/{__init__.py,v1.py}        # /api/v1/email-templates/ (+ preview)
 │   ├── templates/emails/            # one .txt + .html pair per EmailType
 │   ├── constants.py                 # EmailType, EmailStatus, template registry
 │   ├── tasks.py                     # Celery send + stale-log recovery
