@@ -2022,6 +2022,32 @@ list](#imported-contact-lists-and-the-do-not-message-list).
   `GET .../summary/` returns the number of active lists and the
   addresses in them.
 
+### Email log and test send
+
+Fourth step (issue #787): the read-only admin surface for `EmailLog`
+that SMS already has, mirroring `SmsLogViewSet`, plus a registry bypass
+campaign sending needs.
+
+- **Registry bypass.** `EmailType.CAMPAIGN` and `EmailType.TEST` are not
+  in `EMAIL_TEMPLATE_REGISTRY`: their subject and body are admin-authored
+  text (an `EmailTemplate`, already placeholder-rendered, or a typed
+  test message), not a static Django template file. `EmailService`
+  carries the rendered HTML/text on the log's `metadata` at creation
+  time and sends that directly, never through `render_to_string()` or
+  Django's `Template()`. Every other `EmailType` is unaffected and still
+  resolves through the registry as before.
+- API `/api/v1/email-logs/`: read-only list/retrieve
+  (`email_api.view_emaillog`); `?status=` takes one or several
+  comma-separated statuses, an unknown one is a 400, same as SMS.
+  `POST .../send-test/` (new `email_api.send_test_email` permission)
+  queues one `TEST` email to `recipient` (default subject/body: a short
+  test message); `GET .../summary/` counts by status in a `period`
+  window (`today`, `7d` default, `30d`, `all`), same shape as the SMS
+  log summary.
+- **No `check-status` action.** Unlike the SMS gateway, direct SMTP has
+  no delivery-report endpoint to poll, so there is nothing to mirror
+  here: `SENT` only means the server accepted the message for delivery.
+
 ---
 
 ## Permissions

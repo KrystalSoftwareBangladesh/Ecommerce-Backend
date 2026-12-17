@@ -68,6 +68,9 @@ class EmailLog(TimeStampedModel):
                 name="email_log_rec_created_idx",
             ),
         ]
+        permissions = [
+            ("send_test_email", "Can send a test email"),
+        ]
 
     def __str__(self):
         return f"{self.email_type} → {self.recipient}"

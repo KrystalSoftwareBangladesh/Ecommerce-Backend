@@ -1145,3 +1145,185 @@ class EmailContactListSummaryTest(TestCase):
             "Deleted", [("c@example.com", "C")], active=False)
         response = self.client.get(self.URL)
         self.assertEqual(response.data, {"lists": 2, "contacts": 3})
+
+
+# ── Email log admin endpoints ──────────────────────
+
+
+class EmailServiceCampaignBypassTest(TestCase):
+    """EmailType.CAMPAIGN/TEST bypass EMAIL_TEMPLATE_REGISTRY."""
+
+    def test_create_log_requires_subject_and_html_body(self):
+        from email_api.constants import EmailType
+        with self.assertRaises(Exception):
+            EmailService.create_log(
+                email_type=EmailType.CAMPAIGN, recipient="a@example.com")
+
+    def test_create_log_stores_the_body_on_metadata(self):
+        from email_api.constants import EmailType
+        email_log = EmailService.create_log(
+            email_type=EmailType.CAMPAIGN, recipient="a@example.com",
+            subject="Sale!", html_body="<p>Hi</p>", text_body="Hi")
+        self.assertEqual(email_log.subject, "Sale!")
+        self.assertEqual(email_log.metadata["html_body"], "<p>Hi</p>")
+        self.assertEqual(email_log.metadata["text_body"], "Hi")
+
+    def test_send_uses_the_stored_body_not_a_template(self):
+        from email_api.constants import EmailType
+        email_log = EmailService.create_log(
+            email_type=EmailType.TEST, recipient="a@example.com",
+            subject="Test", html_body="<p>Hello</p>", text_body="Hello")
+        with mock.patch(
+                "email_api.services.email.EmailMultiAlternatives"
+        ) as cls:
+            instance = cls.return_value
+            instance.message.return_value.get.return_value = "id"
+            EmailService.send(email_log)
+        self.assertEqual(cls.call_args.kwargs["body"], "Hello")
+        instance.attach_alternative.assert_called_once_with(
+            "<p>Hello</p>", "text/html")
+
+    def test_a_transactional_type_is_unaffected(self):
+        # WELCOME still resolves through the registry, as before.
+        email_log = EmailService.create_log(
+            email_type=EmailType.WELCOME, recipient="a@example.com")
+        self.assertEqual(email_log.subject, "Welcome to Best Computer Hub")
+        self.assertEqual(email_log.metadata, {})
+
+
+class EmailLogApiTest(TestCase):
+    """/api/v1/email-logs/, mirroring SmsLogViewSet."""
+
+    URL = "/api/v1/email-logs/"
+
+    def setUp(self):
+        from rest_framework.test import APIClient
+        from user_api.models import User
+        self.client = APIClient()
+        self.staff = User.objects.create_user(
+            username="elog-staff", email="elog-staff@example.com",
+            password="TestPass123!", role="STAFF")
+        self.client.force_authenticate(user=self.staff)
+
+    def _grant(self, *codenames):
+        from django.contrib.auth.models import Permission
+        from user_api.models import User
+        self.staff.user_permissions.add(*Permission.objects.filter(
+            content_type__app_label="email_api", codename__in=codenames))
+        self.staff = User.objects.get(pk=self.staff.pk)
+        self.client.force_authenticate(user=self.staff)
+
+    def _log(self, status_value):
+        return EmailLog.objects.create(
+            email_type=EmailType.TEST, status=status_value,
+            recipient="a@example.com", sender="shop@example.com",
+            subject="Test")
+
+    def test_list_needs_view_permission(self):
+        self._log(EmailStatus.SENT)
+        self.assertEqual(self.client.get(self.URL).status_code, 403)
+        self._grant("view_emaillog")
+        self.assertEqual(self.client.get(self.URL).status_code, 200)
+
+    def test_status_filter_takes_several_statuses(self):
+        self._grant("view_emaillog")
+        sent = self._log(EmailStatus.SENT)
+        failed = self._log(EmailStatus.FAILED)
+        self._log(EmailStatus.PENDING)
+        resp = self.client.get(
+            f"{self.URL}?status={EmailStatus.SENT},{EmailStatus.FAILED}")
+        self.assertEqual(
+            {row["id"] for row in resp.data["results"]},
+            {sent.id, failed.id})
+
+    def test_status_filter_rejects_an_unknown_status(self):
+        self._grant("view_emaillog")
+        for value in ("99", "3,99", "abc"):
+            resp = self.client.get(f"{self.URL}?status={value}")
+            self.assertEqual(resp.status_code, 400, value)
+
+    def test_send_test_needs_its_permission(self):
+        resp = self.client.post(
+            f"{self.URL}send-test/", {"recipient": "a@example.com"},
+            format="json")
+        self.assertEqual(resp.status_code, 403)
+
+    def test_send_test_queues_one_email_after_commit(self):
+        self._grant("send_test_email")
+        with mock.patch(DELAY) as delay, \
+                self.captureOnCommitCallbacks(execute=True):
+            resp = self.client.post(
+                f"{self.URL}send-test/", {"recipient": "a@example.com"},
+                format="json")
+        self.assertEqual(resp.status_code, 201, resp.data)
+        log = EmailLog.objects.get()
+        self.assertEqual(log.recipient, "a@example.com")
+        self.assertEqual(log.email_type, EmailType.TEST)
+        self.assertTrue(log.subject)
+        delay.assert_called_once()
+
+    def test_send_test_rejects_a_blank_recipient(self):
+        self._grant("send_test_email")
+        resp = self.client.post(
+            f"{self.URL}send-test/", {"recipient": "not-an-email"},
+            format="json")
+        self.assertEqual(resp.status_code, 400)
+        self.assertFalse(EmailLog.objects.exists())
+
+
+class EmailLogSummaryTest(TestCase):
+    """GET .../email-logs/summary/, mirroring the SMS one."""
+
+    URL = "/api/v1/email-logs/summary/"
+
+    def setUp(self):
+        from rest_framework.test import APIClient
+        from user_api.models import User
+        self.client = APIClient()
+        self.staff = User.objects.create_user(
+            username="elog-sum", email="elog-sum@example.com",
+            password="TestPass123!", role="STAFF")
+        self.client.force_authenticate(user=self.staff)
+
+    def _grant(self, *codenames):
+        from django.contrib.auth.models import Permission
+        from user_api.models import User
+        self.staff.user_permissions.add(*Permission.objects.filter(
+            content_type__app_label="email_api", codename__in=codenames))
+        self.staff = User.objects.get(pk=self.staff.pk)
+        self.client.force_authenticate(user=self.staff)
+
+    def _log(self, status_value):
+        return EmailLog.objects.create(
+            email_type=EmailType.TEST, status=status_value,
+            recipient="a@example.com", sender="shop@example.com",
+            subject="Test")
+
+    def test_needs_its_view_permission(self):
+        self.assertEqual(self.client.get(self.URL).status_code, 403)
+        self._grant("view_emaillog")
+        self.assertEqual(self.client.get(self.URL).status_code, 200)
+
+    def test_counts_by_status_and_failure_rate(self):
+        self._grant("view_emaillog")
+        for value in (EmailStatus.SENT,) * 3 + (EmailStatus.FAILED,):
+            self._log(value)
+        self._log(EmailStatus.PENDING)
+        self._log(EmailStatus.PROCESSING)
+        data = self.client.get(self.URL).data
+        self.assertEqual(data["total"], 6)
+        self.assertEqual(data["sent"], 3)
+        self.assertEqual(data["failed"], 1)
+        self.assertEqual(data["in_progress"], 2)
+        self.assertEqual(data["failure_rate"], 25.0)
+        self.assertEqual(data["period"], "7d")
+
+    def test_failure_rate_is_null_until_something_finished(self):
+        self._grant("view_emaillog")
+        self._log(EmailStatus.PENDING)
+        self.assertIsNone(self.client.get(self.URL).data["failure_rate"])
+
+    def test_period_rejects_an_unknown_value(self):
+        self._grant("view_emaillog")
+        resp = self.client.get(self.URL + "?period=nope")
+        self.assertEqual(resp.status_code, 400)
