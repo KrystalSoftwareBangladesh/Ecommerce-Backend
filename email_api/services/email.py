@@ -16,6 +16,7 @@ from email.mime.image import MIMEImage
 from email_api.constants import (
     EMAIL_TEMPLATE_REGISTRY,
     EmailStatus,
+    EmailType,
 )
 from email_api.models.email_log import EmailLog
 
@@ -43,6 +44,8 @@ class EmailService:
         metadata=None,
         idempotency_key=None,
         subject=None,
+        html_body=None,
+        text_body=None,
     ):
         if not recipient:
             raise ValidationError("Email recipient is required.")
@@ -50,19 +53,36 @@ class EmailService:
         if not email_type:
             raise ValidationError("Email type is required.")
 
-        template_config = EMAIL_TEMPLATE_REGISTRY.get(email_type)
+        if email_type in (EmailType.CAMPAIGN, EmailType.TEST):
+            # A campaign (or staff test) email's subject/body are
+            # admin-authored text (an EmailTemplate, already
+            # placeholder-rendered, or a typed test message), never a
+            # static Django template file, so there is no registry entry
+            # to look up — the body is carried on the log itself instead.
+            if not subject or not html_body:
+                raise ValidationError(
+                    "subject and html_body are required for a campaign "
+                    "or test email.")
+            metadata = {
+                **(metadata or {}),
+                "html_body": html_body,
+                "text_body": text_body or "",
+            }
+        else:
+            template_config = EMAIL_TEMPLATE_REGISTRY.get(email_type)
 
-        if not template_config:
-            raise ValueError(
-                f"No email template configured for: {email_type}"
-            )
+            if not template_config:
+                raise ValueError(
+                    f"No email template configured for: {email_type}"
+                )
+            subject = subject or template_config["subject"]
 
         return EmailLog.objects.create(
             email_type=email_type,
             status=EmailStatus.PENDING,
             recipient=recipient,
             sender=settings.DEFAULT_FROM_EMAIL,
-            subject=subject or template_config["subject"],
+            subject=subject,
             provider="smtp",
             related_user=related_user,
             metadata=metadata or {},
@@ -73,25 +93,32 @@ class EmailService:
     def send(email_log, context=None):
         context = context or {}
 
-        template_config = EMAIL_TEMPLATE_REGISTRY.get(
-            email_log.email_type
-        )
-
-        if not template_config:
-            raise ValueError(
-                f"No email template configured for: "
-                f"{email_log.email_type}"
+        if email_log.email_type in (EmailType.CAMPAIGN, EmailType.TEST):
+            # Pre-rendered on the log at creation time (see create_log):
+            # never a Django template, so admin-authored HTML is never
+            # passed through Template() and cannot execute template tags.
+            text_message = email_log.metadata.get("text_body") or ""
+            html_message = email_log.metadata.get("html_body") or ""
+        else:
+            template_config = EMAIL_TEMPLATE_REGISTRY.get(
+                email_log.email_type
             )
 
-        text_message = render_to_string(
-            template_config["text"],
-            context,
-        )
+            if not template_config:
+                raise ValueError(
+                    f"No email template configured for: "
+                    f"{email_log.email_type}"
+                )
 
-        html_message = render_to_string(
-            template_config["html"],
-            context,
-        )
+            text_message = render_to_string(
+                template_config["text"],
+                context,
+            )
+
+            html_message = render_to_string(
+                template_config["html"],
+                context,
+            )
 
         try:
             email = EmailMultiAlternatives(
@@ -169,6 +196,8 @@ class EmailService:
         idempotency_key=None,
         persist_context=False,
         subject=None,
+        html_body=None,
+        text_body=None,
     ):
         """
         Create an EmailLog and send it through Celery after commit.
@@ -178,6 +207,8 @@ class EmailService:
         off for emails whose context holds secrets (tokens, links).
 
         ``subject`` overrides the registry subject for this email.
+        ``html_body``/``text_body`` are required instead, for
+        ``EmailType.CAMPAIGN``, which has no registry entry.
         """
         if persist_context:
             context = json.loads(
@@ -202,6 +233,8 @@ class EmailService:
                     metadata=metadata,
                     idempotency_key=idempotency_key,
                     subject=subject,
+                    html_body=html_body,
+                    text_body=text_body,
                 )
         except IntegrityError:
             if not idempotency_key:

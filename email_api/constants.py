@@ -24,6 +24,7 @@ class EmailType(models.TextChoices):
         'ORDER_CANCELLED_NOTIFICATION', 'Order Cancelled Notification'
     )
     CAMPAIGN = 'CAMPAIGN', 'Campaign'
+    TEST = 'TEST', 'Test'
 
 
 EMAIL_TEMPLATE_REGISTRY = {

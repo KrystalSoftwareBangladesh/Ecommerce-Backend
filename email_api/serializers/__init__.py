@@ -10,6 +10,11 @@ from .email_contact import (
     EmailDoNotMessageSerializer,
     EmailDoNotMessageSummarySerializer,
 )
+from .email_log import (
+    EmailLogSerializer,
+    EmailMessageSummarySerializer,
+    SendTestEmailSerializer,
+)
 from .email_template import (
     EmailTemplatePreviewRequestSerializer,
     EmailTemplatePreviewSerializer,
@@ -37,6 +42,9 @@ __all__ = [
     'EmailContactSerializer',
     'EmailDoNotMessageSerializer',
     'EmailDoNotMessageSummarySerializer',
+    'EmailLogSerializer',
+    'EmailMessageSummarySerializer',
+    'SendTestEmailSerializer',
     'EmailTemplatePreviewRequestSerializer',
     'EmailTemplatePreviewSerializer',
     'EmailTemplateSerializer',

@@ -26,6 +26,11 @@ router.register(
     v1.EmailContactListViewSet,
     basename='email-contact-list',
 )
+router.register(
+    r'email-logs',
+    v1.EmailLogViewSet,
+    basename='email-log',
+)
 
 urlpatterns = []
 urlpatterns += router.urls
