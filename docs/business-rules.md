@@ -1987,6 +1987,41 @@ email (`email_api.EmailDoNotMessage`), mirroring
 - Never affects transactional email (verification, password reset, order
   emails).
 
+### Email contact lists
+
+Third step (issue #785): imported email contact lists usable as a
+campaign audience (`email_api.EmailContactList` + `EmailContact`),
+mirroring [Imported contact lists and the do-not-message
+list](#imported-contact-lists-and-the-do-not-message-list).
+
+- A list has a name (unique case-insensitively), a source and
+  `consent_confirmed`; one imported address (canonical form: stripped,
+  lower-cased) and an optional name per contact. Delete is a soft delete
+  and removes the contacts (sent campaign history keeps its own copy of
+  the address, unaffected).
+- Import: a CSV or `.xlsx` file, or pasted text. The header row is
+  optional — `email`/`e-mail`/`mail` for the address column, `name` for
+  the name column; without one, the first column is the address and the
+  second the name. One parser serves both the preview and the real
+  import, so they can never disagree.
+- Unlike the SMS import, there is **no "leading zero" recovery option**:
+  that is a phone-only ambiguity (a spreadsheet dropping a leading 0)
+  with no email equivalent.
+- An import skips addresses already on the [do-not-email
+  list](#email-do-not-message-list) and addresses already in the list
+  (when appending); it reports how many belong to existing customers
+  (the customer account wins when a campaign is sent).
+- API `/api/v1/email-contact-lists/`: standard model permissions
+  (`email_api.view/add/change/delete_emailcontactlist`) — creating a
+  list needs `add`, appending addresses needs `change`. Importing needs
+  `consent_confirmed: true`.
+  `POST .../import-preview/` (list-level) and
+  `POST .../{id}/import-preview/` (for appending) report what an import
+  would do without saving. `POST .../{id}/import/` appends addresses.
+  `GET .../{id}/contacts/` lists a list's addresses (`?search=`).
+  `GET .../summary/` returns the number of active lists and the
+  addresses in them.
+
 ---
 
 ## Permissions
