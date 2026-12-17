@@ -1,12 +1,13 @@
 # email_api/services/email.py
 import json
 import logging
+import smtplib
 from datetime import timedelta
 from pathlib import Path
 
 from django.db import IntegrityError, transaction
 from django.conf import settings
-from django.core.mail import EmailMultiAlternatives
+from django.core.mail import EmailMultiAlternatives, get_connection
 from django.core.exceptions import ValidationError
 from django.core.serializers.json import DjangoJSONEncoder
 from django.template.loader import render_to_string
@@ -30,7 +31,30 @@ MAX_RECOVERY_ATTEMPTS = 3
 
 
 class EmailDeliveryError(Exception):
-    """Raised when email delivery fails temporarily."""
+    """
+    Raised when email delivery fails.
+
+    `retryable` is True only when the message was certainly not accepted
+    by the SMTP server (it could not be reached, or it answered with a
+    temporary 4xx refusal), so sending it again cannot deliver it twice.
+    A timeout or disconnect after the connection was made is not
+    retryable: the server may already have the message.
+    """
+
+    def __init__(self, message="", retryable=True):
+        super().__init__(message)
+        self.retryable = retryable
+
+
+def _refused_before_acceptance(exc):
+    """True if the SMTP server answered with a temporary (4xx) refusal,
+    i.e. it did not accept the message."""
+    if isinstance(exc, smtplib.SMTPRecipientsRefused):
+        codes = [code for code, _ in exc.recipients.values()]
+        return bool(codes) and all(400 <= code < 500 for code in codes)
+    if isinstance(exc, smtplib.SMTPResponseException):
+        return 400 <= exc.smtp_code < 500
+    return False
 
 
 class EmailService:
@@ -133,12 +157,13 @@ class EmailService:
                 }
 
         try:
+            connection = get_connection(fail_silently=False)
             email = EmailMultiAlternatives(
                 subject=email_log.subject,
                 body=text_message,
                 from_email=email_log.sender,
                 to=[email_log.recipient],
-                connection=None,
+                connection=connection,
                 headers=headers,
             )
 
@@ -173,16 +198,41 @@ class EmailService:
 
             email.attach(logo)
 
-            email.send(
-                fail_silently=False,
-            )
+            try:
+                connection.open()
+            except Exception as exc:
+                # Never reached the server: safe to try again.
+                raise EmailDeliveryError(str(exc), retryable=True) from exc
+            try:
+                email.send(
+                    fail_silently=False,
+                )
+            except Exception as exc:
+                raise EmailDeliveryError(
+                    str(exc),
+                    retryable=_refused_before_acceptance(exc),
+                ) from exc
+            finally:
+                try:
+                    connection.close()
+                except Exception:
+                    pass
 
             message_id = email.message().get("Message-ID")
 
-            email_log.status = EmailStatus.SENT
-            email_log.sent_at = timezone.now()
-            email_log.provider_message_id = message_id or ""
+        except EmailDeliveryError:
+            raise
+        except Exception as exc:
+            # Building the message failed; nothing was sent, but trying
+            # again cannot help either.
+            raise EmailDeliveryError(str(exc), retryable=False) from exc
 
+        # The server accepted the message. Whatever happens while
+        # recording it, it must never be sent again.
+        email_log.status = EmailStatus.SENT
+        email_log.sent_at = timezone.now()
+        email_log.provider_message_id = message_id or ""
+        try:
             email_log.save(
                 update_fields=[
                     "status",
@@ -191,11 +241,11 @@ class EmailService:
                     "updated_at",
                 ],
             )
-
-            return email_log
-
-        except Exception as exc:
-            raise EmailDeliveryError(str(exc)) from exc
+        except Exception:
+            logger.exception(
+                "Email log %s was sent but could not be marked SENT.",
+                email_log.pk)
+        return email_log
 
     @staticmethod
     def queue(

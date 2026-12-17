@@ -2,7 +2,7 @@
 """
 One-click unsubscribe for campaign email (RFC 8058).
 
-A signed, time-limited token names the address, so no login or database
+A signed token names the address, so no login or database
 lookup is needed to render the link; `verify_token` is the only thing
 that trusts it. There are two links: a human-readable one a person
 clicks (the confirmation page, not built here), and a one-click one a
@@ -20,8 +20,9 @@ from rest_framework.exceptions import ValidationError
 logger = logging.getLogger(__name__)
 
 TOKEN_SALT = "email-marketing-unsubscribe"
-# Long enough that an old campaign email's link still works months later.
-TOKEN_MAX_AGE = 60 * 60 * 24 * 180
+# No expiry (issue #792): the token only names an address and does nothing
+# else, and an old email's unsubscribe link must keep working.
+TOKEN_MAX_AGE = None
 
 
 def generate_token(email):
@@ -29,8 +30,8 @@ def generate_token(email):
 
 
 def verify_token(token):
-    """The canonical email the token names, or None if missing, invalid
-    or expired."""
+    """The canonical email the token names, or None if missing or
+    invalid."""
     if not token:
         return None
     try:
@@ -38,6 +39,25 @@ def verify_token(token):
     except signing.BadSignature:
         return None
     return (data.get("email") or "").strip().lower() or None
+
+
+def unsubscribe_configuration_problem():
+    """Why a campaign cannot carry a working unsubscribe link, or ""."""
+    if not (getattr(settings, "FRONTEND_BASE_URL", "") or "").strip():
+        return (
+            "The store web address (FRONTEND_BASE_URL) is not set, so the "
+            "unsubscribe link in the email would be broken.")
+    return ""
+
+
+def one_click_warning():
+    """A warning when the one-click unsubscribe header cannot be sent."""
+    if not (getattr(settings, "API_BASE_URL", "") or "").strip():
+        return (
+            "API_BASE_URL is not set: emails will have the unsubscribe "
+            "link in the footer but not the one-click unsubscribe button "
+            "some mail apps show.")
+    return ""
 
 
 def unsubscribe_links(email):

@@ -2098,9 +2098,10 @@ gateway concept with no email equivalent.
 - **One-click unsubscribe (RFC 8058):** every campaign (and campaign
   test-send) email carries a `List-Unsubscribe` + `List-Unsubscribe-Post:
   List-Unsubscribe=One-Click` header, and a footer link in the body, both
-  built from a signed, time-limited token (`email_api.services.
-  unsubscribe`, 180-day expiry) naming the address — no login or lookup
-  needed to verify it. `GET/POST /api/v1/email/unsubscribe/` is public
+  built from a signed token (`email_api.services.unsubscribe`) naming the
+  address — no login or lookup needed to verify it. The token **never
+  expires** (issue #792): it only names an address and does nothing else,
+  and an old email's link must keep working. `GET/POST /api/v1/email/unsubscribe/` is public
   and unauthenticated (`?token=`): `GET` returns the address for a
   confirmation page to show; `POST` applies the unsubscribe (the shared
   opt-out flag for a matching customer, a do-not-email entry otherwise)
@@ -2117,6 +2118,21 @@ gateway concept with no email equivalent.
   (`view/add/change_emailcampaign`) for create, read and edit; the
   separate `email_api.send_email_campaign` for send, schedule, cancel
   and test send.
+- **Safe to send (issue #792):** starting, scheduling or test-sending is
+  refused while `FRONTEND_BASE_URL` is empty (the footer link would be
+  broken); with `API_BASE_URL` empty it only warns (preview and the start
+  response) that the one-click header is left off. In the HTML body
+  `{first_name}`, `{full_name}` and `{store}` are HTML-escaped, so a name
+  like `<b>x</b>` shows as text; the text part is built from the HTML
+  with entities decoded, and the subject is collapsed to one line.
+- **No duplicate sends (issue #792):** the send task retries only when the
+  message was certainly not accepted (the SMTP server could not be
+  reached, or answered with a temporary 4xx refusal). A timeout or
+  disconnect after the connection was made, any other error, or a failure
+  to record a sent email never causes a resend: the log is marked `FAILED`
+  ("not resent: the server may already have accepted it") or stays for the
+  stale-log recovery, which already fails rather than resends. This
+  applies to every email type.
 - Needs Celery Beat **and** a worker, same as SMS campaigns.
 
 ---
