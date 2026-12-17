@@ -106,6 +106,16 @@ python manage.py import_product_images \
 ```
 You can adjust number of worker.
 
+Create the small (400px) and medium (800px) copies of product images that the storefront uses on phones. New uploads get them automatically; run this once after deploying to fill the existing images (safe to re-run; it skips images that already have copies or are no larger than 400px). Preview first:
+```bash
+python manage.py generate_product_image_variants --dry-run
+```
+Then create them (`--limit 100` to try a few first, `--all` to rebuild every image):
+```bash
+python manage.py generate_product_image_variants
+```
+The originals are never changed. It reads and writes files in `MEDIA_ROOT`, so run it on the server that stores the images.
+
 Import blog tags
 ```bash
 python scripts/export_woocommerce_blog_tags.py

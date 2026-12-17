@@ -32,6 +32,23 @@ class ProductImage(TimeStampedModel, UserStampedModel, SoftDeleteModel):
         default=False,
         db_index=True
     )
+    # Smaller derived copies (WebP) for the storefront, made at upload by
+    # product_api.services.product_image_variants. Null = the original is
+    # already no larger than that size, or not made yet.
+    image_small = models.ImageField(
+        upload_to='products/images/small/',
+        max_length=500,
+        null=True,
+        blank=True,
+        editable=False,
+    )
+    image_medium = models.ImageField(
+        upload_to='products/images/medium/',
+        max_length=500,
+        null=True,
+        blank=True,
+        editable=False,
+    )
     width = models.PositiveIntegerField(default=0)
     height = models.PositiveIntegerField(default=0)
 
