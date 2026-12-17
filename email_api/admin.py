@@ -2,6 +2,7 @@
 from django.contrib import admin
 
 from email_api.models import (
+    EmailDoNotMessage,
     EmailLog,
     EmailTemplate,
     EmailVerification,
@@ -83,6 +84,13 @@ class EmailTemplateAdmin(admin.ModelAdmin):
     list_filter = ("is_active",)
     search_fields = ("name", "subject", "body")
     readonly_fields = ("created_by", "updated_by", "deleted_at")
+
+
+@admin.register(EmailDoNotMessage)
+class EmailDoNotMessageAdmin(admin.ModelAdmin):
+    list_display = ("id", "email", "note", "created_by", "created_at")
+    search_fields = ("email", "note")
+    readonly_fields = ("created_by",)
 
 
 @admin.register(OrderNotificationRecipient)

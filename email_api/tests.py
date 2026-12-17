@@ -693,3 +693,173 @@ class EmailTemplateApiTest(TestCase):
             self.URL + "preview/",
             {"subject": "Hi", "body": "Hi {x}"}, format="json")
         self.assertEqual(bad.status_code, 400)
+
+
+# ── Email do-not-message list ──────────────────────
+
+
+class EmailContactsServiceTest(TestCase):
+    """canonical_email / add_do_not_email, mirroring the SMS equivalent."""
+
+    def test_canonical_email_strips_and_lowercases(self):
+        from email_api.services.contacts import canonical_email
+        self.assertEqual(
+            canonical_email("  Rina@Example.com "), "rina@example.com")
+        self.assertEqual(canonical_email("not-an-email"), "")
+        self.assertEqual(canonical_email(""), "")
+
+    def test_add_do_not_email_rejects_an_invalid_address(self):
+        from rest_framework.exceptions import ValidationError
+        from email_api.services import contacts
+        for bad in ("", "not-an-email", "  "):
+            with self.assertRaises(ValidationError, msg=bad):
+                contacts.add_do_not_email(bad, "", None)
+
+    def test_add_do_not_email_rejects_a_duplicate(self):
+        from rest_framework.exceptions import ValidationError
+        from email_api.services import contacts
+        contacts.add_do_not_email("rina@example.com", "", None)
+        with self.assertRaises(ValidationError):
+            contacts.add_do_not_email("Rina@Example.com", "", None)
+
+    def test_do_not_email_is_stored_in_one_form(self):
+        from email_api.models import EmailDoNotMessage
+        entry = EmailDoNotMessage(email="  Rina@Example.com ")
+        entry.save()
+        self.assertEqual(entry.email, "rina@example.com")
+
+
+class EmailDoNotMessageApiTest(TestCase):
+    """/api/v1/email-do-not-message/, mirroring SmsDoNotMessageViewSet."""
+
+    URL = "/api/v1/email-do-not-message/"
+
+    def setUp(self):
+        from rest_framework.test import APIClient
+
+        self.staff = self._user(
+            "edn-staff", ["view", "add", "delete"])
+        self.client = APIClient()
+        self.client.force_authenticate(user=self.staff)
+
+    def _user(self, username, actions):
+        from django.contrib.auth.models import Permission
+
+        from user_api.models import User
+
+        user = User.objects.create_user(
+            username=username, email=f"{username}@example.com",
+            password="TestPass123!", role="STAFF")
+        user.user_permissions.add(*Permission.objects.filter(
+            content_type__app_label="email_api",
+            codename__in=[f"{a}_emaildonotmessage" for a in actions]))
+        return user
+
+    def test_create_blocks_the_address(self):
+        resp = self.client.post(
+            self.URL, {"email": "Rina@Example.com", "note": "unsub"},
+            format="json")
+        self.assertEqual(resp.status_code, 201, resp.data)
+        self.assertEqual(resp.data["email"], "rina@example.com")
+
+    def test_a_duplicate_is_rejected(self):
+        self.client.post(self.URL, {"email": "a@example.com"},
+                          format="json")
+        resp = self.client.post(self.URL, {"email": "A@Example.com"},
+                                 format="json")
+        self.assertEqual(resp.status_code, 400)
+
+    def test_search_and_delete(self):
+        pk = self.client.post(
+            self.URL, {"email": "a@example.com"}, format="json").data["id"]
+        self.client.post(self.URL, {"email": "b@example.com"},
+                          format="json")
+        resp = self.client.get(self.URL + "?search=a@example.com")
+        self.assertEqual(
+            [r["email"] for r in resp.data["results"]], ["a@example.com"])
+        self.assertEqual(
+            self.client.delete(f"{self.URL}{pk}/").status_code, 204)
+
+    def test_permissions(self):
+        from rest_framework.test import APIClient
+
+        from user_api.models import User
+
+        viewer = APIClient()
+        viewer.force_authenticate(
+            user=self._user("edn-view", ["view"]))
+        self.assertEqual(viewer.get(self.URL).status_code, 200)
+        self.assertEqual(viewer.post(
+            self.URL, {"email": "x@example.com"},
+            format="json").status_code, 403)
+        customer = User.objects.create_user(
+            username="edn-cust", email="edn-cust@example.com",
+            password="TestPass123!", role="CUSTOMER")
+        cust = APIClient()
+        cust.force_authenticate(user=customer)
+        self.assertEqual(cust.get(self.URL).status_code, 403)
+
+
+class EmailDoNotMessageSummaryTest(TestCase):
+    """GET .../email-do-not-message/summary/, mirroring the SMS one."""
+
+    URL = "/api/v1/email-do-not-message/summary/"
+
+    def setUp(self):
+        from rest_framework.test import APIClient
+
+        from user_api.models import User
+
+        self.client = APIClient()
+        self.staff = User.objects.create_user(
+            username="edn-sum", email="edn-sum@example.com",
+            password="TestPass123!", role="STAFF")
+        self.client.force_authenticate(user=self.staff)
+
+    def _grant(self, *codenames):
+        from django.contrib.auth.models import Permission
+
+        from user_api.models import User
+
+        self.staff.user_permissions.add(*Permission.objects.filter(
+            content_type__app_label="email_api", codename__in=codenames))
+        self.staff = User.objects.get(pk=self.staff.pk)
+        self.client.force_authenticate(user=self.staff)
+
+    def test_needs_its_view_permission(self):
+        self.assertEqual(self.client.get(self.URL).status_code, 403)
+        self._grant("view_emaildonotmessage")
+        self.assertEqual(self.client.get(self.URL).status_code, 200)
+
+    def test_summary_counts_blocked_and_opted_out(self):
+        from customer_api.models import CustomerProfile
+        from email_api.models import EmailDoNotMessage
+        from user_api.models import User
+
+        self._grant("view_emaildonotmessage")
+        EmailDoNotMessage.objects.create(email="a@example.com")
+        EmailDoNotMessage.objects.create(email="b@example.com")
+
+        active_opted_out = User.objects.create_user(
+            username="edn-c1", email="edn-c1@example.com",
+            password="TestPass123!", role="CUSTOMER")
+        CustomerProfile.objects.create(
+            user=active_opted_out, customer_type="WEBSITE",
+            is_active=True, sms_marketing_opt_out=True)
+
+        inactive_opted_out = User.objects.create_user(
+            username="edn-c2", email="edn-c2@example.com",
+            password="TestPass123!", role="CUSTOMER")
+        CustomerProfile.objects.create(
+            user=inactive_opted_out, customer_type="WEBSITE",
+            is_active=False, sms_marketing_opt_out=True)
+
+        not_opted_out = User.objects.create_user(
+            username="edn-c3", email="edn-c3@example.com",
+            password="TestPass123!", role="CUSTOMER")
+        CustomerProfile.objects.create(
+            user=not_opted_out, customer_type="WEBSITE", is_active=True)
+
+        response = self.client.get(self.URL)
+        self.assertEqual(
+            response.data, {"blocked": 2, "customers_opted_out": 1})
