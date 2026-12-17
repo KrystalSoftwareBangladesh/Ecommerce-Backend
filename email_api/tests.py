@@ -1190,6 +1190,40 @@ class EmailServiceCampaignBypassTest(TestCase):
         self.assertEqual(email_log.subject, "Welcome to Best Computer Hub")
         self.assertEqual(email_log.metadata, {})
 
+    def test_campaign_send_carries_the_unsubscribe_header(self):
+        from email_api.constants import EmailType
+        email_log = EmailService.create_log(
+            email_type=EmailType.CAMPAIGN, recipient="a@example.com",
+            subject="Sale!", html_body="<p>Hi</p>", text_body="Hi",
+            metadata={
+                "unsubscribe_one_click_url":
+                    "https://api.example.test/api/v1/email/unsubscribe/"
+                    "?token=abc"})
+        with mock.patch(
+                "email_api.services.email.EmailMultiAlternatives") as cls:
+            instance = cls.return_value
+            instance.message.return_value.get.return_value = "id"
+            EmailService.send(email_log)
+        headers = cls.call_args.kwargs["headers"]
+        self.assertEqual(
+            headers["List-Unsubscribe"],
+            "<https://api.example.test/api/v1/email/unsubscribe/"
+            "?token=abc>")
+        self.assertEqual(
+            headers["List-Unsubscribe-Post"], "List-Unsubscribe=One-Click")
+
+    def test_campaign_send_has_no_header_without_a_one_click_url(self):
+        from email_api.constants import EmailType
+        email_log = EmailService.create_log(
+            email_type=EmailType.CAMPAIGN, recipient="a@example.com",
+            subject="Sale!", html_body="<p>Hi</p>", text_body="Hi")
+        with mock.patch(
+                "email_api.services.email.EmailMultiAlternatives") as cls:
+            instance = cls.return_value
+            instance.message.return_value.get.return_value = "id"
+            EmailService.send(email_log)
+        self.assertIsNone(cls.call_args.kwargs["headers"])
+
 
 class EmailLogApiTest(TestCase):
     """/api/v1/email-logs/, mirroring SmsLogViewSet."""
@@ -1746,3 +1780,35 @@ class EmailUnsubscribeViewTest(TestCase):
         token = generate_token("readonly@example.com")
         self.client.get(self.URL, {"token": token})
         self.assertFalse(EmailDoNotMessage.objects.exists())
+
+    def test_one_click_url_uses_api_base_url_and_reverse(self):
+        from email_api.services.unsubscribe import unsubscribe_links
+        with override_settings(
+                API_BASE_URL="https://api.example.test"):
+            human_url, one_click_url = unsubscribe_links("a@example.com")
+        self.assertTrue(one_click_url.startswith(
+            "https://api.example.test/api/v1/email/unsubscribe/?token="))
+        # Both links carry the same token.
+        token = one_click_url.split("token=")[1]
+        self.assertTrue(human_url.endswith(f"token={token}"))
+
+    def test_one_click_url_is_empty_without_api_base_url(self):
+        from email_api.services.unsubscribe import unsubscribe_links
+        with override_settings(API_BASE_URL=""):
+            _, one_click_url = unsubscribe_links("a@example.com")
+        self.assertEqual(one_click_url, "")
+
+    def test_a_mail_client_can_post_form_encoded_with_no_body(self):
+        from customer_api.models import CustomerProfile
+        from email_api.services.unsubscribe import generate_token
+        profile = make_email_customer(1, "oneclick@example.com")
+        token = generate_token("oneclick@example.com")
+        resp = self.client.post(
+            f"{self.URL}?token={token}",
+            data="List-Unsubscribe=One-Click",
+            content_type="application/x-www-form-urlencoded")
+        self.assertEqual(resp.status_code, 200, resp.data)
+        profile.refresh_from_db()
+        self.assertTrue(
+            CustomerProfile.objects.get(
+                pk=profile.pk).sms_marketing_opt_out)

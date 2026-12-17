@@ -2091,10 +2091,10 @@ gateway concept with no email equivalent.
   shape as SMS (`POST .../send/`, `.../cancel/`, `GET .../preview/`,
   `POST .../test-send/`, `pending`/`in_progress`/`sent`/`failed`/
   `skipped`/`cancelled` counts, `GET /api/v1/email-logs/?campaign=<id>`).
-  A scheduled campaign's `scheduled_at` has no campaign timezone to read
-  a naive time in (SMS has `SMS_CAMPAIGN_TIMEZONE` for its quiet-hours
-  warning and schedule parsing); an email campaign's `scheduled_at` is
-  read as given, so the client sends an offset.
+  `scheduled_at` without an offset is read in `SMS_CAMPAIGN_TIMEZONE`
+  (default `Asia/Dhaka`), the same store-timezone setting email
+  campaigns already use for their "today" summary window — there is no
+  separate `EMAIL_CAMPAIGN_TIMEZONE`, deliberately, same as the summary.
 - **One-click unsubscribe (RFC 8058):** every campaign (and campaign
   test-send) email carries a `List-Unsubscribe` + `List-Unsubscribe-Post:
   List-Unsubscribe=One-Click` header, and a footer link in the body, both

@@ -154,7 +154,9 @@ class EmailCampaignSendSerializer(serializers.Serializer):
     scheduled_at = serializers.DateTimeField(
         required=False,
         allow_null=True,
-        help_text="Omit to send now.",
+        help_text=(
+            "Omit to send now. A time without an offset is read in the "
+            "campaign timezone (SMS_CAMPAIGN_TIMEZONE_SETTINGS)."),
     )
 
 

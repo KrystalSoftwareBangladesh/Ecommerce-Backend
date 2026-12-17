@@ -1,5 +1,9 @@
 # email_api/views/v1/email_campaign.py
+from zoneinfo import ZoneInfo
+
+from django.conf import settings
 from django.db import transaction
+from django.utils import timezone
 
 from django_filters.rest_framework import DjangoFilterBackend
 
@@ -136,7 +140,11 @@ class EmailCampaignViewSet(
     def send(self, request, pk=None):
         campaign = self.get_object()
         serializer = EmailCampaignSendSerializer(data=request.data)
-        serializer.is_valid(raise_exception=True)
+        # A time without an offset is read in the store's timezone, the
+        # same SMS_CAMPAIGN_TIMEZONE campaign emails already use for
+        # their "today" summary window (see services/summary.py).
+        with timezone.override(ZoneInfo(settings.SMS_CAMPAIGN_TIMEZONE)):
+            serializer.is_valid(raise_exception=True)
         campaign, warnings = campaign_service.start_campaign(
             campaign.pk, request.user,
             scheduled_at=serializer.validated_data.get("scheduled_at"))

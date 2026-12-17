@@ -18,6 +18,7 @@ from django.conf import settings
 from django.db import transaction
 from django.db.models import Count, Q
 from django.utils import timezone
+from django.utils.html import strip_tags
 
 from rest_framework.exceptions import ValidationError
 
@@ -340,7 +341,7 @@ def send_test(campaign, email, user):
     body = templates.render_for_user(campaign.body, user)
     human_url, one_click_url = unsubscribe_links(email)
     html_body = body + unsubscribe_footer_html(human_url)
-    text_body = body + unsubscribe_footer_text(human_url)
+    text_body = strip_tags(body) + unsubscribe_footer_text(human_url)
     return EmailService.queue(
         email_type=EmailType.CAMPAIGN,
         recipient=email,
@@ -442,7 +443,9 @@ def _dispatch_batch(campaign_id, now):
                 metadata={
                     "campaign_id": campaign.pk,
                     "html_body": body + unsubscribe_footer_html(human_url),
-                    "text_body": body + unsubscribe_footer_text(human_url),
+                    "text_body": (
+                        strip_tags(body)
+                        + unsubscribe_footer_text(human_url)),
                     "unsubscribe_one_click_url": one_click_url,
                 },
             ))
