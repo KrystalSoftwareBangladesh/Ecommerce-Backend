@@ -32,6 +32,9 @@ class SmsCampaignSummarySerializer(serializers.Serializer):
     total = serializers.IntegerField()
     by_status = serializers.DictField(child=serializers.IntegerField())
     next_scheduled_at = serializers.DateTimeField(allow_null=True)
+    stalled = serializers.IntegerField(
+        help_text="Campaigns whose dispatcher is overdue (Beat or the "
+                  "worker is probably stopped).")
     messages = SmsCampaignMessagesSerializer()
 
 

@@ -11,6 +11,7 @@ from rest_framework.exceptions import ValidationError
 
 from sms_api.constants import CampaignStatus, SmsStatus
 from customer_api.models import CustomerProfile
+from sms_api.services.campaign_health import count_stalled
 from sms_api.models import (
     SmsCampaign, SmsContact, SmsContactList, SmsDoNotMessage, SmsLog,
 )
@@ -92,6 +93,7 @@ def campaign_summary(period):
         "total": sum(statuses.values()),
         "by_status": statuses,
         "next_scheduled_at": next_scheduled_at,
+        "stalled": count_stalled(),
         "messages": {
             key: messages[key]
             for key in ("total", "sent", "failed", "in_progress",

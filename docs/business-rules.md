@@ -810,6 +810,16 @@ many customers, batch by batch (`sms_api.SmsCampaign`).
   the customer's active state are **checked again for each batch**; an
   ineligible recipient is `SKIPPED`. The stale-SMS recovery job is
   unaffected because waiting recipients have no `SmsLog`.
+- **Stalled campaigns (issue #777):** a campaign is *stalled* when the
+  dispatcher is overdue: `SENDING` with `next_batch_at` more than
+  `SMS_CAMPAIGN_STALL_AFTER` seconds in the past (default 300), or
+  `SCHEDULED` that long past `scheduled_at`. It means Celery Beat or the
+  worker is probably stopped (normal lateness is under about 90 seconds).
+  The campaign list and detail return `stalled` and `overdue_seconds`
+  (null when not stalled) and the campaigns summary returns `stalled` (a
+  count). It only reports: nothing is sent, resumed or cancelled, and
+  because progress is in the database, restarting Beat/the worker resumes
+  the campaign without resending.
 - **Send now or schedule:** `POST .../send/` sends now, or with
   `scheduled_at` (at least a minute ahead; a time without an offset is read
   in `SMS_CAMPAIGN_TIMEZONE`, default `Asia/Dhaka`). Sending twice is refused.
