@@ -1935,6 +1935,39 @@ a code sent by SMS, like email verification.
 
 ---
 
+## Email campaigns
+
+An admin email-campaigns feature, mirroring [SMS](#sms) and its templates,
+contact lists, do-not-message list and campaigns, for the email channel.
+Transactional email (verification, password reset, order emails) is
+unaffected and keeps using `EMAIL_TEMPLATE_REGISTRY` (see [Emails](#emails)).
+
+### Email templates
+
+First step (issue #781): reusable subject + HTML body an email campaign
+can start from (`email_api.EmailTemplate`).
+
+- A template has a name, subject and body. The name is unique
+  case-insensitively, spaces collapsed, and a deleted template keeps its
+  name taken. Delete is a soft delete (`is_active`); there is no restore
+  yet.
+- Placeholders: `{first_name}`, `{full_name}` and `{store}` (the store
+  address, `FRONTEND_BASE_URL`, as in the SMS templates). A customer
+  without a name gets `Customer`. Anything else in braces, an unbalanced
+  `{`/`}`, a subject over 255 characters or a body over 50,000 characters
+  is rejected when saving. Rendering is plain substitution, never
+  `str.format` or Django's `Template()`, so an admin-authored body cannot
+  reach attributes or execute template tags, and a name that itself
+  contains `{store}` is not expanded.
+- API `/api/v1/email-templates/`: standard model permissions
+  (`email_api.view/add/change/delete_emailtemplate`); search by name,
+  subject or body. `POST /api/v1/email-templates/preview/` renders a
+  sample subject/body for a sample name; it sends and saves nothing.
+- Templates are for **promotional** campaigns (next issues). They do not
+  change transactional email, which keeps its own registry-backed text.
+
+---
+
 ## Permissions
 
 Protected endpoints require authentication.
