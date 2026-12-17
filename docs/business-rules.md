@@ -1966,6 +1966,27 @@ can start from (`email_api.EmailTemplate`).
 - Templates are for **promotional** campaigns (next issues). They do not
   change transactional email, which keeps its own registry-backed text.
 
+### Email do-not-message list
+
+Second step (issue #783): addresses that must never get promotional
+email (`email_api.EmailDoNotMessage`), mirroring
+[SMS do-not-message](#imported-contact-lists-and-the-do-not-message-list).
+
+- Stored canonically (stripped, lower-cased), so the same address always
+  matches whatever case it is sent or imported in.
+- The opt-out flag is **shared with SMS**: `CustomerProfile`'s
+  `sms_marketing_opt_out` (see [Promotional SMS
+  opt-out](#promotional-sms-opt-out)) covers both channels — there is no
+  separate email-only opt-out. An opted-out customer is skipped for both
+  promotional SMS and promotional email campaigns.
+- API `/api/v1/email-do-not-message/`: standard model permissions
+  (`email_api.view/add/delete_emaildonotmessage`); search by address or
+  note; no update. `GET .../summary/` returns blocked addresses and
+  active customers who opted out (the same opted-out count the SMS
+  summary reports, since the flag is shared).
+- Never affects transactional email (verification, password reset, order
+  emails).
+
 ---
 
 ## Permissions
