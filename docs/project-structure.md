@@ -80,10 +80,11 @@ Ecommerce-Backend/
 ├── email_api/                        # email log, verification, order notifications, templates, contact lists
 │   ├── models/{email_contact.py,email_log.py,email_template.py,email_verification.py,order_notification_recipient.py}
 │   │                                 # email_contact.py: EmailContactList, EmailContact, EmailDoNotMessage
-│   ├── serializers/{email_contact.py,email_template.py,email_verification.py,order_notification_recipient.py}
+│   ├── serializers/{email_contact.py,email_log.py,email_template.py,email_verification.py,order_notification_recipient.py}
 │   ├── services/{contacts.py,email.py,email_verification.py,order_notification.py,summary.py,templates.py}
-│   ├── views/v1/{email_contact.py,email_template.py,order_notification_recipient.py}
-│   ├── urls/{__init__.py,v1.py}        # /api/v1/email-templates/, /email-do-not-message/, /email-contact-lists/
+│   ├── views/v1/{email_contact.py,email_log.py,email_template.py,order_notification_recipient.py}
+│   ├── urls/{__init__.py,v1.py}        # /api/v1/email-templates/, /email-do-not-message/, /email-contact-lists/, /email-logs/
+│   ├── filters.py                   # EmailLogFilter (status=, email_type, provider)
 │   ├── templates/emails/            # one .txt + .html pair per EmailType
 │   ├── constants.py                 # EmailType, EmailStatus, template registry
 │   ├── tasks.py                     # Celery send + stale-log recovery
