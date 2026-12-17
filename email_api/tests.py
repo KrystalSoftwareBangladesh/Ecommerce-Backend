@@ -863,3 +863,285 @@ class EmailDoNotMessageSummaryTest(TestCase):
         response = self.client.get(self.URL)
         self.assertEqual(
             response.data, {"blocked": 2, "customers_opted_out": 1})
+
+
+# ── Email contact lists ──────────────────────
+
+
+def make_email_contact_list(name, rows, user=None, active=True):
+    """A contact list with `(email, name)` rows, saved directly."""
+    from email_api.models import EmailContact, EmailContactList
+    contact_list = EmailContactList.objects.create(
+        name=name, source="test", consent_confirmed=True,
+        created_by=user, is_active=active)
+    EmailContact.objects.bulk_create([
+        EmailContact(contact_list=contact_list, email=e, name=n)
+        for e, n in rows])
+    return contact_list
+
+
+def _xlsx_bytes(rows):
+    import io
+    from openpyxl import Workbook
+    workbook = Workbook()
+    sheet = workbook.active
+    for row in rows:
+        sheet.append(row)
+    out = io.BytesIO()
+    workbook.save(out)
+    return out.getvalue()
+
+
+class EmailContactParseTest(TestCase):
+    """The import parser, shared by preview and import."""
+
+    def parse(self, text):
+        from email_api.services import contacts
+        return contacts.parse_contacts(text)
+
+    def test_without_a_header_first_column_is_email_second_is_name(self):
+        out = self.parse("rina@example.com,Rina Akter\nsam@example.com\n")
+        self.assertEqual(out["rows"], [
+            ("rina@example.com", "Rina Akter"), ("sam@example.com", "")])
+        self.assertEqual(out["total_rows"], 2)
+
+    def test_with_a_header_in_any_order_and_delimiter(self):
+        out = self.parse(
+            "Name;Email\nRina;rina@example.com\nSam;sam@example.com\n")
+        self.assertEqual(out["rows"], [
+            ("rina@example.com", "Rina"), ("sam@example.com", "Sam")])
+
+    def test_invalid_rows_are_reported_and_skipped(self):
+        out = self.parse(
+            "email,name\nrina@example.com,Rina\nnot-an-email,Bad\n")
+        self.assertEqual(out["rows"], [("rina@example.com", "Rina")])
+        self.assertEqual(out["invalid_total"], 1)
+        self.assertEqual(out["invalid"][0]["row"], 3)
+
+    def test_duplicates_in_the_file_are_counted_once(self):
+        out = self.parse(
+            "rina@example.com\nRina@Example.com\nsam@example.com\n")
+        self.assertEqual(
+            out["rows"], [("rina@example.com", ""), ("sam@example.com", "")])
+        self.assertEqual(out["duplicates"], 1)
+
+    def test_a_blank_body_is_rejected(self):
+        from rest_framework.exceptions import ValidationError
+        with self.assertRaises(ValidationError):
+            self.parse("   ")
+
+
+class EmailContactListServiceTest(TestCase):
+    """create_contact_list / append_contacts / delete_contact_list."""
+
+    def test_create_skips_do_not_email_and_reports_existing_customers(self):
+        from email_api.models import EmailDoNotMessage
+        from email_api.services import contacts
+
+        EmailDoNotMessage.objects.create(email="blocked@example.com")
+        from customer_api.models import CustomerProfile
+        from user_api.models import User
+        cust = User.objects.create_user(
+            username="exist-cust", email="exist@example.com",
+            password="TestPass123!", role="CUSTOMER")
+        CustomerProfile.objects.create(
+            user=cust, customer_type="WEBSITE", is_active=True)
+
+        text = "a@example.com\nblocked@example.com\nexist@example.com\n"
+        contact_list, report = contacts.create_contact_list(
+            "Event", "sheet", True, text, None)
+        self.assertEqual(report["to_add"], 2)
+        self.assertEqual(report["do_not_message"], 1)
+        self.assertEqual(report["already_customers"], 1)
+        self.assertEqual(contact_list.contacts.count(), 2)
+
+    def test_create_requires_consent(self):
+        from rest_framework.exceptions import ValidationError
+        from email_api.services import contacts
+        with self.assertRaises(ValidationError):
+            contacts.create_contact_list(
+                "Event", "", False, "a@example.com\n", None)
+
+    def test_create_with_no_valid_rows_is_rejected(self):
+        from rest_framework.exceptions import ValidationError
+        from email_api.services import contacts
+        with self.assertRaises(ValidationError):
+            contacts.create_contact_list(
+                "Event", "", True, "not-an-email\n", None)
+
+    def test_append_skips_addresses_already_in_the_list(self):
+        from email_api.services import contacts
+        contact_list = make_email_contact_list(
+            "L", [("a@example.com", "A")])
+        report = contacts.append_contacts(
+            contact_list, True, "a@example.com\nb@example.com\n", None)
+        self.assertEqual(report["already_in_list"], 1)
+        self.assertEqual(report["to_add"], 1)
+        self.assertEqual(contact_list.contacts.count(), 2)
+
+    def test_delete_removes_the_list_and_its_contacts(self):
+        from email_api.models import EmailContactList
+        from email_api.services import contacts
+        contact_list = make_email_contact_list(
+            "L", [("a@example.com", "A")])
+        contacts.delete_contact_list(contact_list, None)
+        row = EmailContactList.objects.get(pk=contact_list.pk)
+        self.assertFalse(row.is_active)
+        self.assertEqual(row.contacts.count(), 0)
+
+
+class EmailContactListApiTest(TestCase):
+    """/api/v1/email-contact-lists/, mirroring SmsContactListViewSet."""
+
+    URL = "/api/v1/email-contact-lists/"
+    CSV = "email,name\na@example.com,Rina\nb@example.com,Sam\nbad,X\n"
+
+    def setUp(self):
+        from rest_framework.test import APIClient
+        self.staff = self._user(
+            "ectc-staff", ["view", "add", "change", "delete"])
+        self.client = APIClient()
+        self.client.force_authenticate(user=self.staff)
+
+    def _user(self, username, actions):
+        from django.contrib.auth.models import Permission
+        from user_api.models import User
+        user = User.objects.create_user(
+            username=username, email=f"{username}@example.com",
+            password="TestPass123!", role="STAFF")
+        user.user_permissions.add(*Permission.objects.filter(
+            content_type__app_label="email_api",
+            codename__in=[f"{a}_emailcontactlist" for a in actions]))
+        return user
+
+    def _create(self, **extra):
+        payload = {"name": "Event", "source": "sheet", "text": self.CSV,
+                   "consent_confirmed": True}
+        payload.update(extra)
+        return self.client.post(self.URL, payload, format="json")
+
+    def test_create_imports_and_reports(self):
+        resp = self._create()
+        self.assertEqual(resp.status_code, 201, resp.data)
+        self.assertEqual(resp.data["contact_count"], 2)
+        self.assertEqual(resp.data["import"]["invalid"], 1)
+
+    def test_preview_reports_without_saving(self):
+        from email_api.models import EmailContactList, EmailDoNotMessage
+        EmailDoNotMessage.objects.create(email="b@example.com")
+        resp = self.client.post(
+            self.URL + "import-preview/", {"text": self.CSV}, format="json")
+        self.assertEqual(resp.status_code, 200, resp.data)
+        self.assertEqual(resp.data["total_rows"], 3)
+        self.assertEqual(resp.data["valid"], 2)
+        self.assertEqual(resp.data["to_add"], 1)
+        self.assertEqual(resp.data["do_not_message"], 1)
+        self.assertEqual(resp.data["invalid"], 1)
+        self.assertEqual(EmailContactList.objects.count(), 0)
+
+    def test_preview_and_create_accept_a_file_upload(self):
+        from django.core.files.uploadedfile import SimpleUploadedFile
+        upload = SimpleUploadedFile(
+            "c.csv", self.CSV.encode("utf-8-sig"), content_type="text/csv")
+        resp = self.client.post(
+            self.URL + "import-preview/", {"file": upload},
+            format="multipart")
+        self.assertEqual(resp.status_code, 200, resp.data)
+        self.assertEqual(resp.data["valid"], 2)
+
+    def test_preview_and_create_accept_an_excel_upload(self):
+        from django.core.files.uploadedfile import SimpleUploadedFile
+        upload = SimpleUploadedFile(
+            "c.xlsx", _xlsx_bytes([
+                ["email", "name"], ["a@example.com", "Rina"],
+                ["b@example.com", "Sam"]]),
+            content_type="application/vnd.openxmlformats-officedocument."
+            "spreadsheetml.sheet")
+        resp = self.client.post(
+            self.URL, {"name": "From file", "file": upload,
+                       "consent_confirmed": "true"}, format="multipart")
+        self.assertEqual(resp.status_code, 201, resp.data)
+        self.assertEqual(resp.data["contact_count"], 2)
+
+    def test_append_and_append_preview(self):
+        pk = self._create().data["id"]
+        preview = self.client.post(
+            f"{self.URL}{pk}/import-preview/",
+            {"text": "a@example.com\nc@example.com\n"}, format="json")
+        self.assertEqual(preview.data["already_in_list"], 1)
+        self.assertEqual(preview.data["to_add"], 1)
+        appended = self.client.post(
+            f"{self.URL}{pk}/import/",
+            {"text": "a@example.com\nc@example.com\n",
+             "consent_confirmed": True}, format="json")
+        self.assertEqual(appended.status_code, 200, appended.data)
+        self.assertEqual(appended.data["to_add"], 1)
+
+    def test_contacts_action_lists_and_searches(self):
+        pk = self._create().data["id"]
+        resp = self.client.get(f"{self.URL}{pk}/contacts/")
+        self.assertEqual(resp.data["count"], 2)
+        resp = self.client.get(f"{self.URL}{pk}/contacts/?search=rina")
+        self.assertEqual(
+            [r["email"] for r in resp.data["results"]], ["a@example.com"])
+
+    def test_delete_removes_the_list(self):
+        pk = self._create().data["id"]
+        self.assertEqual(
+            self.client.delete(f"{self.URL}{pk}/").status_code, 204)
+        self.assertEqual(self.client.get(self.URL).data["count"], 0)
+
+    def test_the_name_is_unique_ignoring_case(self):
+        self.assertEqual(self._create().status_code, 201)
+        self.assertEqual(self._create(name="EVENT").status_code, 400)
+
+    def test_search(self):
+        self._create(name="Eid")
+        self._create(name="Sale", text="z@example.com\n")
+        resp = self.client.get(self.URL + "?search=eid")
+        self.assertEqual([r["name"] for r in resp.data["results"]], ["Eid"])
+
+    def test_append_needs_change_permission(self):
+        pk = self._create().data["id"]
+        viewer = self._user("ectc-view", ["view"])
+        from rest_framework.test import APIClient
+        client = APIClient()
+        client.force_authenticate(user=viewer)
+        resp = client.post(
+            f"{self.URL}{pk}/import/",
+            {"text": "x@example.com\n", "consent_confirmed": True},
+            format="json")
+        self.assertEqual(resp.status_code, 403)
+
+
+class EmailContactListSummaryTest(TestCase):
+    """GET .../email-contact-lists/summary/, mirroring the SMS one."""
+
+    URL = "/api/v1/email-contact-lists/summary/"
+
+    def setUp(self):
+        from rest_framework.test import APIClient
+        from user_api.models import User
+        self.client = APIClient()
+        self.staff = User.objects.create_user(
+            username="ectc-sum", email="ectc-sum@example.com",
+            password="TestPass123!", role="STAFF")
+        self.client.force_authenticate(user=self.staff)
+
+    def _grant(self, *codenames):
+        from django.contrib.auth.models import Permission
+        from user_api.models import User
+        self.staff.user_permissions.add(*Permission.objects.filter(
+            content_type__app_label="email_api", codename__in=codenames))
+        self.staff = User.objects.get(pk=self.staff.pk)
+        self.client.force_authenticate(user=self.staff)
+
+    def test_counts_active_lists_and_their_addresses(self):
+        self._grant("view_emailcontactlist")
+        make_email_contact_list(
+            "One", [("a@example.com", "A"), ("b@example.com", "B")])
+        make_email_contact_list("Two", [("a@example.com", "A")])
+        make_email_contact_list(
+            "Deleted", [("c@example.com", "C")], active=False)
+        response = self.client.get(self.URL)
+        self.assertEqual(response.data, {"lists": 2, "contacts": 3})

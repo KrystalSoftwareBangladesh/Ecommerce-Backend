@@ -21,6 +21,11 @@ router.register(
     v1.EmailDoNotMessageViewSet,
     basename='email-do-not-message',
 )
+router.register(
+    r'email-contact-lists',
+    v1.EmailContactListViewSet,
+    basename='email-contact-list',
+)
 
 urlpatterns = []
 urlpatterns += router.urls
