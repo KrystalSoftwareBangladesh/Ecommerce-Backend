@@ -156,6 +156,7 @@ deployment logs SMS instead of sending them:
 | `SONGBIRD_SMS_NON_MASKED_CALLER_ID_SETTINGS` | The sender value for non-masked SMS (issue #755): a phone number that is **not** a registered mask. The gateway then delivers from its own number. It refuses an empty value. Required only for non-masked sending. |
 | `SMS_CAMPAIGN_BATCH_SIZE_SETTINGS` | Optional, default `100`. Messages of one campaign dispatched per batch (issue #706). |
 | `SMS_CAMPAIGN_BATCH_INTERVAL_SETTINGS` | Optional, default `60`. Seconds to wait between two batches of a campaign (the real gap is this plus up to one Beat tick). |
+| `SMS_CAMPAIGN_STALL_AFTER_SETTINGS` | Optional, default `300` (minimum `60`). A sending campaign whose next batch is this many seconds overdue, or a scheduled one this long past its time, is shown as stalled in the admin (Beat or the worker is probably stopped). |
 | `SMS_CAMPAIGN_TIMEZONE_SETTINGS` | Optional, default `Asia/Dhaka`. Used to read a schedule time sent without an offset and for the quiet-hours warning (9:00-21:00). |
 
 - The gateway refuses unknown IPs (status `5400`): each server's outbound

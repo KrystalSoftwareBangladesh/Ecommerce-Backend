@@ -2551,3 +2551,79 @@ class SmsListAndDoNotMessageSummaryTest(TestCase):
         response = self.client.get(self.BLOCKED)
         self.assertEqual(
             response.data, {"blocked": 2, "customers_opted_out": 1})
+
+
+class SmsCampaignStalledTest(TestCase):
+    """A campaign whose dispatcher is overdue is flagged (issue #776)."""
+
+    LIST = "/api/v1/sms-campaigns/"
+    SUMMARY = "/api/v1/sms-campaigns/summary/"
+
+    def setUp(self):
+        from sms_api.models import SmsCampaign
+
+        self.SmsCampaign = SmsCampaign
+        self.client = APIClient()
+        self.staff = User.objects.create_user(
+            username="stall@example.com", email="stall@example.com",
+            password="TestPass123!", role="STAFF")
+        self.staff.user_permissions.add(*Permission.objects.filter(
+            content_type__app_label="sms_api",
+            codename="view_smscampaign"))
+        self.staff = User.objects.get(pk=self.staff.pk)
+        self.client.force_authenticate(user=self.staff)
+        self.now = timezone.now()
+
+    def make(self, name, **fields):
+        return self.SmsCampaign.objects.create(
+            name=name, message="Hi", **fields)
+
+    def row(self, campaign):
+        data = self.client.get(f"{self.LIST}{campaign.pk}/").data
+        return data["stalled"], data["overdue_seconds"]
+
+    def test_sending_with_an_overdue_batch_is_stalled(self):
+        late = self.make("late", status="SENDING",
+                         next_batch_at=self.now - timedelta(minutes=20))
+        stalled, overdue = self.row(late)
+        self.assertTrue(stalled)
+        self.assertGreaterEqual(overdue, 20 * 60 - 5)
+
+    def test_normal_lateness_is_not_stalled(self):
+        ok = self.make("ok", status="SENDING",
+                       next_batch_at=self.now - timedelta(seconds=90))
+        self.assertEqual(self.row(ok), (False, None))
+
+    def test_scheduled_past_its_time_is_stalled(self):
+        missed = self.make("missed", status="SCHEDULED",
+                           scheduled_at=self.now - timedelta(minutes=30))
+        self.assertTrue(self.row(missed)[0])
+        future = self.make("future", status="SCHEDULED",
+                           scheduled_at=self.now + timedelta(hours=1))
+        self.assertEqual(self.row(future), (False, None))
+
+    def test_other_statuses_are_never_stalled(self):
+        old = self.now - timedelta(days=1)
+        for status_value in ("DRAFT", "COMPLETED", "CANCELLED"):
+            campaign = self.make(status_value, status=status_value,
+                                 next_batch_at=old, scheduled_at=old)
+            self.assertEqual(self.row(campaign), (False, None))
+
+    @override_settings(SMS_CAMPAIGN_STALL_AFTER=3600)
+    def test_threshold_is_a_setting(self):
+        campaign = self.make("late", status="SENDING",
+                             next_batch_at=self.now - timedelta(minutes=20))
+        self.assertEqual(self.row(campaign), (False, None))
+
+    def test_summary_counts_stalled(self):
+        self.make("late", status="SENDING",
+                  next_batch_at=self.now - timedelta(minutes=20))
+        self.make("missed", status="SCHEDULED",
+                  scheduled_at=self.now - timedelta(minutes=30))
+        self.make("ok", status="SENDING",
+                  next_batch_at=self.now - timedelta(seconds=30))
+        data = self.client.get(self.SUMMARY).data
+        self.assertEqual(data["stalled"], 2)
+
+    def test_summary_without_campaigns_has_no_stalled(self):
+        self.assertEqual(self.client.get(self.SUMMARY).data["stalled"], 0)
