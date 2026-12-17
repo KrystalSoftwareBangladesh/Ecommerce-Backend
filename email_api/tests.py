@@ -4,7 +4,7 @@ from unittest import mock
 
 from django.conf import settings
 from django.template import TemplateSyntaxError
-from django.test import TestCase
+from django.test import TestCase, override_settings
 from django.utils import timezone
 
 from email_api.constants import EmailStatus, EmailType
@@ -1327,3 +1327,422 @@ class EmailLogSummaryTest(TestCase):
         self._grant("view_emaillog")
         resp = self.client.get(self.URL + "?period=nope")
         self.assertEqual(resp.status_code, 400)
+
+
+# ── Email campaigns ──────────────────────
+
+CAMPAIGN_DELAY = "email_api.tasks.dispatch_email_campaigns_task.delay"
+
+
+def make_email_customer(n, email="", active=True, opt_out=False,
+                         first_name="Cust"):
+    """A customer account (+ profile) for campaign tests. `email=""`
+    makes a real account with no email, same as SMS's `phone=""`."""
+    from customer_api.models import CustomerProfile
+    from user_api.models import User
+    user = User.objects.create_user(
+        username=f"ecamp{n}", email=email or f"placeholder{n}@example.com",
+        password="TestPass123!", role="CUSTOMER", first_name=first_name,
+        last_name=str(n), is_active=active)
+    if not email:
+        User.objects.filter(pk=user.pk).update(email="")
+        user.refresh_from_db()
+    return CustomerProfile.objects.create(
+        user=user, customer_type="WEBSITE",
+        is_active=active, sms_marketing_opt_out=opt_out)
+
+
+@override_settings(
+    EMAIL_CAMPAIGN_BATCH_SIZE=2, EMAIL_CAMPAIGN_BATCH_INTERVAL=60)
+class EmailCampaignServiceTest(TestCase):
+    """Audience, batch sending, schedule and cancel, mirroring SMS."""
+
+    def setUp(self):
+        from user_api.models import User
+        self.staff = User.objects.create_user(
+            username="ecamp-staff", email="ecamp-staff@example.com",
+            password="TestPass123!", role="STAFF", first_name="Sam")
+        patcher = mock.patch(DELAY)
+        self.delay = patcher.start()
+        self.addCleanup(patcher.stop)
+        kick = mock.patch(CAMPAIGN_DELAY)
+        kick.start()
+        self.addCleanup(kick.stop)
+
+    def campaign(self, subject="Hi {first_name}!", body="Hi {first_name}!",
+                 **kwargs):
+        from email_api.models import EmailCampaign
+        return EmailCampaign.objects.create(
+            name="Sale", subject=subject, body=body,
+            created_by=self.staff, **kwargs)
+
+    def audience(self, campaign):
+        from collections import Counter
+        from email_api.services import campaign as svc
+        skipped = Counter()
+        rows = [
+            (e.user.pk if e.user else None, e.email)
+            for e in svc.iter_audience(campaign, skipped)]
+        return rows, dict(skipped)
+
+    def test_audience_rules(self):
+        a = make_email_customer(1, "a@example.com")
+        make_email_customer(2, "")                       # no email
+        make_email_customer(3, "c@example.com", active=False)
+        make_email_customer(4, "d@example.com", opt_out=True)
+        rows, skipped = self.audience(self.campaign())
+        self.assertEqual(rows, [(a.user_id, "a@example.com")])
+        self.assertEqual(skipped, {"NO_EMAIL": 1, "OPTED_OUT": 1})
+
+    def test_the_same_address_in_two_accounts_gets_one_email(self):
+        from django.contrib.auth.models import Permission  # noqa: F401
+        first = make_email_customer(1, "dup@example.com")
+        # A second account cannot share the unique User.email in this
+        # codebase, so duplication here comes from a contact list
+        # mirroring a customer's own address instead.
+        from email_api.models import EmailContactList
+        from email_api.tests import make_email_contact_list
+        contact_list = make_email_contact_list(
+            "Dup", [("dup@example.com", "Someone")], user=self.staff)
+        campaign = self.campaign()
+        campaign.contact_lists.add(contact_list)
+        rows, skipped = self.audience(campaign)
+        self.assertEqual(rows, [(first.user_id, "dup@example.com")])
+        self.assertEqual(skipped, {"DUPLICATE": 1})
+        self.assertTrue(EmailContactList.objects.filter(
+            pk=contact_list.pk).exists())
+
+    def test_selected_audience_accounts_for_everyone_chosen(self):
+        from email_api.constants import AudienceType
+        chosen = make_email_customer(1, "chosen@example.com")
+        gone = make_email_customer(2, "gone@example.com", active=False)
+        make_email_customer(3, "other@example.com")
+        campaign = self.campaign(audience_type=AudienceType.SELECTED)
+        campaign.customers.set([chosen, gone])
+        rows, skipped = self.audience(campaign)
+        self.assertEqual(rows, [(chosen.user_id, "chosen@example.com")])
+        self.assertEqual(skipped, {"INACTIVE": 1})
+
+    def test_preview_counts_recipients_and_samples(self):
+        from email_api.services import campaign as svc
+        make_email_customer(1, "one@example.com")
+        make_email_customer(2, "two@example.com")
+        campaign = self.campaign(body="Hi {first_name} — {store}")
+        result = svc.preview_campaign(campaign)
+        self.assertEqual(result["recipients"], 2)
+        self.assertEqual(len(result["samples"]), 2)
+
+    def test_start_snapshots_the_audience_but_creates_no_message(self):
+        from email_api.constants import CampaignStatus
+        from email_api.models import EmailCampaignRecipient, EmailLog
+        from email_api.services import campaign as svc
+        for n in range(1, 4):
+            make_email_customer(n, f"c{n}@example.com")
+        campaign = self.campaign()
+        started, _ = svc.start_campaign(campaign.pk, self.staff)
+        self.assertEqual(started.status, CampaignStatus.SENDING)
+        self.assertEqual(started.total_recipients, 3)
+        self.assertEqual(
+            EmailCampaignRecipient.objects.filter(
+                campaign=campaign).count(), 3)
+        self.assertEqual(EmailLog.objects.count(), 0)
+        self.delay.assert_not_called()
+
+    def test_sending_goes_batch_by_batch_and_never_twice(self):
+        from email_api.constants import CampaignStatus, EmailType
+        from email_api.models import EmailLog
+        from email_api.services import campaign as svc
+        for n in range(1, 6):
+            make_email_customer(n, f"c{n}@example.com")
+        campaign = self.campaign()
+        t0 = timezone.now()
+        svc.start_campaign(campaign.pk, self.staff, now=t0)
+
+        def tick(when):
+            with self.captureOnCommitCallbacks(execute=True):
+                return svc.run_campaign_dispatch(now=when)
+
+        self.assertEqual(tick(t0)["dispatched"], 2)
+        self.assertEqual(self.delay.call_count, 2)
+        # Still inside the gap: nothing more is sent.
+        self.assertEqual(tick(t0 + timedelta(seconds=30))["dispatched"], 0)
+        self.assertEqual(tick(t0 + timedelta(seconds=61))["dispatched"], 2)
+        campaign.refresh_from_db()
+        self.assertEqual(campaign.status, CampaignStatus.SENDING)
+        self.assertEqual(tick(t0 + timedelta(seconds=125))["dispatched"], 1)
+        campaign.refresh_from_db()
+        self.assertEqual(campaign.status, CampaignStatus.COMPLETED)
+        self.assertIsNotNone(campaign.finished_at)
+        self.assertEqual(tick(t0 + timedelta(seconds=999))["dispatched"], 0)
+        emails = list(EmailLog.objects.values_list("recipient", flat=True))
+        self.assertEqual(len(emails), 5)
+        self.assertEqual(len(set(emails)), 5)
+        self.assertEqual(self.delay.call_count, 5)
+        log = EmailLog.objects.get(recipient="c1@example.com")
+        self.assertEqual(log.email_type, EmailType.CAMPAIGN)
+        self.assertEqual(log.campaign_id, campaign.pk)
+        self.assertIn("Hi Cust!", log.metadata["html_body"])
+        self.assertIn(
+            "unsubscribe", log.metadata["html_body"].lower())
+
+    def test_a_restart_resumes_where_it_stopped(self):
+        from email_api.models import EmailLog
+        from email_api.services import campaign as svc
+        for n in range(1, 4):
+            make_email_customer(n, f"c{n}@example.com")
+        campaign = self.campaign()
+        t0 = timezone.now()
+        svc.start_campaign(campaign.pk, self.staff, now=t0)
+        with self.captureOnCommitCallbacks(execute=True):
+            svc.run_campaign_dispatch(now=t0)
+        with self.captureOnCommitCallbacks(execute=True):
+            svc.run_campaign_dispatch(now=t0 + timedelta(seconds=61))
+        self.assertEqual(EmailLog.objects.count(), 3)
+        self.assertEqual(
+            len(set(EmailLog.objects.values_list(
+                "recipient", flat=True))), 3)
+
+    def test_an_opt_out_after_the_start_is_honoured_at_send_time(self):
+        from customer_api.models import CustomerProfile
+        from email_api.constants import RecipientStatus
+        from email_api.models import EmailCampaignRecipient
+        from email_api.services import campaign as svc
+        kept = make_email_customer(1, "keep@example.com")
+        changed = make_email_customer(2, "change@example.com")
+        campaign = self.campaign()
+        t0 = timezone.now()
+        svc.start_campaign(campaign.pk, self.staff, now=t0)
+        CustomerProfile.objects.filter(pk=changed.pk).update(
+            sms_marketing_opt_out=True)
+        with self.captureOnCommitCallbacks(execute=True):
+            svc.run_campaign_dispatch(now=t0)
+        recipients = {
+            r.email: r.status
+            for r in EmailCampaignRecipient.objects.filter(
+                campaign=campaign)}
+        self.assertEqual(
+            recipients["keep@example.com"], RecipientStatus.DISPATCHED)
+        self.assertEqual(
+            recipients["change@example.com"], RecipientStatus.SKIPPED)
+        self.assertEqual(kept.pk, kept.pk)  # silence unused warnings
+
+    def test_cancel_stops_pending_recipients_and_unsent_logs(self):
+        from email_api.constants import (
+            CampaignStatus, EmailStatus, RecipientStatus,
+        )
+        from email_api.models import EmailCampaignRecipient, EmailLog
+        from email_api.services import campaign as svc
+        for n in range(1, 4):
+            make_email_customer(n, f"c{n}@example.com")
+        campaign = self.campaign()
+        t0 = timezone.now()
+        svc.start_campaign(campaign.pk, self.staff, now=t0)
+        with self.captureOnCommitCallbacks(execute=True):
+            svc.run_campaign_dispatch(now=t0)
+        unsent = EmailLog.objects.filter(campaign=campaign).first()
+        svc.cancel_campaign(campaign.pk, self.staff, now=t0)
+        campaign.refresh_from_db()
+        self.assertEqual(campaign.status, CampaignStatus.CANCELLED)
+        unsent.refresh_from_db()
+        self.assertEqual(unsent.status, EmailStatus.FAILED)
+        self.assertEqual(
+            EmailCampaignRecipient.objects.filter(
+                campaign=campaign, status=RecipientStatus.PENDING).count(),
+            0)
+
+    def test_send_test_emails_the_campaign_text_to_one_address(self):
+        from email_api.constants import EmailType
+        from email_api.services import campaign as svc
+        campaign = self.campaign(body="Hi {first_name}!")
+        with mock.patch(DELAY), self.captureOnCommitCallbacks(execute=True):
+            log = svc.send_test(campaign, "tester@example.com", self.staff)
+        self.assertEqual(log.recipient, "tester@example.com")
+        self.assertEqual(log.email_type, EmailType.CAMPAIGN)
+        self.assertEqual(log.metadata["campaign_id"], campaign.pk)
+        self.assertTrue(log.metadata["test"])
+
+    def test_a_campaign_in_use_blocks_deleting_its_contact_list(self):
+        from email_api.services.contacts import delete_contact_list
+        from email_api.tests import make_email_contact_list
+        contact_list = make_email_contact_list(
+            "Blocked", [("x@example.com", "X")], user=self.staff)
+        campaign = self.campaign()
+        campaign.contact_lists.add(contact_list)
+        with self.assertRaises(Exception):
+            delete_contact_list(contact_list, self.staff)
+        contact_list.refresh_from_db()
+        self.assertTrue(contact_list.is_active)
+
+
+class EmailCampaignApiTest(TestCase):
+    """/api/v1/email-campaigns/, mirroring SmsCampaignViewSet."""
+
+    URL = "/api/v1/email-campaigns/"
+
+    def setUp(self):
+        from rest_framework.test import APIClient
+        for target in (DELAY, CAMPAIGN_DELAY):
+            patcher = mock.patch(target)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        self.staff = self._user(
+            "ecamp-api", ["view", "add", "change"], send=True)
+        self.client = APIClient()
+        self.client.force_authenticate(user=self.staff)
+
+    def _user(self, username, actions, send=False):
+        from django.contrib.auth.models import Permission
+        from user_api.models import User
+        user = User.objects.create_user(
+            username=username, email=f"{username}@example.com",
+            password="TestPass123!", role="STAFF", first_name="Sam")
+        codes = [f"{a}_emailcampaign" for a in actions]
+        if send:
+            codes.append("send_email_campaign")
+        user.user_permissions.add(*Permission.objects.filter(
+            content_type__app_label="email_api", codename__in=codes))
+        return user
+
+    def _create(self, **extra):
+        payload = {"name": "Sale", "subject": "Sale!", "body": "Hi!"}
+        payload.update(extra)
+        return self.client.post(self.URL, payload, format="json")
+
+    def test_create_needs_its_add_permission(self):
+        anon = self._user("ecamp-none", [])
+        self.client.force_authenticate(user=anon)
+        self.assertEqual(self._create().status_code, 403)
+
+    def test_create_from_a_template_copies_its_text(self):
+        from email_api.models import EmailTemplate
+        template = EmailTemplate.objects.create(
+            name="Eid", subject="Eid Mubarak", body="Eid Mubarak {first_name}")
+        resp = self.client.post(
+            self.URL, {"name": "Eid 2026", "template": template.pk},
+            format="json")
+        self.assertEqual(resp.status_code, 201, resp.data)
+        self.assertEqual(resp.data["subject"], "Eid Mubarak")
+        self.assertEqual(resp.data["status"], "DRAFT")
+        self.assertEqual(resp.data["created_by"], self.staff.id)
+
+    def test_only_a_draft_or_scheduled_campaign_can_be_edited(self):
+        from email_api.models import EmailCampaign
+        pk = self._create().data["id"]
+        EmailCampaign.objects.filter(pk=pk).update(status="SENDING")
+        locked = self.client.patch(
+            f"{self.URL}{pk}/", {"subject": "Late"}, format="json")
+        self.assertEqual(locked.status_code, 400)
+
+    def test_send_now_requires_send_permission(self):
+        make_email_customer(1, "one@example.com")
+        viewer = self._user("ecamp-view", ["view", "add", "change"])
+        self.client.force_authenticate(user=viewer)
+        pk = self._create().data["id"]
+        resp = self.client.post(f"{self.URL}{pk}/send/", {}, format="json")
+        self.assertEqual(resp.status_code, 403)
+
+    def test_send_now_starts_the_campaign(self):
+        make_email_customer(1, "one@example.com")
+        pk = self._create().data["id"]
+        resp = self.client.post(f"{self.URL}{pk}/send/", {}, format="json")
+        self.assertEqual(resp.status_code, 200, resp.data)
+        self.assertEqual(resp.data["status"], "SENDING")
+        self.assertEqual(resp.data["total_recipients"], 1)
+
+    def test_cancel_stops_a_sending_campaign(self):
+        make_email_customer(1, "one@example.com")
+        pk = self._create().data["id"]
+        self.client.post(f"{self.URL}{pk}/send/", {}, format="json")
+        resp = self.client.post(f"{self.URL}{pk}/cancel/", {}, format="json")
+        self.assertEqual(resp.status_code, 200, resp.data)
+        self.assertEqual(resp.data["status"], "CANCELLED")
+
+    def test_preview_does_not_send_anything(self):
+        from email_api.models import EmailLog
+        make_email_customer(1, "one@example.com")
+        pk = self._create().data["id"]
+        resp = self.client.get(f"{self.URL}{pk}/preview/")
+        self.assertEqual(resp.status_code, 200, resp.data)
+        self.assertEqual(resp.data["recipients"], 1)
+        self.assertEqual(EmailLog.objects.count(), 0)
+
+    def test_test_send_queues_one_email(self):
+        pk = self._create().data["id"]
+        with self.captureOnCommitCallbacks(execute=True):
+            resp = self.client.post(
+                f"{self.URL}{pk}/test-send/",
+                {"email": "tester@example.com"}, format="json")
+        self.assertEqual(resp.status_code, 201, resp.data)
+        self.assertEqual(resp.data["recipient"], "tester@example.com")
+
+    def test_summary_needs_its_view_permission(self):
+        viewer = self._user("ecamp-sum", [])
+        self.client.force_authenticate(user=viewer)
+        self.assertEqual(
+            self.client.get(f"{self.URL}summary/").status_code, 403)
+
+
+class EmailUnsubscribeViewTest(TestCase):
+    """GET/POST /api/v1/email/unsubscribe/, public and unauthenticated."""
+
+    URL = "/api/v1/email/unsubscribe/"
+
+    def setUp(self):
+        from rest_framework.test import APIClient
+        self.client = APIClient()
+
+    def test_get_returns_the_token_s_address(self):
+        from email_api.services.unsubscribe import generate_token
+        token = generate_token("person@example.com")
+        resp = self.client.get(self.URL, {"token": token})
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp.data["email"], "person@example.com")
+
+    def test_get_rejects_an_invalid_token(self):
+        resp = self.client.get(self.URL, {"token": "not-a-real-token"})
+        self.assertEqual(resp.status_code, 400)
+
+    def test_get_rejects_an_expired_token(self):
+        from email_api.services import unsubscribe as svc
+        token = svc.generate_token("person@example.com")
+        with mock.patch.object(svc, "TOKEN_MAX_AGE", -1):
+            resp = self.client.get(self.URL, {"token": token})
+        self.assertEqual(resp.status_code, 400)
+
+    def test_post_opts_out_a_matching_customer(self):
+        from email_api.services.unsubscribe import generate_token
+        profile = make_email_customer(1, "cust@example.com")
+        token = generate_token("cust@example.com")
+        resp = self.client.post(self.URL, {"token": token}, format="json")
+        self.assertEqual(resp.status_code, 200, resp.data)
+        self.assertTrue(resp.data["unsubscribed"])
+        profile.refresh_from_db()
+        self.assertTrue(profile.sms_marketing_opt_out)
+
+    def test_post_blocks_a_non_customer_address(self):
+        from email_api.models import EmailDoNotMessage
+        from email_api.services.unsubscribe import generate_token
+        token = generate_token("nobody@example.com")
+        resp = self.client.post(self.URL, {"token": token}, format="json")
+        self.assertEqual(resp.status_code, 200, resp.data)
+        self.assertTrue(EmailDoNotMessage.objects.filter(
+            email="nobody@example.com").exists())
+
+    def test_post_is_idempotent(self):
+        from email_api.services.unsubscribe import generate_token
+        token = generate_token("twice@example.com")
+        self.client.post(self.URL, {"token": token}, format="json")
+        resp = self.client.post(self.URL, {"token": token}, format="json")
+        self.assertEqual(resp.status_code, 200)
+
+    def test_post_rejects_an_invalid_token(self):
+        resp = self.client.post(
+            self.URL, {"token": "garbage"}, format="json")
+        self.assertEqual(resp.status_code, 400)
+
+    def test_get_never_changes_anything(self):
+        from email_api.models import EmailDoNotMessage
+        from email_api.services.unsubscribe import generate_token
+        token = generate_token("readonly@example.com")
+        self.client.get(self.URL, {"token": token})
+        self.assertFalse(EmailDoNotMessage.objects.exists())
