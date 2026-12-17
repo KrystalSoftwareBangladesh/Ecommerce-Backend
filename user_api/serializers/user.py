@@ -9,7 +9,7 @@ from django.utils import timezone
 
 from drf_spectacular.utils import extend_schema_field
 
-from email_api.models import EmailVerification
+from email_api.services.email_verification import is_email_verified
 from user_api.models import User
 from user_api.phone import (
     PhoneVerifiedMixin, UserPhoneValidationMixin, clean_user_phone,
@@ -170,13 +170,7 @@ class UserProfileSerializer(UserPhoneValidationMixin, PhoneVerifiedMixin,
 
     @extend_schema_field(serializers.BooleanField())
     def get_email_verified(self, obj):
-        if not obj.email:
-            return False
-
-        return EmailVerification.objects.filter(
-            user=obj,
-            verified_at__isnull=False,
-        ).exists()
+        return is_email_verified(obj)
 
     def validate(self, data):
         return data

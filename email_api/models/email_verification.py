@@ -11,6 +11,11 @@ class EmailVerification(TimeStampedModel):
         on_delete=models.CASCADE,
         related_name="email_verifications",
     )
+    email = models.EmailField(
+        blank=True,
+        default="",
+        help_text="The address the verification link was sent to.",
+    )
     token_hash = models.CharField(
         max_length=64,
         unique=True,

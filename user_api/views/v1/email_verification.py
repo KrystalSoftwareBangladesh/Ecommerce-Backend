@@ -13,6 +13,7 @@ from email_api.models import EmailVerification
 from email_api.constants import EmailType
 from email_api.services.email import EmailService
 from email_api.services.email_verification import (
+    is_email_verified,
     EmailVerificationService,
 )
 from email_api.serializers import (
@@ -50,10 +51,7 @@ class EmailVerificationRequestView(APIView):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
-        if EmailVerification.objects.filter(
-            user=user,
-            verified_at__isnull=False,
-        ).exists():
+        if is_email_verified(user):
             return Response(
                 {"message": "Your email is already verified."},
                 status=status.HTTP_400_BAD_REQUEST,
@@ -156,10 +154,7 @@ class EmailVerificationStatusView(APIView):
         },
     )
     def get(self, request):
-        is_verified = EmailVerification.objects.filter(
-            user=request.user,
-            verified_at__isnull=False,
-        ).exists()
+        is_verified = is_email_verified(request.user)
 
         return Response(
             {

@@ -1025,9 +1025,15 @@ and `/api/v1/wishlist/` responses are unchanged.
   query, so the admin customers page can show the flags without growing
   the list response. The phone is verified when a verified record exists
   for the account's *current* phone, so a changed phone is unverified
-  again; the email is verified when the account has an email and any
-  verified email record, the same rule as `email_verified` in the users
-  API. No email or phone gives `false`. Requires
+  again; the email works the same way (issue #779): it is verified when
+  the account has an email and a verified record for that *current* email
+  (`EmailVerification.email`, compared case-insensitively), so a staff
+  email change makes the account unverified again. This is the one rule
+  behind `email_verified` in the users API, the email verification status
+  endpoint, this endpoint and the customers filter. Records from before
+  #779 were given the account's email at that time by a data migration, so
+  nobody's status changed when it was deployed. No email or phone gives
+  `false`. Requires
   `customer_api.view_customerprofile`.
 - The customers list takes `?phone_verified=true|false` and
   `?email_verified=true|false` (issue #772), with exactly these rules
