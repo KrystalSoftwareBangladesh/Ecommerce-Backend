@@ -498,3 +498,198 @@ class EmailVerificationCurrentEmailTest(TestCase):
 
         self.user.email = ""
         self.assertFalse(is_email_verified(self.user))
+
+
+# ── Email templates ──────────────────────
+
+
+class EmailTemplateServiceTest(TestCase):
+    """Placeholder rendering, mirroring sms_api.services.templates."""
+
+    def test_renders_the_placeholders(self):
+        from django.test import override_settings
+
+        from email_api.services import templates
+        with override_settings(FRONTEND_BASE_URL="https://shop.example/"):
+            text = templates.render_message(
+                "Hi {first_name} ({full_name}) from {store}",
+                first_name="Rina", full_name="Rina Akter")
+        self.assertEqual(
+            text, "Hi Rina (Rina Akter) from https://shop.example")
+
+    def test_a_missing_name_becomes_customer(self):
+        from email_api.services import templates
+        self.assertEqual(
+            templates.render_message("Hello {first_name}", first_name=None),
+            "Hello Customer")
+        self.assertEqual(
+            templates.render_message("Hello {full_name}", full_name="  "),
+            "Hello Customer")
+
+    def test_render_for_user_uses_the_account_names(self):
+        from user_api.models import User
+
+        from email_api.services import templates
+        user = User(first_name="Rina", last_name="Akter")
+        self.assertEqual(
+            templates.render_for_user("{first_name}|{full_name}", user),
+            "Rina|Rina Akter")
+
+    def test_a_value_that_looks_like_a_placeholder_is_not_expanded(self):
+        from email_api.services import templates
+        self.assertEqual(
+            templates.render_message("Hi {first_name}", first_name="{store}"),
+            "Hi {store}")
+
+    def test_body_validation(self):
+        from rest_framework.exceptions import ValidationError
+
+        from email_api.services import templates
+        self.assertEqual(
+            templates.validate_template_body("Hi {first_name}!"),
+            "Hi {first_name}!")
+        for bad in ("", "   ", "Hi {nickname}", "Hi {first_name", "a } b",
+                    "{0}", "{first_name.__class__}", "x" * 50001):
+            with self.assertRaises(ValidationError, msg=bad):
+                templates.validate_template_body(bad)
+
+    def test_subject_validation(self):
+        from rest_framework.exceptions import ValidationError
+
+        from email_api.services import templates
+        self.assertEqual(
+            templates.validate_template_subject("Hi {first_name}!"),
+            "Hi {first_name}!")
+        for bad in ("", "   ", "Hi {nickname}", "x" * 256):
+            with self.assertRaises(ValidationError, msg=bad):
+                templates.validate_template_subject(bad)
+
+
+class EmailTemplateApiTest(TestCase):
+    """/api/v1/email-templates/, mirroring sms_api's SmsTemplateApiTest."""
+
+    URL = "/api/v1/email-templates/"
+
+    def setUp(self):
+        from rest_framework.test import APIClient
+
+        self.staff = self._user("etpl-staff", "view", "add", "change",
+                                 "delete")
+        self.client = APIClient()
+        self.client.force_authenticate(user=self.staff)
+
+    def _user(self, username, *actions):
+        from django.contrib.auth.models import Permission
+
+        from user_api.models import User
+
+        user = User.objects.create_user(
+            username=username, email=f"{username}@example.com",
+            password="TestPass123!", role="STAFF")
+        user.user_permissions.add(*Permission.objects.filter(
+            content_type__app_label="email_api",
+            codename__in=[f"{a}_emailtemplate" for a in actions]))
+        return user
+
+    def _create(self, name="Big Sale", subject="A big sale!",
+                body="Hi {first_name}, don't miss it."):
+        return self.client.post(
+            self.URL,
+            {"name": name, "subject": subject, "body": body},
+            format="json")
+
+    def test_create_records_the_author(self):
+        resp = self._create()
+        self.assertEqual(resp.status_code, 201, resp.data)
+        self.assertEqual(resp.data["created_by"], self.staff.id)
+        self.assertEqual(resp.data["subject"], "A big sale!")
+
+    def test_unknown_placeholder_and_empty_fields_are_rejected(self):
+        self.assertEqual(
+            self._create(body="Hi {nickname}").status_code, 400)
+        self.assertEqual(self._create(body="  ").status_code, 400)
+        self.assertEqual(self._create(name="  ").status_code, 400)
+        self.assertEqual(self._create(subject="  ").status_code, 400)
+
+    def test_the_name_is_unique_ignoring_case_and_spaces(self):
+        self.assertEqual(self._create().status_code, 201)
+        self.assertEqual(self._create(name="big  SALE").status_code, 400)
+
+    def test_a_deleted_template_keeps_its_name_taken(self):
+        pk = self._create().data["id"]
+        self.assertEqual(
+            self.client.delete(f"{self.URL}{pk}/").status_code, 204)
+        self.assertEqual(self._create().status_code, 400)
+
+    def test_delete_is_a_soft_delete_and_hides_it(self):
+        from email_api.models import EmailTemplate
+        pk = self._create().data["id"]
+        self.client.delete(f"{self.URL}{pk}/")
+        row = EmailTemplate.objects.get(pk=pk)
+        self.assertFalse(row.is_active)
+        self.assertIsNotNone(row.deleted_at)
+        self.assertEqual(
+            self.client.get(f"{self.URL}{pk}/").status_code, 404)
+        self.assertEqual(self.client.get(self.URL).data["count"], 0)
+
+    def test_update_changes_the_text_and_can_keep_its_own_name(self):
+        pk = self._create().data["id"]
+        resp = self.client.patch(
+            f"{self.URL}{pk}/",
+            {"name": "Big Sale", "subject": "Still on!",
+             "body": "Dear {full_name}"},
+            format="json")
+        self.assertEqual(resp.status_code, 200, resp.data)
+        self.assertEqual(resp.data["body"], "Dear {full_name}")
+        self.assertEqual(resp.data["subject"], "Still on!")
+
+    def test_search(self):
+        self._create(name="Eid", subject="Eid offer", body="Eid Mubarak")
+        self._create(name="Sale", subject="Sale!", body="Big sale")
+        resp = self.client.get(self.URL + "?search=eid")
+        self.assertEqual([r["name"] for r in resp.data["results"]], ["Eid"])
+
+    def test_permissions(self):
+        from user_api.models import User
+
+        from rest_framework.test import APIClient
+
+        pk = self._create().data["id"]
+        viewer = APIClient()
+        viewer.force_authenticate(user=self._user("etpl-view", "view"))
+        self.assertEqual(viewer.get(self.URL).status_code, 200)
+        self.assertEqual(viewer.post(
+            self.URL, {"name": "x", "subject": "y", "body": "z"},
+            format="json").status_code, 403)
+        self.assertEqual(
+            viewer.delete(f"{self.URL}{pk}/").status_code, 403)
+        customer = User.objects.create_user(
+            username="etpl-cust", email="etpl-cust@example.com",
+            password="TestPass123!", role="CUSTOMER")
+        cust = APIClient()
+        cust.force_authenticate(user=customer)
+        self.assertEqual(cust.get(self.URL).status_code, 403)
+        self.assertIn(APIClient().get(self.URL).status_code, (401, 403))
+
+    def test_preview_renders_without_saving(self):
+        from email_api.models import EmailTemplate
+        resp = self.client.post(
+            self.URL + "preview/",
+            {"subject": "Hi {first_name}!",
+             "body": "Hi {first_name} — bye", "first_name": "Rina"},
+            format="json")
+        self.assertEqual(resp.status_code, 200, resp.data)
+        self.assertEqual(resp.data["subject"], "Hi Rina!")
+        self.assertEqual(resp.data["body"], "Hi Rina — bye")
+        self.assertEqual(EmailTemplate.objects.count(), 0)
+
+    def test_preview_falls_back_and_rejects_bad_placeholders(self):
+        ok = self.client.post(
+            self.URL + "preview/",
+            {"subject": "Hi {full_name}", "body": "Hi {full_name}"},
+            format="json")
+        self.assertEqual(ok.data["subject"], "Hi Customer")
+        bad = self.client.post(
+            self.URL + "preview/",
+            {"subject": "Hi", "body": "Hi {x}"}, format="json")
+        self.assertEqual(bad.status_code, 400)
