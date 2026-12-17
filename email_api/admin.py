@@ -2,6 +2,8 @@
 from django.contrib import admin
 
 from email_api.models import (
+    EmailCampaign,
+    EmailCampaignRecipient,
     EmailContact,
     EmailContactList,
     EmailDoNotMessage,
@@ -125,6 +127,46 @@ class EmailContactAdmin(admin.ModelAdmin):
         return False
 
     def has_change_permission(self, request, obj=None):
+        return False
+
+
+class EmailCampaignRecipientInline(admin.TabularInline):
+    model = EmailCampaignRecipient
+    extra = 0
+    can_delete = False
+    show_change_link = False
+    fields = ("email", "status", "skip_reason", "email_log",
+              "dispatched_at")
+    readonly_fields = fields
+    max_num = 0
+
+    def has_add_permission(self, request, obj=None):
+        return False
+
+
+@admin.register(EmailCampaign)
+class EmailCampaignAdmin(admin.ModelAdmin):
+    """Read-only: campaigns are run through the API (send, cancel)."""
+
+    list_display = (
+        "id", "name", "status", "audience_type", "total_recipients",
+        "scheduled_at", "started_at", "finished_at",
+    )
+    list_filter = ("status", "audience_type")
+    search_fields = ("name",)
+    readonly_fields = [
+        field.name for field in EmailCampaign._meta.fields
+    ]
+    exclude = ("customers",)
+    inlines = [EmailCampaignRecipientInline]
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
         return False
 
 

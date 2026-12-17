@@ -43,6 +43,13 @@ class EmailLog(TimeStampedModel):
         blank=True,
         related_name="email_logs",
     )
+    campaign = models.ForeignKey(
+        "email_api.EmailCampaign",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="email_logs",
+    )
     metadata = models.JSONField(
         default=dict,
         blank=True,

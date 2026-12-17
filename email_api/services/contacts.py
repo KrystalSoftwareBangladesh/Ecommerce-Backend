@@ -19,6 +19,7 @@ from rest_framework.exceptions import ValidationError
 
 from customer_api.models import CustomerProfile
 
+from email_api.constants import CampaignStatus
 from email_api.models import EmailContact, EmailContactList, EmailDoNotMessage
 
 MAX_IMPORT_BYTES = 5 * 1024 * 1024
@@ -217,7 +218,7 @@ def _customer_emails():
     )
 
 
-def _do_not_email_addresses():
+def do_not_email_addresses():
     return set(EmailDoNotMessage.objects.values_list("email", flat=True))
 
 
@@ -229,7 +230,7 @@ def analyze_import(parsed, contact_list=None):
     kept (the customer wins when a campaign is sent).
     """
     emails = [email for email, _ in parsed["rows"]]
-    blocked = _do_not_email_addresses() & set(emails)
+    blocked = do_not_email_addresses() & set(emails)
     existing = set()
     if contact_list is not None:
         existing = set(EmailContact.objects.filter(
@@ -311,11 +312,19 @@ def append_contacts(contact_list, consent_confirmed, text, user):
 @transaction.atomic
 def delete_contact_list(contact_list, user):
     """
-    Delete a list and its contacts. Sent history is unaffected: recipients
-    keep their own copy of the address and name.
+    Delete a list and its contacts. Refused while a draft, scheduled or
+    sending campaign uses it. Sent history is unaffected: recipients keep
+    their own copy of the address and name.
     """
     locked = EmailContactList.objects.select_for_update().get(
         pk=contact_list.pk)
+    in_use = locked.campaigns.filter(status__in=[
+        CampaignStatus.DRAFT, CampaignStatus.SCHEDULED,
+        CampaignStatus.SENDING]).values_list("name", flat=True)
+    if in_use:
+        raise ValidationError(
+            "This list is used by an unfinished campaign: "
+            + ", ".join(in_use) + ". Cancel or finish it first.")
     locked.contacts.all().delete()
     locked.updated_by = user
     locked.save(update_fields=["updated_by", "updated_at"])

@@ -25,7 +25,7 @@ class EmailLogFilter(django_filters.FilterSet):
 
     class Meta:
         model = EmailLog
-        fields = ["status", "email_type", "provider"]
+        fields = ["status", "email_type", "provider", "campaign"]
 
     def filter_queryset(self, queryset):
         statuses = self.form.cleaned_data.get("status")

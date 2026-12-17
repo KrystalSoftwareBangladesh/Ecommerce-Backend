@@ -4,15 +4,22 @@ from datetime import timedelta
 from zoneinfo import ZoneInfo
 
 from django.conf import settings
-from django.db.models import Count, Q
+from django.db.models import Count, Min, Q
 from django.utils import timezone
 
 from rest_framework.exceptions import ValidationError
 
 from customer_api.models import CustomerProfile
 
-from email_api.constants import EmailStatus
-from email_api.models import EmailContact, EmailContactList, EmailDoNotMessage
+from email_api.constants import CampaignStatus, EmailStatus
+from email_api.models import (
+    EmailCampaign,
+    EmailContact,
+    EmailContactList,
+    EmailDoNotMessage,
+    EmailLog,
+)
+from email_api.services.campaign_health import count_stalled
 
 PERIODS = ("today", "7d", "30d", "all")
 DEFAULT_PERIOD = "7d"
@@ -75,6 +82,34 @@ def message_summary(queryset, period):
     counts["failure_rate"] = failure_rate(counts["sent"], counts["failed"])
     counts["period"] = period
     return counts
+
+
+def campaign_summary(period):
+    """Campaigns by status, the next scheduled send and campaign
+    messages."""
+    by_status = dict(
+        EmailCampaign.objects.order_by().values_list("status")
+        .annotate(n=Count("id")))
+    statuses = {
+        value: by_status.get(value, 0) for value in CampaignStatus.values
+    }
+    next_scheduled_at = EmailCampaign.objects.filter(
+        status=CampaignStatus.SCHEDULED,
+    ).aggregate(at=Min("scheduled_at"))["at"]
+    messages = message_summary(
+        EmailLog.objects.filter(campaign__isnull=False), period)
+    return {
+        "period": period,
+        "total": sum(statuses.values()),
+        "by_status": statuses,
+        "next_scheduled_at": next_scheduled_at,
+        "stalled": count_stalled(),
+        "messages": {
+            key: messages[key]
+            for key in ("total", "sent", "failed", "in_progress",
+                        "failure_rate")
+        },
+    }
 
 
 def contact_list_summary():
