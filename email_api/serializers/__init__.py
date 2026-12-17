@@ -1,4 +1,8 @@
 # email_api/serializers/__init__.py
+from .email_contact import (
+    EmailDoNotMessageSerializer,
+    EmailDoNotMessageSummarySerializer,
+)
 from .email_template import (
     EmailTemplatePreviewRequestSerializer,
     EmailTemplatePreviewSerializer,
@@ -17,6 +21,8 @@ from .order_notification_recipient import (
 
 
 __all__ = [
+    'EmailDoNotMessageSerializer',
+    'EmailDoNotMessageSummarySerializer',
     'EmailTemplatePreviewRequestSerializer',
     'EmailTemplatePreviewSerializer',
     'EmailTemplateSerializer',
