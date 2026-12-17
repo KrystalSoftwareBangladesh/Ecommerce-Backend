@@ -1966,6 +1966,159 @@ can start from (`email_api.EmailTemplate`).
 - Templates are for **promotional** campaigns (next issues). They do not
   change transactional email, which keeps its own registry-backed text.
 
+### Email do-not-message list
+
+Second step (issue #783): addresses that must never get promotional
+email (`email_api.EmailDoNotMessage`), mirroring
+[SMS do-not-message](#imported-contact-lists-and-the-do-not-message-list).
+
+- Stored canonically (stripped, lower-cased), so the same address always
+  matches whatever case it is sent or imported in.
+- The opt-out flag is **shared with SMS**: `CustomerProfile`'s
+  `sms_marketing_opt_out` (see [Promotional SMS
+  opt-out](#promotional-sms-opt-out)) covers both channels — there is no
+  separate email-only opt-out. An opted-out customer is skipped for both
+  promotional SMS and promotional email campaigns.
+- API `/api/v1/email-do-not-message/`: standard model permissions
+  (`email_api.view/add/delete_emaildonotmessage`); search by address or
+  note; no update. `GET .../summary/` returns blocked addresses and
+  active customers who opted out (the same opted-out count the SMS
+  summary reports, since the flag is shared).
+- Never affects transactional email (verification, password reset, order
+  emails).
+
+### Email contact lists
+
+Third step (issue #785): imported email contact lists usable as a
+campaign audience (`email_api.EmailContactList` + `EmailContact`),
+mirroring [Imported contact lists and the do-not-message
+list](#imported-contact-lists-and-the-do-not-message-list).
+
+- A list has a name (unique case-insensitively), a source and
+  `consent_confirmed`; one imported address (canonical form: stripped,
+  lower-cased) and an optional name per contact. Delete is a soft delete
+  and removes the contacts (sent campaign history keeps its own copy of
+  the address, unaffected).
+- Import: a CSV or `.xlsx` file, or pasted text. The header row is
+  optional — `email`/`e-mail`/`mail` for the address column, `name` for
+  the name column; without one, the first column is the address and the
+  second the name. One parser serves both the preview and the real
+  import, so they can never disagree.
+- Unlike the SMS import, there is **no "leading zero" recovery option**:
+  that is a phone-only ambiguity (a spreadsheet dropping a leading 0)
+  with no email equivalent.
+- An import skips addresses already on the [do-not-email
+  list](#email-do-not-message-list) and addresses already in the list
+  (when appending); it reports how many belong to existing customers
+  (the customer account wins when a campaign is sent).
+- API `/api/v1/email-contact-lists/`: standard model permissions
+  (`email_api.view/add/change/delete_emailcontactlist`) — creating a
+  list needs `add`, appending addresses needs `change`. Importing needs
+  `consent_confirmed: true`.
+  `POST .../import-preview/` (list-level) and
+  `POST .../{id}/import-preview/` (for appending) report what an import
+  would do without saving. `POST .../{id}/import/` appends addresses.
+  `GET .../{id}/contacts/` lists a list's addresses (`?search=`).
+  `GET .../summary/` returns the number of active lists and the
+  addresses in them.
+
+### Email log and test send
+
+Fourth step (issue #787): the read-only admin surface for `EmailLog`
+that SMS already has, mirroring `SmsLogViewSet`, plus a registry bypass
+campaign sending needs.
+
+- **Registry bypass.** `EmailType.CAMPAIGN` and `EmailType.TEST` are not
+  in `EMAIL_TEMPLATE_REGISTRY`: their subject and body are admin-authored
+  text (an `EmailTemplate`, already placeholder-rendered, or a typed
+  test message), not a static Django template file. `EmailService`
+  carries the rendered HTML/text on the log's `metadata` at creation
+  time and sends that directly, never through `render_to_string()` or
+  Django's `Template()`. Every other `EmailType` is unaffected and still
+  resolves through the registry as before.
+- API `/api/v1/email-logs/`: read-only list/retrieve
+  (`email_api.view_emaillog`); `?status=` takes one or several
+  comma-separated statuses, an unknown one is a 400, same as SMS.
+  `POST .../send-test/` (new `email_api.send_test_email` permission)
+  queues one `TEST` email to `recipient` (default subject/body: a short
+  test message); `GET .../summary/` counts by status in a `period`
+  window (`today`, `7d` default, `30d`, `all`), same shape as the SMS
+  log summary.
+- **No `check-status` action.** Unlike the SMS gateway, direct SMTP has
+  no delivery-report endpoint to poll, so there is nothing to mirror
+  here: `SENT` only means the server accepted the message for delivery.
+
+### Email campaigns (bulk send)
+
+Fifth and final step (issue #789): one promotional email sent to many
+customers, batch by batch (`email_api.EmailCampaign`), mirroring [bulk
+SMS campaigns](#sms-campaigns) closely; differences are called out
+below. There is no `sender_type`: that is an SMS masked/non-masked
+gateway concept with no email equivalent.
+
+- **Subject/body:** copied from a template (or typed) when the campaign
+  is created, so a later template edit never changes it. Same
+  placeholders and validation as [email templates](#email-templates). A
+  `DRAFT` or `SCHEDULED` campaign can be edited; once `SENDING`,
+  `COMPLETED` or `CANCELLED` it is locked, exactly as SMS campaigns are.
+- **Audience:** all customers, customers chosen by hand, or none
+  (imported lists only) (`audience_type`). Eligible means an active
+  customer with an email address (`User.email` — `CustomerProfile` has
+  no separate email field, so there is no "two forms of the same
+  address" case the way SMS has `User.phone`/profile phone) who has not
+  opted out of promotional email. **One email per distinct address**:
+  the lowest customer id wins over an imported contact with the same
+  address, and a customer always wins over a contact. Skips are counted
+  by reason (`OPTED_OUT`, `NO_EMAIL`, `INVALID_EMAIL`, `DUPLICATE`,
+  `DO_NOT_MESSAGE`, `INACTIVE` for customers chosen by hand).
+- **Opted out:** the opt-out flag is the same
+  `CustomerProfile.sms_marketing_opt_out` [shared with
+  SMS](#email-do-not-message-list) — unsubscribing from one channel
+  unsubscribes from both, by the user's own design decision, not a
+  per-channel preference. A non-customer address instead goes on the
+  [do-not-email list](#email-do-not-message-list).
+- **Snapshot, batch sending, stalled detection:** identical in shape to
+  SMS — `EmailCampaignRecipient` rows at start, a Celery Beat dispatcher
+  (`dispatch-email-campaigns`) turning the next
+  `EMAIL_CAMPAIGN_BATCH_SIZE` (default 100) pending recipients into
+  `EmailLog`s (type `CAMPAIGN`) every `EMAIL_CAMPAIGN_BATCH_INTERVAL`
+  seconds (default 60), re-checking opt-out/do-not-email per batch, and
+  `EMAIL_CAMPAIGN_STALL_AFTER` (default 300) stall detection
+  (`stalled`/`overdue_seconds` on list/detail, `stalled` count on the
+  summary). All state is in the database, so a restart resumes without
+  resending.
+- **Send now or schedule, cancel, preview, test send, progress:** same
+  shape as SMS (`POST .../send/`, `.../cancel/`, `GET .../preview/`,
+  `POST .../test-send/`, `pending`/`in_progress`/`sent`/`failed`/
+  `skipped`/`cancelled` counts, `GET /api/v1/email-logs/?campaign=<id>`).
+  `scheduled_at` without an offset is read in `SMS_CAMPAIGN_TIMEZONE`
+  (default `Asia/Dhaka`), the same store-timezone setting email
+  campaigns already use for their "today" summary window — there is no
+  separate `EMAIL_CAMPAIGN_TIMEZONE`, deliberately, same as the summary.
+- **One-click unsubscribe (RFC 8058):** every campaign (and campaign
+  test-send) email carries a `List-Unsubscribe` + `List-Unsubscribe-Post:
+  List-Unsubscribe=One-Click` header, and a footer link in the body, both
+  built from a signed, time-limited token (`email_api.services.
+  unsubscribe`, 180-day expiry) naming the address — no login or lookup
+  needed to verify it. `GET/POST /api/v1/email/unsubscribe/` is public
+  and unauthenticated (`?token=`): `GET` returns the address for a
+  confirmation page to show; `POST` applies the unsubscribe (the shared
+  opt-out flag for a matching customer, a do-not-email entry otherwise)
+  and is what a mail client's one-click button calls directly. The
+  header's URL uses `API_BASE_URL_SETTINGS` (this backend's own public
+  host — it is a separate domain from the frontend in production, see
+  `NUXT_PUBLIC_API_BASE`); unset, campaign email simply goes out with no
+  `List-Unsubscribe` header, since there is no other host to build one
+  from. The storefront confirmation page itself
+  (`bestcomputerbub.com`'s `/unsubscribe/`) is a separate, frontend-repo
+  task; until it ships, the footer link 404s but the one-click header
+  endpoint works on its own, since a mail client posts to it directly.
+- **Permissions:** standard model permissions
+  (`view/add/change_emailcampaign`) for create, read and edit; the
+  separate `email_api.send_email_campaign` for send, schedule, cancel
+  and test send.
+- Needs Celery Beat **and** a worker, same as SMS campaigns.
+
 ---
 
 ## Permissions
