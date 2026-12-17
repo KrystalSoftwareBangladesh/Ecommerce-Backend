@@ -13,6 +13,7 @@ itself after a restart and never sends an address twice.
 import logging
 from collections import Counter, namedtuple
 from datetime import timedelta
+from html import unescape
 
 from django.conf import settings
 from django.db import transaction
@@ -42,6 +43,8 @@ from email_api.services import templates
 from email_api.services.contacts import canonical_email, do_not_email_addresses
 from email_api.services.email import EmailService, dispatch_send_task
 from email_api.services.unsubscribe import (
+    one_click_warning,
+    unsubscribe_configuration_problem,
     unsubscribe_footer_html,
     unsubscribe_footer_text,
     unsubscribe_links,
@@ -52,6 +55,12 @@ logger = logging.getLogger(__name__)
 SNAPSHOT_CHUNK = 1000
 MIN_SCHEDULE_LEAD = timedelta(minutes=1)
 MAX_SUBJECT_PREVIEW_SAMPLES = 3
+
+
+def plain_text(html_body):
+    """The text part of an HTML body: tags removed, entities decoded (so
+    an escaped name or `&amp;` reads normally)."""
+    return unescape(strip_tags(html_body))
 
 
 # --- addresses ----------------------------------------------------------
@@ -157,10 +166,12 @@ def iter_audience(campaign, skipped):
 def render_entry(subject, body, entry):
     """Fill the placeholders for one audience entry."""
     return (
+        templates.one_line(templates.render_message(
+            subject, first_name=entry.first_name,
+            full_name=entry.full_name)),
         templates.render_message(
-            subject, first_name=entry.first_name, full_name=entry.full_name),
-        templates.render_message(
-            body, first_name=entry.first_name, full_name=entry.full_name),
+            body, first_name=entry.first_name, full_name=entry.full_name,
+            escape=True),
     )
 
 
@@ -185,6 +196,9 @@ def preview_campaign(campaign):
             samples.append({
                 "email": entry.email, "subject": subject, "body": body})
     warnings = []
+    for problem in (unsubscribe_configuration_problem(), one_click_warning()):
+        if problem:
+            warnings.append(problem)
     if recipients == 0:
         warnings.append("No customer would receive this message.")
     return {
@@ -273,6 +287,9 @@ def start_campaign(campaign_id, user, scheduled_at=None, now=None):
             f"is {campaign.get_status_display().lower()}).")
     templates.validate_template_subject(campaign.subject)
     templates.validate_template_body(campaign.body)
+    problem = unsubscribe_configuration_problem()
+    if problem:
+        raise ValidationError(problem)
     if campaign.audience_type == AudienceType.SELECTED \
             and not campaign.customers.exists():
         raise ValidationError("Choose at least one customer.")
@@ -281,6 +298,9 @@ def start_campaign(campaign_id, user, scheduled_at=None, now=None):
         raise ValidationError("Choose at least one imported list.")
     campaign.updated_by = user
     warnings = []
+    warning = one_click_warning()
+    if warning:
+        warnings.append(warning)
     if scheduled_at is not None:
         if scheduled_at < now + MIN_SCHEDULE_LEAD:
             raise ValidationError({
@@ -337,11 +357,15 @@ def cancel_campaign(campaign_id, user, now=None):
 
 def send_test(campaign, email, user):
     """One real email of the campaign text to `email`, to check it."""
-    subject = templates.render_for_user(campaign.subject, user)
-    body = templates.render_for_user(campaign.body, user)
+    problem = unsubscribe_configuration_problem()
+    if problem:
+        raise ValidationError(problem)
+    subject = templates.one_line(
+        templates.render_for_user(campaign.subject, user))
+    body = templates.render_for_user(campaign.body, user, escape=True)
     human_url, one_click_url = unsubscribe_links(email)
     html_body = body + unsubscribe_footer_html(human_url)
-    text_body = strip_tags(body) + unsubscribe_footer_text(human_url)
+    text_body = plain_text(body) + unsubscribe_footer_text(human_url)
     return EmailService.queue(
         email_type=EmailType.CAMPAIGN,
         recipient=email,
@@ -362,14 +386,15 @@ def _render_recipient(subject, body, recipient):
     if recipient.is_imported:
         first, full = _split_name(recipient.name)
         return (
+            templates.one_line(templates.render_message(
+                subject, first_name=first, full_name=full)),
             templates.render_message(
-                subject, first_name=first, full_name=full),
-            templates.render_message(
-                body, first_name=first, full_name=full),
+                body, first_name=first, full_name=full, escape=True),
         )
     return (
-        templates.render_for_user(subject, recipient.user),
-        templates.render_for_user(body, recipient.user),
+        templates.one_line(
+            templates.render_for_user(subject, recipient.user)),
+        templates.render_for_user(body, recipient.user, escape=True),
     )
 
 
@@ -444,7 +469,7 @@ def _dispatch_batch(campaign_id, now):
                     "campaign_id": campaign.pk,
                     "html_body": body + unsubscribe_footer_html(human_url),
                     "text_body": (
-                        strip_tags(body)
+                        plain_text(body)
                         + unsubscribe_footer_text(human_url)),
                     "unsubscribe_one_click_url": one_click_url,
                 },

@@ -40,9 +40,13 @@ def send_email_task(self, email_log_id, context=None):
         )
 
     except EmailDeliveryError as exc:
-        if self.request.retries >= self.max_retries:
+        if not exc.retryable or self.request.retries >= self.max_retries:
             email_log.status = EmailStatus.FAILED
             email_log.error_message = str(exc)
+            if not exc.retryable:
+                email_log.error_message = (
+                    f"{exc} (not resent: the server may already have "
+                    "accepted it)")
 
             email_log.save(
                 update_fields=[

@@ -52,7 +52,7 @@ From `EcommerceBackend/env.py` (copied from `.env.example`; never commit it):
 
 - `CELERY_BROKER_URL_SETTINGS` — Redis URL used by the API, worker and Beat.
   All three must point at the same broker.
-- `FRONTEND_BASE_URL_SETTINGS` — storefront URL used in order email links.
+- `FRONTEND_BASE_URL_SETTINGS` — storefront URL used in order email links and the unsubscribe link of email campaigns (a campaign cannot be sent while it is empty).
 - SMTP settings (`SMTP_*_SETTINGS`, `EMAIL_FROM_SETTINGS`) — used by the
   worker, which is where emails are actually sent.
 

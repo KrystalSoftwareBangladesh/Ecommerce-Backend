@@ -1736,12 +1736,18 @@ class EmailUnsubscribeViewTest(TestCase):
         resp = self.client.get(self.URL, {"token": "not-a-real-token"})
         self.assertEqual(resp.status_code, 400)
 
-    def test_get_rejects_an_expired_token(self):
+    def test_an_old_token_still_works(self):
+        # Issue #792: an old email's unsubscribe link never expires.
+        import time
+
         from email_api.services import unsubscribe as svc
         token = svc.generate_token("person@example.com")
-        with mock.patch.object(svc, "TOKEN_MAX_AGE", -1):
+        two_years = time.time() + 2 * 365 * 24 * 3600
+        with mock.patch("django.core.signing.time.time",
+                        return_value=two_years):
             resp = self.client.get(self.URL, {"token": token})
-        self.assertEqual(resp.status_code, 400)
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp.data["email"], "person@example.com")
 
     def test_post_opts_out_a_matching_customer(self):
         from email_api.services.unsubscribe import generate_token
@@ -1812,3 +1818,155 @@ class EmailUnsubscribeViewTest(TestCase):
         self.assertTrue(
             CustomerProfile.objects.get(
                 pk=profile.pk).sms_marketing_opt_out)
+
+
+@override_settings(
+    FRONTEND_BASE_URL="https://shop.example",
+    API_BASE_URL="https://api.example.test",
+    EMAIL_CAMPAIGN_BATCH_SIZE=10, EMAIL_CAMPAIGN_BATCH_INTERVAL=60)
+class EmailCampaignSafetyTest(TestCase):
+    """Escaping and unsubscribe configuration (issue #792)."""
+
+    def setUp(self):
+        from user_api.models import User
+        self.staff = User.objects.create_user(
+            username="safe-staff", email="safe-staff@example.com",
+            password="TestPass123!", role="STAFF", first_name="Sam")
+        for target in (DELAY, CAMPAIGN_DELAY):
+            patcher = mock.patch(target)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def campaign(self, **kwargs):
+        from email_api.models import EmailCampaign
+        fields = dict(
+            name="Sale", subject="Hi {first_name}",
+            body="<p>Hello {full_name}</p>", created_by=self.staff)
+        fields.update(kwargs)
+        return EmailCampaign.objects.create(**fields)
+
+    def test_names_are_escaped_in_the_html_and_read_normally_in_text(self):
+        from email_api.models import EmailLog
+        from email_api.services import campaign as svc
+        profile = make_email_customer(
+            1, "esc@example.com", first_name="<b>Eve</b>")
+        campaign = self.campaign()
+        svc.start_campaign(campaign.pk, self.staff)
+        svc.run_campaign_dispatch()
+        log = EmailLog.objects.get(recipient="esc@example.com")
+        self.assertIn("&lt;b&gt;Eve&lt;/b&gt;", log.metadata["html_body"])
+        self.assertNotIn("<b>Eve", log.metadata["html_body"])
+        self.assertIn("<b>Eve</b>", log.metadata["text_body"])
+        self.assertTrue(profile.pk)
+
+    def test_the_subject_is_one_line(self):
+        from email_api.models import EmailLog
+        from email_api.services import campaign as svc
+        make_email_customer(2, "line@example.com", first_name="A\nB")
+        svc.start_campaign(self.campaign().pk, self.staff)
+        svc.run_campaign_dispatch()
+        log = EmailLog.objects.get(recipient="line@example.com")
+        self.assertNotIn("\n", log.subject)
+        self.assertEqual(log.subject, "Hi A B")
+
+    def test_sending_needs_the_store_address(self):
+        from rest_framework.exceptions import ValidationError
+        from email_api.services import campaign as svc
+        make_email_customer(3, "cfg@example.com")
+        campaign = self.campaign()
+        with override_settings(FRONTEND_BASE_URL=""):
+            with self.assertRaises(ValidationError):
+                svc.start_campaign(campaign.pk, self.staff)
+            with self.assertRaises(ValidationError):
+                svc.send_test(campaign, "me@example.com", self.staff)
+            preview = svc.preview_campaign(campaign)
+        self.assertTrue(any(
+            "FRONTEND_BASE_URL" in w for w in preview["warnings"]))
+        campaign.refresh_from_db()
+        self.assertEqual(campaign.status, "DRAFT")
+
+    def test_a_missing_api_address_only_warns(self):
+        from email_api.services import campaign as svc
+        make_email_customer(4, "warn@example.com")
+        with override_settings(API_BASE_URL=""):
+            _, warnings = svc.start_campaign(
+                self.campaign().pk, self.staff)
+        self.assertTrue(any("API_BASE_URL" in w for w in warnings))
+
+
+class EmailSendRetryTest(TestCase):
+    """A message that may already be accepted is never sent again (#792)."""
+
+    def make_log(self):
+        from email_api.constants import EmailType
+        return EmailService.create_log(
+            email_type=EmailType.TEST, recipient="r@example.com",
+            subject="S", html_body="<p>x</p>", text_body="x")
+
+    def send_with(self, open_exc=None, send_exc=None, save_exc=None):
+        from email_api.services.email import EmailDeliveryError
+        log = self.make_log()
+        connection = mock.Mock()
+        connection.open.side_effect = open_exc
+        with mock.patch(
+                "email_api.services.email.get_connection",
+                return_value=connection), mock.patch(
+                "email_api.services.email.EmailMultiAlternatives"
+        ) as cls:
+            cls.return_value.send.side_effect = send_exc
+            cls.return_value.message.return_value.get.return_value = "id"
+            if save_exc:
+                with mock.patch.object(
+                        type(log), "save", side_effect=save_exc):
+                    result = EmailService.send(log)
+                return result, None
+            try:
+                return EmailService.send(log), None
+            except EmailDeliveryError as exc:
+                return None, exc
+
+    def test_cannot_connect_is_retryable(self):
+        _, exc = self.send_with(open_exc=ConnectionRefusedError("no"))
+        self.assertTrue(exc.retryable)
+
+    def test_a_timeout_after_connecting_is_not_retryable(self):
+        import socket
+        _, exc = self.send_with(send_exc=socket.timeout("slow"))
+        self.assertFalse(exc.retryable)
+
+    def test_a_disconnect_mid_send_is_not_retryable(self):
+        import smtplib
+        _, exc = self.send_with(
+            send_exc=smtplib.SMTPServerDisconnected("gone"))
+        self.assertFalse(exc.retryable)
+
+    def test_a_temporary_refusal_is_retryable_a_permanent_one_is_not(self):
+        import smtplib
+        _, temp = self.send_with(
+            send_exc=smtplib.SMTPDataError(451, b"try later"))
+        self.assertTrue(temp.retryable)
+        _, perm = self.send_with(
+            send_exc=smtplib.SMTPDataError(554, b"rejected"))
+        self.assertFalse(perm.retryable)
+
+    def test_failing_to_record_a_sent_email_does_not_raise(self):
+        result, exc = self.send_with(save_exc=RuntimeError("db down"))
+        self.assertIsNone(exc)
+        self.assertIsNotNone(result)
+
+    def test_the_task_does_not_resend_when_not_retryable(self):
+        import socket
+        log = self.make_log()
+        with mock.patch(
+                "email_api.services.email.get_connection"
+        ), mock.patch(
+                "email_api.services.email.EmailMultiAlternatives"
+        ) as cls:
+            cls.return_value.send.side_effect = socket.timeout("slow")
+            result = send_email_task.apply(args=(log.id, {}))
+        log.refresh_from_db()
+        self.assertEqual(cls.return_value.send.call_count, 1)
+        from email_api.constants import EmailStatus
+        self.assertEqual(log.status, EmailStatus.FAILED)
+        self.assertIn("not resent", log.error_message)
+        self.assertTrue(result.failed())
