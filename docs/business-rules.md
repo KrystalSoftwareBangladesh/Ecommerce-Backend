@@ -2048,6 +2048,77 @@ campaign sending needs.
   no delivery-report endpoint to poll, so there is nothing to mirror
   here: `SENT` only means the server accepted the message for delivery.
 
+### Email campaigns (bulk send)
+
+Fifth and final step (issue #789): one promotional email sent to many
+customers, batch by batch (`email_api.EmailCampaign`), mirroring [bulk
+SMS campaigns](#sms-campaigns) closely; differences are called out
+below. There is no `sender_type`: that is an SMS masked/non-masked
+gateway concept with no email equivalent.
+
+- **Subject/body:** copied from a template (or typed) when the campaign
+  is created, so a later template edit never changes it. Same
+  placeholders and validation as [email templates](#email-templates). A
+  `DRAFT` or `SCHEDULED` campaign can be edited; once `SENDING`,
+  `COMPLETED` or `CANCELLED` it is locked, exactly as SMS campaigns are.
+- **Audience:** all customers, customers chosen by hand, or none
+  (imported lists only) (`audience_type`). Eligible means an active
+  customer with an email address (`User.email` — `CustomerProfile` has
+  no separate email field, so there is no "two forms of the same
+  address" case the way SMS has `User.phone`/profile phone) who has not
+  opted out of promotional email. **One email per distinct address**:
+  the lowest customer id wins over an imported contact with the same
+  address, and a customer always wins over a contact. Skips are counted
+  by reason (`OPTED_OUT`, `NO_EMAIL`, `INVALID_EMAIL`, `DUPLICATE`,
+  `DO_NOT_MESSAGE`, `INACTIVE` for customers chosen by hand).
+- **Opted out:** the opt-out flag is the same
+  `CustomerProfile.sms_marketing_opt_out` [shared with
+  SMS](#email-do-not-message-list) — unsubscribing from one channel
+  unsubscribes from both, by the user's own design decision, not a
+  per-channel preference. A non-customer address instead goes on the
+  [do-not-email list](#email-do-not-message-list).
+- **Snapshot, batch sending, stalled detection:** identical in shape to
+  SMS — `EmailCampaignRecipient` rows at start, a Celery Beat dispatcher
+  (`dispatch-email-campaigns`) turning the next
+  `EMAIL_CAMPAIGN_BATCH_SIZE` (default 100) pending recipients into
+  `EmailLog`s (type `CAMPAIGN`) every `EMAIL_CAMPAIGN_BATCH_INTERVAL`
+  seconds (default 60), re-checking opt-out/do-not-email per batch, and
+  `EMAIL_CAMPAIGN_STALL_AFTER` (default 300) stall detection
+  (`stalled`/`overdue_seconds` on list/detail, `stalled` count on the
+  summary). All state is in the database, so a restart resumes without
+  resending.
+- **Send now or schedule, cancel, preview, test send, progress:** same
+  shape as SMS (`POST .../send/`, `.../cancel/`, `GET .../preview/`,
+  `POST .../test-send/`, `pending`/`in_progress`/`sent`/`failed`/
+  `skipped`/`cancelled` counts, `GET /api/v1/email-logs/?campaign=<id>`).
+  A scheduled campaign's `scheduled_at` has no campaign timezone to read
+  a naive time in (SMS has `SMS_CAMPAIGN_TIMEZONE` for its quiet-hours
+  warning and schedule parsing); an email campaign's `scheduled_at` is
+  read as given, so the client sends an offset.
+- **One-click unsubscribe (RFC 8058):** every campaign (and campaign
+  test-send) email carries a `List-Unsubscribe` + `List-Unsubscribe-Post:
+  List-Unsubscribe=One-Click` header, and a footer link in the body, both
+  built from a signed, time-limited token (`email_api.services.
+  unsubscribe`, 180-day expiry) naming the address — no login or lookup
+  needed to verify it. `GET/POST /api/v1/email/unsubscribe/` is public
+  and unauthenticated (`?token=`): `GET` returns the address for a
+  confirmation page to show; `POST` applies the unsubscribe (the shared
+  opt-out flag for a matching customer, a do-not-email entry otherwise)
+  and is what a mail client's one-click button calls directly. The
+  header's URL uses `API_BASE_URL_SETTINGS` (this backend's own public
+  host — it is a separate domain from the frontend in production, see
+  `NUXT_PUBLIC_API_BASE`); unset, campaign email simply goes out with no
+  `List-Unsubscribe` header, since there is no other host to build one
+  from. The storefront confirmation page itself
+  (`bestcomputerbub.com`'s `/unsubscribe/`) is a separate, frontend-repo
+  task; until it ships, the footer link 404s but the one-click header
+  endpoint works on its own, since a mail client posts to it directly.
+- **Permissions:** standard model permissions
+  (`view/add/change_emailcampaign`) for create, read and edit; the
+  separate `email_api.send_email_campaign` for send, schedule, cancel
+  and test send.
+- Needs Celery Beat **and** a worker, same as SMS campaigns.
+
 ---
 
 ## Permissions
