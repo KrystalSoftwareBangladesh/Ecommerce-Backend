@@ -1,5 +1,12 @@
 # email_api/serializers/__init__.py
 from .email_contact import (
+    EmailContactImportPreviewSerializer,
+    EmailContactImportReportSerializer,
+    EmailContactImportSerializer,
+    EmailContactListCreateSerializer,
+    EmailContactListSerializer,
+    EmailContactListSummarySerializer,
+    EmailContactSerializer,
     EmailDoNotMessageSerializer,
     EmailDoNotMessageSummarySerializer,
 )
@@ -21,6 +28,13 @@ from .order_notification_recipient import (
 
 
 __all__ = [
+    'EmailContactImportPreviewSerializer',
+    'EmailContactImportReportSerializer',
+    'EmailContactImportSerializer',
+    'EmailContactListCreateSerializer',
+    'EmailContactListSerializer',
+    'EmailContactListSummarySerializer',
+    'EmailContactSerializer',
     'EmailDoNotMessageSerializer',
     'EmailDoNotMessageSummarySerializer',
     'EmailTemplatePreviewRequestSerializer',

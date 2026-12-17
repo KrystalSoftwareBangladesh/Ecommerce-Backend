@@ -2,7 +2,16 @@
 """Summary-card figures for the admin email-campaigns feature."""
 from customer_api.models import CustomerProfile
 
-from email_api.models import EmailDoNotMessage
+from email_api.models import EmailContact, EmailContactList, EmailDoNotMessage
+
+
+def contact_list_summary():
+    """Imported lists and the addresses in them (soft-deleted excluded)."""
+    return {
+        "lists": EmailContactList.objects.filter(is_active=True).count(),
+        "contacts": EmailContact.objects.filter(
+            contact_list__is_active=True).count(),
+    }
 
 
 def do_not_email_summary():

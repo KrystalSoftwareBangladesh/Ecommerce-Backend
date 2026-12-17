@@ -2,6 +2,8 @@
 from django.contrib import admin
 
 from email_api.models import (
+    EmailContact,
+    EmailContactList,
     EmailDoNotMessage,
     EmailLog,
     EmailTemplate,
@@ -91,6 +93,39 @@ class EmailDoNotMessageAdmin(admin.ModelAdmin):
     list_display = ("id", "email", "note", "created_by", "created_at")
     search_fields = ("email", "note")
     readonly_fields = ("created_by",)
+
+
+@admin.register(EmailContactList)
+class EmailContactListAdmin(admin.ModelAdmin):
+    """Read-only: lists are imported through the API."""
+
+    list_display = ("id", "name", "source", "is_active", "created_by",
+                    "created_at")
+    list_filter = ("is_active",)
+    search_fields = ("name", "source")
+    readonly_fields = [f.name for f in EmailContactList._meta.fields]
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
+
+
+@admin.register(EmailContact)
+class EmailContactAdmin(admin.ModelAdmin):
+    list_display = ("id", "email", "name", "contact_list")
+    search_fields = ("email", "name")
+    readonly_fields = [f.name for f in EmailContact._meta.fields]
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
 
 
 @admin.register(OrderNotificationRecipient)
