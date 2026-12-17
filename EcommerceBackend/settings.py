@@ -447,7 +447,7 @@ SMS_CAMPAIGN_BATCH_SIZE = int(
 SMS_CAMPAIGN_BATCH_INTERVAL = int(
     getattr(env, "SMS_CAMPAIGN_BATCH_INTERVAL_SETTINGS", 60))
 # A SENDING campaign whose next batch is this many seconds overdue (or a
-# SCHEDULED one this long past its time) is reported as stalled (issue #776):
+# SCHEDULED one this long past its time) is reported as stalled (issue #777):
 # the Beat/worker is probably down. Normal lateness is under ~90 seconds.
 SMS_CAMPAIGN_STALL_AFTER = max(60, int(
     getattr(env, "SMS_CAMPAIGN_STALL_AFTER_SETTINGS", 300)))

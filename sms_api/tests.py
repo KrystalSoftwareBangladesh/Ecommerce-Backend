@@ -2554,7 +2554,7 @@ class SmsListAndDoNotMessageSummaryTest(TestCase):
 
 
 class SmsCampaignStalledTest(TestCase):
-    """A campaign whose dispatcher is overdue is flagged (issue #776)."""
+    """A campaign whose dispatcher is overdue is flagged (issue #777)."""
 
     LIST = "/api/v1/sms-campaigns/"
     SUMMARY = "/api/v1/sms-campaigns/summary/"

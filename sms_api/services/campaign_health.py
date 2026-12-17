@@ -1,6 +1,6 @@
 # sms_api/services/campaign_health.py
 """
-Is a campaign still moving? (issue #776) Read-only: nothing is sent,
+Is a campaign still moving? (issue #777) Read-only: nothing is sent,
 changed or cancelled here.
 
 A campaign is *stalled* when the dispatcher is overdue: a `SENDING` one

@@ -810,7 +810,7 @@ many customers, batch by batch (`sms_api.SmsCampaign`).
   the customer's active state are **checked again for each batch**; an
   ineligible recipient is `SKIPPED`. The stale-SMS recovery job is
   unaffected because waiting recipients have no `SmsLog`.
-- **Stalled campaigns (issue #776):** a campaign is *stalled* when the
+- **Stalled campaigns (issue #777):** a campaign is *stalled* when the
   dispatcher is overdue: `SENDING` with `next_batch_at` more than
   `SMS_CAMPAIGN_STALL_AFTER` seconds in the past (default 300), or
   `SCHEDULED` that long past `scheduled_at`. It means Celery Beat or the
