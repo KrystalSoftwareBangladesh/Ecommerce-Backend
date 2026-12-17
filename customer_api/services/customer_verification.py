@@ -6,12 +6,13 @@ from customer_api.models import CustomerProfile
 
 
 def verified_email_exists():
-    """`Exists` over a verified email record of the profile's user."""
+    """`Exists` over a verified record for the user's *current* email."""
     from email_api.models import EmailVerification
 
     return Exists(
         EmailVerification.objects.filter(
             user_id=OuterRef("user_id"),
+            email__iexact=OuterRef("user__email"),
             verified_at__isnull=False,
         )
     )
@@ -48,8 +49,9 @@ def get_customer_verification(customer_id):
 
     Same rules as elsewhere: the phone is verified when a verified record
     exists for the account's *current* phone (`sms_api`), the email when
-    the account has an email and a verified email record (the users API's
-    `email_verified`). Raises `NotFound` for an unknown customer.
+    the account has an email and a verified record for that *current* email
+    (the users API's `email_verified`). Raises `NotFound` for an unknown
+    customer.
     """
     if not str(customer_id).isdigit():
         raise NotFound("Customer not found.")

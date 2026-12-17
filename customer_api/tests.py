@@ -2148,7 +2148,7 @@ class CustomerVerificationAPITestCase(TestCase):
 
     def verify_email(self):
         self.EmailVerification.objects.create(
-            user=self.user, token_hash="t" * 64,
+            user=self.user, email=self.user.email, token_hash="t" * 64,
             expires_at=timezone.now() + timedelta(days=1),
             verified_at=timezone.now(),
         )
@@ -2200,6 +2200,23 @@ class CustomerVerificationAPITestCase(TestCase):
     def test_changed_phone_is_unverified_again(self):
         self.verify_phone("+8801711111111")
         self.assertFalse(self.get().json()["phone_verified"])
+
+    def test_changed_email_is_unverified_again(self):
+        # Issue #779: a record counts only for the address it verified.
+        self.verify_email()
+        self.assertTrue(self.get().json()["email_verified"])
+        User.objects.filter(pk=self.user.pk).update(
+            email="new-address@example.com")
+        self.assertFalse(self.get().json()["email_verified"])
+        self.client.force_authenticate(self.user)
+        self.assertFalse(
+            self.client.get("/api/v1/users/me/").json()["email_verified"])
+
+    def test_email_match_ignores_case(self):
+        self.verify_email()
+        User.objects.filter(pk=self.user.pk).update(
+            email="Verif-Buyer@Example.com")
+        self.assertTrue(self.get().json()["email_verified"])
 
     def test_no_email_or_phone_is_false(self):
         self.verify_email()
@@ -2264,7 +2281,7 @@ class CustomerVerifiedFilterTestCase(TestCase):
                 user=user, customer_type="WEBSITE")
             if email_ok:
                 EmailVerification.objects.create(
-                    user=user, token_hash=name.ljust(64, "e"),
+                    user=user, email=email, token_hash=name.ljust(64, "e"),
                     expires_at=soon, verified_at=timezone.now())
             if phone_ok:
                 PhoneVerification.objects.create(
@@ -2309,6 +2326,12 @@ class CustomerVerifiedFilterTestCase(TestCase):
         self.assertEqual(
             self.ids("phone_verified=true&email_verified=false"),
             {self.phone_only})
+
+    def test_changed_email_is_not_verified(self):
+        User.objects.filter(username="vf-both").update(
+            email="changed-vf@example.com")
+        self.assertNotIn(self.both, self.ids("email_verified=true"))
+        self.assertIn(self.both, self.ids("email_verified=false"))
 
     def test_changed_phone_is_not_verified(self):
         User.objects.filter(username="vf-both").update(

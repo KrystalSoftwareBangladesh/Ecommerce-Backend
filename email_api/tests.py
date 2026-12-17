@@ -460,3 +460,41 @@ class OrderNotificationRecipientApiTest(TestCase):
         )
         self.assertEqual(response.status_code, 200)
         self.assertFalse(response.data["is_active"])
+
+
+class EmailVerificationCurrentEmailTest(TestCase):
+    """A verification counts only for the email it was sent to (#779)."""
+
+    def setUp(self):
+        from user_api.models import User
+
+        self.user = User.objects.create_user(
+            username="cur-email", email="cur@example.com",
+            password="TestPass123!")
+
+    def test_create_records_the_email(self):
+        from email_api.services.email_verification import (
+            EmailVerificationService,
+        )
+
+        verification, _ = EmailVerificationService.create(self.user)
+        self.assertEqual(verification.email, "cur@example.com")
+
+    def test_verify_then_change_email(self):
+        from email_api.services.email_verification import (
+            EmailVerificationService, is_email_verified,
+        )
+
+        self.assertFalse(is_email_verified(self.user))
+        _, token = EmailVerificationService.create(self.user)
+        EmailVerificationService.verify(token)
+        self.assertTrue(is_email_verified(self.user))
+        self.user.email = "other@example.com"
+        self.user.save(update_fields=["email"])
+        self.assertFalse(is_email_verified(self.user))
+
+    def test_no_email_is_never_verified(self):
+        from email_api.services.email_verification import is_email_verified
+
+        self.user.email = ""
+        self.assertFalse(is_email_verified(self.user))
