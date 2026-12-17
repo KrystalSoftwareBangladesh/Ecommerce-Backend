@@ -1,4 +1,9 @@
 # email_api/serializers/__init__.py
+from .email_template import (
+    EmailTemplatePreviewRequestSerializer,
+    EmailTemplatePreviewSerializer,
+    EmailTemplateSerializer,
+)
 from .email_verification import (
     EmailVerificationConfirmResponseSerializer,
     EmailVerificationConfirmSerializer,
@@ -12,6 +17,9 @@ from .order_notification_recipient import (
 
 
 __all__ = [
+    'EmailTemplatePreviewRequestSerializer',
+    'EmailTemplatePreviewSerializer',
+    'EmailTemplateSerializer',
     'EmailVerificationConfirmResponseSerializer',
     'EmailVerificationConfirmSerializer',
     'EmailVerificationStatusResponseSerializer',

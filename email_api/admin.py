@@ -3,6 +3,7 @@ from django.contrib import admin
 
 from email_api.models import (
     EmailLog,
+    EmailTemplate,
     EmailVerification,
     OrderNotificationRecipient,
 )
@@ -74,6 +75,14 @@ class EmailVerificationAdmin(admin.ModelAdmin):
     ordering = ("-created_at",)
     date_hierarchy = "created_at"
     list_per_page = 50
+
+
+@admin.register(EmailTemplate)
+class EmailTemplateAdmin(admin.ModelAdmin):
+    list_display = ("id", "name", "subject", "is_active", "updated_at")
+    list_filter = ("is_active",)
+    search_fields = ("name", "subject", "body")
+    readonly_fields = ("created_by", "updated_by", "deleted_at")
 
 
 @admin.register(OrderNotificationRecipient)

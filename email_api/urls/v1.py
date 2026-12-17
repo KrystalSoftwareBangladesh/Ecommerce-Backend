@@ -11,6 +11,11 @@ router.register(
     v1.OrderNotificationRecipientViewSet,
     basename='order-notification-recipient',
 )
+router.register(
+    r'email-templates',
+    v1.EmailTemplateViewSet,
+    basename='email-template',
+)
 
 urlpatterns = []
 urlpatterns += router.urls
