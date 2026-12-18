@@ -673,9 +673,10 @@ replace `CustomerProfile.phone` and later serve as a login credential.
 ### Customer signup report
 
 `GET /api/v1/customers/reports/new-customers/` returns a day-by-day
-count of `CustomerProfile` records created within a reporting period
+count of customer profiles whose account registered within a reporting period
 ending today (`days`, default `90`, max `365`), zero-filled for dates
-with no signups and grouped by `created_at` date. Soft-deleted
+with no signups and grouped by the account's registration date
+(`User.date_joined`, issue #795). Soft-deleted
 (`is_active=False`) profiles are excluded. It requires
 `customer_api.view_customerprofile` (issue #652), is not paginated, and does not honour the list endpoint's filters, search
 or ordering, since `days` already defines the window — mirroring
@@ -938,6 +939,19 @@ change their `first_name`, `middle_name`, `last_name` and `username`, and
   full profile. Before #694 this endpoint used the full profile serializer,
   so any signed-in user could change their own email, phone and role and
   assign themselves any group, and so its permissions.
+
+### Customer registration date
+
+Issue #795. A customer's registration date ("Registration Date" on the
+customers list, "Member since" on the detail page) is the account's
+`User.date_joined`, returned as `date_joined` by `GET /api/v1/customers/` and
+`/{id}/`. `created_at` is still returned and is the profile row's own creation
+time; it differs from `date_joined` for customers made by `import_orders`,
+whose account is backdated to the original order but whose profile row is
+not. The list orders newest-registered first by default
+(`user__date_joined`; `ordering=created_at` still works), and the overview's
+"new in 7 / 30 days" and the signup report count by `date_joined` so every
+number agrees with the list. Stored dates are not rewritten.
 
 ### Customer profile access
 
@@ -2151,7 +2165,8 @@ and `sale_api.view_sale` (it reveals order counts). It covers the active
 customer profiles (`is_active`), every channel, and does not follow the
 list's filters.
 
-- **Total** and **new** in the last 7 and 30 days, by creation time.
+- **Total** and **new** in the last 7 and 30 days, by registration time
+  (`User.date_joined`, issue #795).
 - **Ordering customers**: at least one *qualifying* order, an active order
   in any status except `CANCELLED` and `RETURNED` (the same definition as
   the product-review rule). **Conversion rate** = ordering / total.

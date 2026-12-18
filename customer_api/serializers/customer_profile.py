@@ -154,11 +154,14 @@ class CustomerProfileListSerializer(serializers.ModelSerializer):
     full_name = serializers.CharField(source="user.full_name", read_only=True)
     email = serializers.EmailField(source="user.email", read_only=True)
     phone = serializers.CharField(source="user.phone", read_only=True)
+    date_joined = serializers.DateTimeField(
+        source="user.date_joined", read_only=True)
 
     class Meta:
         model = CustomerProfile
         fields = ["id", "full_name", "email", "phone",
-                  "facebook_profile_url", "customer_type", "created_at"]
+                  "facebook_profile_url", "customer_type", "created_at",
+                  "date_joined"]
 
 
 class CustomerProfileDetailSerializer(serializers.ModelSerializer):
@@ -175,6 +178,10 @@ class CustomerProfileDetailSerializer(serializers.ModelSerializer):
     # The account behind the profile, e.g. to read its phone verification
     # history (`/api/v1/phone-verifications/?user=<id>`).
     user_id = serializers.IntegerField(read_only=True)
+    # When the account registered (`User.date_joined`), shown as "Member
+    # since". `created_at` is the profile row's own creation time.
+    date_joined = serializers.DateTimeField(
+        source="user.date_joined", read_only=True)
 
     @extend_schema_field(serializers.BooleanField())
     def get_phone_verified(self, obj):
@@ -188,7 +195,7 @@ class CustomerProfileDetailSerializer(serializers.ModelSerializer):
             "middle_name", "last_name", "phone", "phone_verified", "role",
             "facebook_profile_url",
             "customer_type", "notes", "is_active", "created_at",
-            "updated_at", "sms_marketing_opt_out",
+            "date_joined", "updated_at", "sms_marketing_opt_out",
             "sms_marketing_changed_at", "sms_marketing_changed_by",
         ]
 
