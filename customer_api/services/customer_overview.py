@@ -31,7 +31,8 @@ def get_customer_overview(now=None):
     """
     Counts and rates over the active customer profiles, every channel:
 
-    - total, and new in the last 7 and 30 days by creation time;
+    - total, and new in the last 7 and 30 days by registration time
+      (``User.date_joined``);
     - ordering customers (at least one qualifying order) and the
       conversion rate (out of all customers);
     - repeat customers (two or more qualifying orders) and the repeat rate
@@ -43,9 +44,10 @@ def get_customer_overview(now=None):
     customers = CustomerProfile.objects.filter(is_active=True)
 
     total = customers.count()
-    new_7 = customers.filter(created_at__gte=now - timedelta(days=7)).count()
+    new_7 = customers.filter(
+        user__date_joined__gte=now - timedelta(days=7)).count()
     new_30 = customers.filter(
-        created_at__gte=now - timedelta(days=30)).count()
+        user__date_joined__gte=now - timedelta(days=30)).count()
 
     per_customer = (
         Sale.objects
