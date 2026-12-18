@@ -77,12 +77,15 @@ Ecommerce-Backend/
 │       ├── {test_models.py,test_services.py}
 │       └── {test_admin_blog_tag.py,test_api_blog_post.py,test_api_blog_tag.py}
 │
-├── email_api/                        # email log, verification, order notifications
-│   ├── models/{email_log.py,email_verification.py,order_notification_recipient.py}
-│   ├── serializers/{email_verification.py,order_notification_recipient.py}
-│   ├── services/{email.py,email_verification.py,order_notification.py}
-│   ├── views/v1/order_notification_recipient.py
-│   ├── urls/{__init__.py,v1.py}
+├── email_api/                        # email log, verification, order notifications, templates, contact lists, campaigns
+│   ├── models/{email_campaign.py,email_contact.py,email_log.py,email_template.py,email_verification.py,order_notification_recipient.py}
+│   │                                 # email_campaign.py: EmailCampaign, EmailCampaignRecipient
+│   │                                 # email_contact.py: EmailContactList, EmailContact, EmailDoNotMessage
+│   ├── serializers/{email_campaign.py,email_contact.py,email_log.py,email_template.py,email_verification.py,order_notification_recipient.py}
+│   ├── services/{campaign.py,campaign_health.py,contacts.py,email.py,email_verification.py,order_notification.py,summary.py,templates.py,unsubscribe.py}
+│   ├── views/v1/{email_campaign.py,email_contact.py,email_log.py,email_template.py,order_notification_recipient.py,unsubscribe.py}
+│   ├── urls/{__init__.py,v1.py}        # /api/v1/email-templates/, /email-do-not-message/, /email-contact-lists/, /email-logs/, /email-campaigns/, /email/unsubscribe/
+│   ├── filters.py                   # EmailLogFilter (status=, email_type, provider, campaign)
 │   ├── templates/emails/            # one .txt + .html pair per EmailType
 │   ├── constants.py                 # EmailType, EmailStatus, template registry
 │   ├── tasks.py                     # Celery send + stale-log recovery

@@ -43,6 +43,13 @@ class EmailLog(TimeStampedModel):
         blank=True,
         related_name="email_logs",
     )
+    campaign = models.ForeignKey(
+        "email_api.EmailCampaign",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="email_logs",
+    )
     metadata = models.JSONField(
         default=dict,
         blank=True,
@@ -67,6 +74,9 @@ class EmailLog(TimeStampedModel):
                 fields=["recipient", "created_at"],
                 name="email_log_rec_created_idx",
             ),
+        ]
+        permissions = [
+            ("send_test_email", "Can send a test email"),
         ]
 
     def __str__(self):

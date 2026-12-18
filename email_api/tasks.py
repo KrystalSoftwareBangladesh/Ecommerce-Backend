@@ -40,9 +40,13 @@ def send_email_task(self, email_log_id, context=None):
         )
 
     except EmailDeliveryError as exc:
-        if self.request.retries >= self.max_retries:
+        if not exc.retryable or self.request.retries >= self.max_retries:
             email_log.status = EmailStatus.FAILED
             email_log.error_message = str(exc)
+            if not exc.retryable:
+                email_log.error_message = (
+                    f"{exc} (not resent: the server may already have "
+                    "accepted it)")
 
             email_log.save(
                 update_fields=[
@@ -90,3 +94,15 @@ def send_email_task(self, email_log_id, context=None):
 def recover_stale_email_logs_task():
     """Periodic task scheduled by Celery Beat (CELERY_BEAT_SCHEDULE)."""
     return recover_stale_email_logs()
+
+
+@shared_task
+def dispatch_email_campaigns_task():
+    """
+    Periodic task scheduled by Celery Beat (CELERY_BEAT_SCHEDULE): starts
+    due scheduled campaigns and sends the next batch of every campaign
+    that is due for one. Mirrors
+    `sms_api.tasks.dispatch_sms_campaigns_task`.
+    """
+    from email_api.services.campaign import run_campaign_dispatch
+    return run_campaign_dispatch()

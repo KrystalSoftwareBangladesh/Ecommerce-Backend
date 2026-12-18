@@ -2026,3 +2026,126 @@ class ImportShortDescriptionAttributesCommandTests(TestCase):
         os.close(handle)
         self.addCleanup(os.remove, path)
         return path
+
+
+class ProductImageVariantTests(TestCase):
+    """Small (400) and medium (800) copies made at upload (issue #774)."""
+
+    def setUp(self):
+        from django.test import override_settings
+
+        self._media = tempfile.TemporaryDirectory()
+        self.addCleanup(self._media.cleanup)
+        override = override_settings(MEDIA_ROOT=self._media.name)
+        override.enable()
+        self.addCleanup(override.disable)
+        self.user = get_user_model().objects.create_user(
+            email='variants@example.com', username='variants',
+            password='secret123',
+        )
+        self.product = Product.objects.create(
+            name='Variant Product', current_selling_price='10.00',
+            slug='variant-product',
+        )
+
+    def make_file(self, name, width, height, fmt='JPEG'):
+        buffer = BytesIO()
+        PilImage.new('RGB', (width, height), (10, 120, 200)).save(
+            buffer, format=fmt)
+        return SimpleUploadedFile(
+            name, buffer.getvalue(), content_type=f'image/{fmt.lower()}')
+
+    def dims(self, field):
+        with PilImage.open(field.path) as image:
+            return image.size, image.format
+
+    def test_large_image_gets_both_copies(self):
+        image = upload_product_image(
+            self.product, self.make_file('big.jpg', 1250, 1000))
+        image.refresh_from_db()
+        self.assertEqual(self.dims(image.image_small), ((400, 320), 'WEBP'))
+        self.assertEqual(self.dims(image.image_medium), ((800, 640), 'WEBP'))
+        # The original is untouched.
+        self.assertEqual((image.width, image.height), (1250, 1000))
+
+    def test_medium_image_gets_only_the_small_copy(self):
+        image = upload_product_image(
+            self.product, self.make_file('mid.jpg', 600, 600))
+        image.refresh_from_db()
+        self.assertTrue(image.image_small)
+        self.assertFalse(image.image_medium)
+
+    def test_small_image_gets_no_copy(self):
+        image = upload_product_image(
+            self.product, self.make_file('tiny.png', 300, 200, 'PNG'))
+        image.refresh_from_db()
+        self.assertFalse(image.image_small)
+        self.assertFalse(image.image_medium)
+
+    def test_replace_rebuilds_and_removes_old_copies(self):
+        image = upload_product_image(
+            self.product, self.make_file('big.jpg', 1250, 1000))
+        old_small = image.image_small.path
+        with self.captureOnCommitCallbacks(execute=True):
+            replace_product_image(
+                image, self.make_file('new.jpg', 900, 900))
+        image.refresh_from_db()
+        self.assertEqual(self.dims(image.image_small)[0], (400, 400))
+        self.assertEqual(self.dims(image.image_medium)[0], (800, 800))
+        self.assertFalse(os.path.exists(old_small))
+
+    def test_failure_does_not_fail_the_upload(self):
+        with patch(
+            'product_api.services.product_image_variants.'
+            'build_product_image_variants',
+            side_effect=RuntimeError('boom'),
+        ):
+            image = upload_product_image(
+                self.product, self.make_file('big.jpg', 1250, 1000))
+        image.refresh_from_db()
+        self.assertTrue(image.image)
+        self.assertFalse(image.image_small)
+
+    def test_api_returns_the_variants(self):
+        image = upload_product_image(
+            self.product, self.make_file('big.jpg', 1250, 1000))
+        self.user.is_superuser = True
+        self.user.save()
+        client = APIClient()
+        client.force_authenticate(self.user)
+        data = client.get(
+            f'/api/v1/product-images/{image.id}/').json()
+        self.assertTrue(data['image_small'].startswith('http'))
+        self.assertTrue(data['image_small'].endswith('.webp'))
+        self.assertTrue(data['image_medium'].endswith('.webp'))
+        self.assertFalse(data['image'].endswith('.webp'))
+        listing = client.get('/api/v1/products/').json()
+        rows = listing['results'] if isinstance(listing, dict) else listing
+        default = next(
+            row['default_image'] for row in rows
+            if row.get('id') == self.product.id)
+        self.assertTrue(default['image_small'].endswith('.webp'))
+        self.assertEqual(default['width'], 1250)
+
+    def test_command_backfills_idempotently(self):
+        image = upload_product_image(
+            self.product, self.make_file('big.jpg', 1250, 1000))
+        ProductImage.objects.filter(pk=image.pk).update(
+            image_small=None, image_medium=None)
+        out = StringIO()
+        call_command('generate_product_image_variants', '--dry-run',
+                     stdout=out)
+        self.assertIn('1 image(s) would be processed', out.getvalue())
+        image.refresh_from_db()
+        self.assertFalse(image.image_small)
+
+        out = StringIO()
+        call_command('generate_product_image_variants', stdout=out)
+        self.assertIn('1 done, 0 failed', out.getvalue())
+        image.refresh_from_db()
+        self.assertTrue(image.image_small)
+        self.assertTrue(image.image_medium)
+
+        out = StringIO()
+        call_command('generate_product_image_variants', stdout=out)
+        self.assertIn('0 image(s) processed', out.getvalue())

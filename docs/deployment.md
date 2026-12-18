@@ -25,9 +25,10 @@ work. Workers can be scaled freely.
 | `recover-stale-email-logs` | `email_api.tasks.recover_stale_email_logs_task` | 10 min | Re-dispatches emails stuck in PENDING for 15+ minutes (order emails only; at most 3 times) and marks emails stuck in PROCESSING as FAILED. |
 | `recover-stale-sms-logs` | `sms_api.tasks.recover_stale_sms_logs_task` | 10 min | Re-dispatches SMS stuck in PENDING for 15+ minutes (at most 3 times) and marks SMS stuck in PROCESSING as FAILED (never resent: the gateway may already have accepted it). |
 | `dispatch-sms-campaigns` | `sms_api.tasks.dispatch_sms_campaigns_task` | 30 s (or the batch gap if shorter, minimum 5 s) | Starts SMS campaigns whose scheduled time is due, then sends the next batch (`SMS_CAMPAIGN_BATCH_SIZE`) of every campaign whose gap (`SMS_CAMPAIGN_BATCH_INTERVAL`) has passed. Needs Beat **and** a worker. Progress lives in the database, so a restart resumes where it stopped and never resends. |
+| `dispatch-email-campaigns` | `email_api.tasks.dispatch_email_campaigns_task` | 30 s (or the batch gap if shorter, minimum 5 s) | Same as `dispatch-sms-campaigns`, for bulk email campaigns (`EMAIL_CAMPAIGN_BATCH_SIZE`/`EMAIL_CAMPAIGN_BATCH_INTERVAL`). |
 | `cms-publish-scheduled` | `cms_api.tasks.run_scheduled_publishing_task` | 5 min | Runs Wagtail's `publish_scheduled` sweep: publishes `CmsPage`/`CmsSection` revisions whose `go_live_at` is due and unpublishes live pages/sections whose `expire_at` has passed. Creates the same slug-change redirect an explicit API publish would for any `CmsPage` this moves (docs/cms-architecture.md §9, §12). |
 
-All three are safe to run concurrently and to rerun. The order/email work can
+All entries are safe to run concurrently and to rerun. The order/email work can
 be run by hand:
 
 ```bash
@@ -51,7 +52,7 @@ From `EcommerceBackend/env.py` (copied from `.env.example`; never commit it):
 
 - `CELERY_BROKER_URL_SETTINGS` — Redis URL used by the API, worker and Beat.
   All three must point at the same broker.
-- `FRONTEND_BASE_URL_SETTINGS` — storefront URL used in order email links.
+- `FRONTEND_BASE_URL_SETTINGS` — storefront URL used in order email links and the unsubscribe link of email campaigns (a campaign cannot be sent while it is empty).
 - SMTP settings (`SMTP_*_SETTINGS`, `EMAIL_FROM_SETTINGS`) — used by the
   worker, which is where emails are actually sent.
 
@@ -156,6 +157,9 @@ deployment logs SMS instead of sending them:
 | `SONGBIRD_SMS_NON_MASKED_CALLER_ID_SETTINGS` | The sender value for non-masked SMS (issue #755): a phone number that is **not** a registered mask. The gateway then delivers from its own number. It refuses an empty value. Required only for non-masked sending. |
 | `SMS_CAMPAIGN_BATCH_SIZE_SETTINGS` | Optional, default `100`. Messages of one campaign dispatched per batch (issue #706). |
 | `SMS_CAMPAIGN_BATCH_INTERVAL_SETTINGS` | Optional, default `60`. Seconds to wait between two batches of a campaign (the real gap is this plus up to one Beat tick). |
+| `SMS_CAMPAIGN_STALL_AFTER_SETTINGS` | Optional, default `300` (minimum `60`). A sending campaign whose next batch is this many seconds overdue, or a scheduled one this long past its time, is shown as stalled in the admin (Beat or the worker is probably stopped). |
+| `EMAIL_CAMPAIGN_BATCH_SIZE_SETTINGS` / `_INTERVAL_SETTINGS` / `_STALL_AFTER_SETTINGS` | Optional, same defaults and meaning as the `SMS_CAMPAIGN_*` settings above, for bulk email campaigns (issue #789). |
+| `API_BASE_URL_SETTINGS` | Optional, no default. This backend's own public base URL (no trailing slash). Used only to build the one-click unsubscribe link (RFC 8058) a mail client POSTs to directly; left unset, campaign email goes out with no `List-Unsubscribe` header. It is a separate host from `FRONTEND_BASE_URL_SETTINGS` in production. |
 | `SMS_CAMPAIGN_TIMEZONE_SETTINGS` | Optional, default `Asia/Dhaka`. Used to read a schedule time sent without an offset and for the quiet-hours warning (9:00-21:00). |
 
 - The gateway refuses unknown IPs (status `5400`): each server's outbound

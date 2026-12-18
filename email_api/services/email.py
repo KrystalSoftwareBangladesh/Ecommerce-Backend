@@ -1,12 +1,13 @@
 # email_api/services/email.py
 import json
 import logging
+import smtplib
 from datetime import timedelta
 from pathlib import Path
 
 from django.db import IntegrityError, transaction
 from django.conf import settings
-from django.core.mail import EmailMultiAlternatives
+from django.core.mail import EmailMultiAlternatives, get_connection
 from django.core.exceptions import ValidationError
 from django.core.serializers.json import DjangoJSONEncoder
 from django.template.loader import render_to_string
@@ -16,6 +17,7 @@ from email.mime.image import MIMEImage
 from email_api.constants import (
     EMAIL_TEMPLATE_REGISTRY,
     EmailStatus,
+    EmailType,
 )
 from email_api.models.email_log import EmailLog
 
@@ -29,7 +31,30 @@ MAX_RECOVERY_ATTEMPTS = 3
 
 
 class EmailDeliveryError(Exception):
-    """Raised when email delivery fails temporarily."""
+    """
+    Raised when email delivery fails.
+
+    `retryable` is True only when the message was certainly not accepted
+    by the SMTP server (it could not be reached, or it answered with a
+    temporary 4xx refusal), so sending it again cannot deliver it twice.
+    A timeout or disconnect after the connection was made is not
+    retryable: the server may already have the message.
+    """
+
+    def __init__(self, message="", retryable=True):
+        super().__init__(message)
+        self.retryable = retryable
+
+
+def _refused_before_acceptance(exc):
+    """True if the SMTP server answered with a temporary (4xx) refusal,
+    i.e. it did not accept the message."""
+    if isinstance(exc, smtplib.SMTPRecipientsRefused):
+        codes = [code for code, _ in exc.recipients.values()]
+        return bool(codes) and all(400 <= code < 500 for code in codes)
+    if isinstance(exc, smtplib.SMTPResponseException):
+        return 400 <= exc.smtp_code < 500
+    return False
 
 
 class EmailService:
@@ -43,6 +68,8 @@ class EmailService:
         metadata=None,
         idempotency_key=None,
         subject=None,
+        html_body=None,
+        text_body=None,
     ):
         if not recipient:
             raise ValidationError("Email recipient is required.")
@@ -50,19 +77,36 @@ class EmailService:
         if not email_type:
             raise ValidationError("Email type is required.")
 
-        template_config = EMAIL_TEMPLATE_REGISTRY.get(email_type)
+        if email_type in (EmailType.CAMPAIGN, EmailType.TEST):
+            # A campaign (or staff test) email's subject/body are
+            # admin-authored text (an EmailTemplate, already
+            # placeholder-rendered, or a typed test message), never a
+            # static Django template file, so there is no registry entry
+            # to look up — the body is carried on the log itself instead.
+            if not subject or not html_body:
+                raise ValidationError(
+                    "subject and html_body are required for a campaign "
+                    "or test email.")
+            metadata = {
+                **(metadata or {}),
+                "html_body": html_body,
+                "text_body": text_body or "",
+            }
+        else:
+            template_config = EMAIL_TEMPLATE_REGISTRY.get(email_type)
 
-        if not template_config:
-            raise ValueError(
-                f"No email template configured for: {email_type}"
-            )
+            if not template_config:
+                raise ValueError(
+                    f"No email template configured for: {email_type}"
+                )
+            subject = subject or template_config["subject"]
 
         return EmailLog.objects.create(
             email_type=email_type,
             status=EmailStatus.PENDING,
             recipient=recipient,
             sender=settings.DEFAULT_FROM_EMAIL,
-            subject=subject or template_config["subject"],
+            subject=subject,
             provider="smtp",
             related_user=related_user,
             metadata=metadata or {},
@@ -73,34 +117,54 @@ class EmailService:
     def send(email_log, context=None):
         context = context or {}
 
-        template_config = EMAIL_TEMPLATE_REGISTRY.get(
-            email_log.email_type
-        )
-
-        if not template_config:
-            raise ValueError(
-                f"No email template configured for: "
-                f"{email_log.email_type}"
+        if email_log.email_type in (EmailType.CAMPAIGN, EmailType.TEST):
+            # Pre-rendered on the log at creation time (see create_log):
+            # never a Django template, so admin-authored HTML is never
+            # passed through Template() and cannot execute template tags.
+            text_message = email_log.metadata.get("text_body") or ""
+            html_message = email_log.metadata.get("html_body") or ""
+        else:
+            template_config = EMAIL_TEMPLATE_REGISTRY.get(
+                email_log.email_type
             )
 
-        text_message = render_to_string(
-            template_config["text"],
-            context,
-        )
+            if not template_config:
+                raise ValueError(
+                    f"No email template configured for: "
+                    f"{email_log.email_type}"
+                )
 
-        html_message = render_to_string(
-            template_config["html"],
-            context,
-        )
+            text_message = render_to_string(
+                template_config["text"],
+                context,
+            )
+
+            html_message = render_to_string(
+                template_config["html"],
+                context,
+            )
+
+        headers = None
+        if email_log.email_type == EmailType.CAMPAIGN:
+            one_click_url = email_log.metadata.get(
+                "unsubscribe_one_click_url")
+            if one_click_url:
+                # RFC 8058: a mail client may POST here directly, no
+                # human in the loop, instead of opening the footer link.
+                headers = {
+                    "List-Unsubscribe": f"<{one_click_url}>",
+                    "List-Unsubscribe-Post": "List-Unsubscribe=One-Click",
+                }
 
         try:
+            connection = get_connection(fail_silently=False)
             email = EmailMultiAlternatives(
                 subject=email_log.subject,
                 body=text_message,
                 from_email=email_log.sender,
                 to=[email_log.recipient],
-                connection=None,
-                headers=None,
+                connection=connection,
+                headers=headers,
             )
 
             email.attach_alternative(
@@ -134,16 +198,41 @@ class EmailService:
 
             email.attach(logo)
 
-            email.send(
-                fail_silently=False,
-            )
+            try:
+                connection.open()
+            except Exception as exc:
+                # Never reached the server: safe to try again.
+                raise EmailDeliveryError(str(exc), retryable=True) from exc
+            try:
+                email.send(
+                    fail_silently=False,
+                )
+            except Exception as exc:
+                raise EmailDeliveryError(
+                    str(exc),
+                    retryable=_refused_before_acceptance(exc),
+                ) from exc
+            finally:
+                try:
+                    connection.close()
+                except Exception:
+                    pass
 
             message_id = email.message().get("Message-ID")
 
-            email_log.status = EmailStatus.SENT
-            email_log.sent_at = timezone.now()
-            email_log.provider_message_id = message_id or ""
+        except EmailDeliveryError:
+            raise
+        except Exception as exc:
+            # Building the message failed; nothing was sent, but trying
+            # again cannot help either.
+            raise EmailDeliveryError(str(exc), retryable=False) from exc
 
+        # The server accepted the message. Whatever happens while
+        # recording it, it must never be sent again.
+        email_log.status = EmailStatus.SENT
+        email_log.sent_at = timezone.now()
+        email_log.provider_message_id = message_id or ""
+        try:
             email_log.save(
                 update_fields=[
                     "status",
@@ -152,11 +241,11 @@ class EmailService:
                     "updated_at",
                 ],
             )
-
-            return email_log
-
-        except Exception as exc:
-            raise EmailDeliveryError(str(exc)) from exc
+        except Exception:
+            logger.exception(
+                "Email log %s was sent but could not be marked SENT.",
+                email_log.pk)
+        return email_log
 
     @staticmethod
     def queue(
@@ -169,6 +258,8 @@ class EmailService:
         idempotency_key=None,
         persist_context=False,
         subject=None,
+        html_body=None,
+        text_body=None,
     ):
         """
         Create an EmailLog and send it through Celery after commit.
@@ -178,6 +269,8 @@ class EmailService:
         off for emails whose context holds secrets (tokens, links).
 
         ``subject`` overrides the registry subject for this email.
+        ``html_body``/``text_body`` are required instead, for
+        ``EmailType.CAMPAIGN``, which has no registry entry.
         """
         if persist_context:
             context = json.loads(
@@ -202,6 +295,8 @@ class EmailService:
                     metadata=metadata,
                     idempotency_key=idempotency_key,
                     subject=subject,
+                    html_body=html_body,
+                    text_body=text_body,
                 )
         except IntegrityError:
             if not idempotency_key:

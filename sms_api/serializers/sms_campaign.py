@@ -9,6 +9,7 @@ from customer_api.models import CustomerProfile
 from sms_api.constants import AudienceType
 from sms_api.models import SmsCampaign, SmsContactList, SmsTemplate
 from sms_api.services import campaign as campaign_service
+from sms_api.services import campaign_health
 from sms_api.services import templates
 
 
@@ -31,6 +32,8 @@ class SmsCampaignSerializer(serializers.ModelSerializer):
     )
     progress = serializers.SerializerMethodField()
     size = serializers.SerializerMethodField()
+    stalled = serializers.SerializerMethodField()
+    overdue_seconds = serializers.SerializerMethodField()
 
     class Meta:
         model = SmsCampaign
@@ -39,7 +42,8 @@ class SmsCampaignSerializer(serializers.ModelSerializer):
             "audience_type", "customers", "contact_lists", "status",
             "scheduled_at", "started_at", "finished_at",
             "total_recipients", "skipped", "progress",
-            "size", "created_by", "created_at", "updated_at",
+            "size", "stalled", "overdue_seconds", "created_by",
+            "created_at", "updated_at",
         ]
         read_only_fields = [
             "status", "scheduled_at", "started_at", "finished_at",
@@ -61,6 +65,16 @@ class SmsCampaignSerializer(serializers.ModelSerializer):
             "skipped": row.n_skipped,
             "cancelled": row.n_cancelled,
         }
+
+    @extend_schema_field(serializers.IntegerField(allow_null=True))
+    def get_overdue_seconds(self, obj):
+        """How late the dispatcher is for this campaign, or null."""
+        return campaign_health.overdue_seconds(obj)
+
+    @extend_schema_field(serializers.BooleanField())
+    def get_stalled(self, obj):
+        """True when Beat/the worker looks stopped for this campaign."""
+        return campaign_health.overdue_seconds(obj) is not None
 
     @extend_schema_field(serializers.DictField())
     def get_size(self, obj):
