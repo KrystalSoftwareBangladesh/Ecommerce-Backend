@@ -4,6 +4,7 @@ from decimal import Decimal
 from django.contrib.auth.models import Permission
 from django.test import TestCase
 from django.utils import timezone
+from django.utils.dateparse import parse_datetime
 from rest_framework.test import APIClient
 from rest_framework import status
 
@@ -453,8 +454,10 @@ class CustomerSignupReportAPITestCase(TestCase):
         profile = CustomerProfile.objects.create(
             user=user, customer_type="WEBSITE", is_active=is_active,
         )
-        CustomerProfile.objects.filter(pk=profile.pk).update(
-            created_at=timezone.now().replace(
+        # The report counts by the account's registration time
+        # (`User.date_joined`); the profile row keeps "now".
+        User.objects.filter(pk=user.pk).update(
+            date_joined=timezone.now().replace(
                 hour=12, minute=0, second=0, microsecond=0,
             ) - timedelta(days=(timezone.now().date() - day).days),
         )
@@ -532,8 +535,9 @@ class CustomerOverviewTestCase(TestCase):
             User.objects.filter(pk=user.pk).update(email=None)
         profile = CustomerProfile.objects.create(
             user=user, customer_type="WEBSITE", **extra)
-        CustomerProfile.objects.filter(pk=profile.pk).update(
-            created_at=timezone.now() - timedelta(days=days_old))
+        # "New" counts use `User.date_joined`; the profile row keeps "now".
+        User.objects.filter(pk=user.pk).update(
+            date_joined=timezone.now() - timedelta(days=days_old))
         return profile
 
     def sale(self, customer, status_value=SaleStatus.DELIVERED, **extra):
@@ -2337,3 +2341,61 @@ class CustomerVerifiedFilterTestCase(TestCase):
         User.objects.filter(username="vf-both").update(
             phone="+8801799999999")
         self.assertNotIn(self.both, self.ids("phone_verified=true"))
+
+
+class CustomerRegistrationDateTestCase(TestCase):
+    """The registration date is `User.date_joined` (issue #795)."""
+
+    def setUp(self):
+        self.client = APIClient()
+        staff = User.objects.create_user(
+            username="rd-staff", email="rd-staff@example.com",
+            password="pass12345")
+        staff.user_permissions.add(Permission.objects.get(
+            codename="view_customerprofile",
+            content_type__app_label="customer_api"))
+        self.client.force_authenticate(staff)
+
+    def customer(self, name, joined_days_ago):
+        user = User.objects.create_user(
+            username=name, email=f"{name}@example.com",
+            password="pass12345")
+        profile = CustomerProfile.objects.create(
+            user=user, customer_type="WEBSITE")
+        # An imported customer: the account is backdated, the profile row
+        # keeps the import time (now).
+        User.objects.filter(pk=user.pk).update(
+            date_joined=timezone.now() - timedelta(days=joined_days_ago))
+        return profile
+
+    def test_list_and_detail_return_the_account_date_joined(self):
+        profile = self.customer("rd-old", 400)
+        user = User.objects.get(pk=profile.user_id)
+        resp = self.client.get(f"/api/v1/customers/{profile.pk}/")
+        self.assertEqual(resp.status_code, status.HTTP_200_OK)
+        self.assertEqual(
+            parse_datetime(resp.data["date_joined"]), user.date_joined)
+        self.assertNotEqual(
+            parse_datetime(resp.data["date_joined"]),
+            parse_datetime(resp.data["created_at"]))
+
+        resp = self.client.get("/api/v1/customers/")
+        row = next(r for r in resp.data["results"] if r["id"] == profile.pk)
+        self.assertEqual(
+            parse_datetime(row["date_joined"]), user.date_joined)
+
+    def test_list_is_newest_registered_first_by_default(self):
+        old = self.customer("rd-a-old", 400)
+        new = self.customer("rd-b-new", 2)
+        mid = self.customer("rd-c-mid", 90)
+        resp = self.client.get("/api/v1/customers/")
+        ids = [r["id"] for r in resp.data["results"]]
+        self.assertEqual(ids, [new.pk, mid.pk, old.pk])
+
+    def test_list_can_order_by_date_joined(self):
+        old = self.customer("rd-a-old", 400)
+        new = self.customer("rd-b-new", 2)
+        resp = self.client.get("/api/v1/customers/?ordering=user__date_joined")
+        ids = [r["id"] for r in resp.data["results"]]
+        self.assertEqual(ids, [old.pk, new.pk])
+

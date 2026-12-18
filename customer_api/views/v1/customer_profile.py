@@ -143,8 +143,9 @@ class CustomerViewSet(viewsets.ModelViewSet):
         "user__first_name", "user__middle_name", "user__last_name",
         "user__email", "user__phone", "facebook_profile_url",
     ]
-    ordering_fields = ["created_at", "user__first_name", "id"]
-    ordering = ["-created_at", "-id"]
+    ordering_fields = [
+        "created_at", "user__date_joined", "user__first_name", "id"]
+    ordering = ["-user__date_joined", "-id"]
 
     def get_queryset(self):
         qs = super().get_queryset()
@@ -303,10 +304,10 @@ class CustomerViewSet(viewsets.ModelViewSet):
         daily_rows = (
             CustomerProfile.objects.filter(
                 is_active=True,
-                created_at__date__gte=start_date,
-                created_at__date__lte=end_date,
+                user__date_joined__date__gte=start_date,
+                user__date_joined__date__lte=end_date,
             )
-            .annotate(day=TruncDate("created_at"))
+            .annotate(day=TruncDate("user__date_joined"))
             .order_by()
             .values("day")
             .annotate(count=Count("id"))
