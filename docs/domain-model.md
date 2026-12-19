@@ -13,7 +13,7 @@ repository. Business rules that govern these entities are in
 | `user_api` | Accounts, authentication, roles (Django `Group`s), permissions; `User.phone` is optional and unique (issue #669) | `User` |
 | `customer_api` | Customer profile attached to a user account, saved billing/shipping addresses | `CustomerProfile`, `CustomerAddress` |
 | `category_api` | Hierarchical product categorisation, storefront menu, bulk import | `Category` |
-| `product_api` | Catalogue: products, variants, price history, brands, images, structured attributes | `Product`, `ProductVariant`, `ProductPriceHistory`, `Brand`, `ProductImage`, `Attribute`, `AttributeValue`, `ProductAttributeValue` |
+| `product_api` | Catalogue: products (incl. the availability flags `is_out_of_stock` / `is_upcoming`), variants, price history, brands, images, structured attributes | `Product`, `ProductVariant`, `ProductPriceHistory`, `Brand`, `ProductImage`, `Attribute`, `AttributeValue`, `ProductAttributeValue` |
 | `origin_api` | Hierarchical country/region of origin | `Origin` |
 | `supplier_api` | Suppliers and their category coverage | `Supplier` |
 | `inventory_api` | Auditable stock movement ledger | `InventoryMovement` |

@@ -205,6 +205,47 @@ attributes (service `product_api/services/attribute_import.py`).
   `--category <id>`, `--limit <n>`, `--min-products <n>` (skip keys used by
   fewer than N products; default 1, every key).
 
+### Upcoming products (price hidden)
+
+`Product.is_upcoming` (issue #803) marks an upcoming product: it is
+listed and viewable like any other product, but its price must not be
+displayed and it cannot be purchased yet. The price is kept on the
+model for staff and is simply never sent to storefront API consumers.
+
+Price visibility rule: **you can see an upcoming product's price iff
+you can set it** (`product_api.change_product`). For every other
+consumer, `current_selling_price` is serialized as `null` on `GET
+/api/v1/products/` and `GET /api/v1/products/{id}/`, and the detail
+response's `price_histories` is `[]` (price history is a price too).
+The product create/update endpoints (permission-gated) keep accepting
+and returning the real price. To keep the price from leaking through
+derived data, `GET /api/v1/categories/{id}/price-range/` excludes
+upcoming products from its min/max.
+
+Enforced at two points (mirroring
+[Manual out-of-stock override](#manual-out-of-stock-override)):
+
+- `POST /api/v1/cart/items/`: an upcoming product is a readable,
+  customer-facing error — "This product is not available for purchase
+  yet."
+- Checkout validation and order confirmation
+  (`checkout_api.services._validate_products`) reject a cart whose
+  product was flagged upcoming after it was added, with "Product
+  '<name>' is not available for purchase yet."
+
+An upcoming product appears everywhere a normal product does —
+category/search listings, product detail, related products, offers,
+new arrivals — shown with a "Coming soon" treatment instead of a
+price. The one exception is System Builder step eligible-product
+lists (`system_builder_api`), which never include upcoming products,
+since every builder selection must be purchasable.
+
+Exposed on `GET /api/v1/products/` and `GET /api/v1/products/{id}/`;
+settable via the product create/update endpoints; filterable with
+`?is_upcoming=true/false` on the product list. When both
+`is_out_of_stock` and `is_upcoming` are set, the out-of-stock
+condition is reported first.
+
 ---
 
 ## Product reviews
