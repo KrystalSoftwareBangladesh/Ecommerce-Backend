@@ -541,6 +541,52 @@ class ProductWriteSerializerTests(TestCase):
 
         self.assertEqual(response.status_code, status.HTTP_200_OK)
 
+    def test_is_out_of_stock_defaults_to_false(self):
+        product = self._create_product()
+        self.assertFalse(product.is_out_of_stock)
+
+    def test_create_accepts_is_out_of_stock(self):
+        response = self.client.post(
+            '/api/v1/products/',
+            {
+                'name': 'Widget',
+                'current_selling_price': '10.00',
+                'is_out_of_stock': True,
+            },
+            format='json',
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        product = Product.objects.get(name='Widget')
+        self.assertTrue(product.is_out_of_stock)
+
+    def test_update_sets_is_out_of_stock(self):
+        product = self._create_product()
+
+        response = self.client.patch(
+            f'/api/v1/products/{product.pk}/',
+            {'is_out_of_stock': True},
+            format='json',
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        product.refresh_from_db()
+        self.assertTrue(product.is_out_of_stock)
+
+    def test_list_serializer_includes_is_out_of_stock(self):
+        product = self._create_product(name='Widget')
+        product.is_out_of_stock = True
+        product.save(update_fields=['is_out_of_stock'])
+
+        response = self.client.get('/api/v1/products/')
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        result = next(
+            r for r in response.data['results']
+            if r['name'] == 'Widget'
+        )
+        self.assertTrue(result['is_out_of_stock'])
+
 
 class ProductImageApiTests(TestCase):
     def setUp(self):
