@@ -53,6 +53,8 @@ Ecommerce-Backend/
 │   ├── all_urls.py
 │   ├── asgi.py
 │   ├── wsgi.py
+│   ├── health.py                    # GET /health: liveness + DB check
+│   ├── tests.py                     # tests for health.py
 │   ├── tasks.py                     # Celery: hourly pg_dump + backup cleanup
 │   └── core/
 │       ├── choices.py
