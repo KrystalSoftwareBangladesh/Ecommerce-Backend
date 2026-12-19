@@ -134,7 +134,7 @@ Responses:
 | Status | When |
 |---|---|
 | **201** | Order created, **or** an identical retry (same key, same inputs) — body is the order detail (section 4), same `id` as the first response. |
-| **400** | Field errors; no active cart (`"No active cart found."`); empty cart; inactive or unpriced product; product with several active variants; invalid address; invalid billing address (`"Invalid or inactive billing address."`: not the customer's own active BILLING address); **address without a valid phone** (`"Add a valid phone number to this shipping address before placing the order."`); no shipping zone or rate; **out of stock** (`"Insufficient stock for …"`, stock-tracked products only); COD payment not configured. Nothing is created. |
+| **400** | Field errors; no active cart (`"No active cart found."`); empty cart; inactive, unpriced, flagged out of stock (`"…is currently out of stock."`) or upcoming (`"…is not available for purchase yet."`) product; product with several active variants; invalid address; invalid billing address (`"Invalid or inactive billing address."`: not the customer's own active BILLING address); **address without a valid phone** (`"Add a valid phone number to this shipping address before placing the order."`); no shipping zone or rate; **out of stock** (`"Insufficient stock for …"`, stock-tracked products only); COD payment not configured. Nothing is created. |
 | **409** | The `idempotency_key` was already used with different inputs. Nothing is created. |
 | **401** | Not authenticated. |
 

@@ -157,6 +157,13 @@ class StepEligibleProductsTests(APITestCase):
         )
         self.zero_price_product.categories.add(self.child_category)
 
+        self.upcoming_product = Product.objects.create(
+            name='Upcoming RAM',
+            current_selling_price=Decimal('200.00'),
+            is_upcoming=True,
+        )
+        self.upcoming_product.categories.add(self.child_category)
+
         self.multi_variant_product = Product.objects.create(
             name='Multi Variant RAM',
             current_selling_price=Decimal('150.00'),
@@ -184,6 +191,7 @@ class StepEligibleProductsTests(APITestCase):
 
         self.assertIn(self.eligible_product.id, ids)
         self.assertNotIn(self.zero_price_product.id, ids)
+        self.assertNotIn(self.upcoming_product.id, ids)
         self.assertNotIn(self.multi_variant_product.id, ids)
         self.assertNotIn(self.unrelated_product.id, ids)
 

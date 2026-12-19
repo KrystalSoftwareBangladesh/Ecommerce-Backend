@@ -495,6 +495,23 @@ class CategoryPriceRangeTests(APITestCase):
         self.assertEqual(response.data['min_price'], '500.00')
         self.assertEqual(response.data['max_price'], '500.00')
 
+    def test_excludes_upcoming_products(self):
+        self._create_product('Cable', '500.00', self.category)
+        self._create_product(
+            'Upcoming Laptop',
+            '10000.00',
+            self.category,
+            is_upcoming=True,
+        )
+
+        response = self.client.get(
+            f'/api/v1/categories/{self.category.id}/price-range/'
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data['min_price'], '500.00')
+        self.assertEqual(response.data['max_price'], '500.00')
+
     def test_category_without_eligible_products_returns_null_prices(self):
         self._create_product(
             'Inactive Laptop',

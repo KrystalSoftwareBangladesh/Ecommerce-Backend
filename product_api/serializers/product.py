@@ -56,8 +56,41 @@ class ProductPriceHistorySerializer(serializers.ModelSerializer):
         fields = ['price', 'changed_at', 'changed_by']
 
 
-class ProductListSerializer(serializers.ModelSerializer):
+class UpcomingPriceVisibilityMixin:
+    """
+    Hides an upcoming product's price from consumers who cannot edit
+    it.
+
+    Rule: you can see an upcoming product's price iff you can set it
+    (``product_api.change_product``). For every other consumer
+    ``current_selling_price`` is serialized as ``None`` - the price is
+    kept on the model for staff but never sent to the storefront.
+    """
+
+    def upcoming_price_visible(self, product):
+        if not product.is_upcoming:
+            return True
+        request = self.context.get('request')
+        user = getattr(request, 'user', None)
+        return bool(
+            user
+            and user.is_authenticated
+            and user.has_perm('product_api.change_product')
+        )
+
+    @extend_schema_field(serializers.DecimalField(
+        max_digits=12, decimal_places=2, allow_null=True))
+    def get_current_selling_price(self, product):
+        if self.upcoming_price_visible(product):
+            return product.current_selling_price
+        return None
+
+
+class ProductListSerializer(
+    UpcomingPriceVisibilityMixin, serializers.ModelSerializer
+):
     default_image = serializers.SerializerMethodField()
+    current_selling_price = serializers.SerializerMethodField()
     origin = OriginSummarySerializer(read_only=True)
     average_rating = serializers.FloatField(read_only=True)
     total_reviews = serializers.IntegerField(read_only=True)
@@ -69,7 +102,7 @@ class ProductListSerializer(serializers.ModelSerializer):
         fields = [
             'id', 'name', 'slug', 'current_selling_price', 'default_image',
             'origin', "average_rating", "total_reviews", "wishlist", "in_cart",
-            'short_description', 'is_out_of_stock',
+            'short_description', 'is_out_of_stock', 'is_upcoming',
         ]
 
     @extend_schema_field(ProductDefaultImageSerializer)
@@ -82,10 +115,13 @@ class ProductListSerializer(serializers.ModelSerializer):
             context=self.context).data
 
 
-class ProductDetailSerializer(serializers.ModelSerializer):
+class ProductDetailSerializer(
+    UpcomingPriceVisibilityMixin, serializers.ModelSerializer
+):
     categories = CategorySummarySerializer(many=True)
     origin = OriginSummarySerializer(read_only=True)
     brand = BrandSummarySerializer(read_only=True)
+    current_selling_price = serializers.SerializerMethodField()
     price_histories = ProductPriceHistorySerializer(many=True, read_only=True)
     wishlist = serializers.BooleanField(read_only=True)
     in_cart = serializers.BooleanField(read_only=True)
@@ -105,6 +141,16 @@ class ProductDetailSerializer(serializers.ModelSerializer):
     @extend_schema_field(ProductAttributeSerializer(many=True))
     def get_attributes(self, obj):
         return get_product_attributes(obj)
+
+    def to_representation(self, instance):
+        representation = super().to_representation(instance)
+
+        # Price history is a price too: hide it wherever the
+        # current price is hidden.
+        if not self.upcoming_price_visible(instance):
+            representation['price_histories'] = []
+
+        return representation
 
 
 class ProductWriteSerializer(serializers.ModelSerializer):
@@ -147,7 +193,7 @@ class ProductWriteSerializer(serializers.ModelSerializer):
             'id', 'name', 'description', 'short_description',
             'specifications', 'categories', 'origin',
             'current_selling_price', 'brand', 'attribute_value_ids',
-            'is_out_of_stock',
+            'is_out_of_stock', 'is_upcoming',
         ]
         extra_kwargs = {
             'id': {'read_only': True}

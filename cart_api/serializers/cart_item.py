@@ -47,6 +47,10 @@ class CartItemCreateUpdateSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError(
                 "This product is currently out of stock."
             )
+        if value.is_upcoming:
+            raise serializers.ValidationError(
+                "This product is not available for purchase yet."
+            )
         return value
 
     def create(self, validated_data):
