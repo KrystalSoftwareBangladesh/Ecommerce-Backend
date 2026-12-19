@@ -28,7 +28,6 @@ class CartItemCreateUpdateSerializer(serializers.ModelSerializer):
     product = serializers.PrimaryKeyRelatedField(
         queryset=Product.objects.filter(
             is_active=True,
-            is_out_of_stock=False,
         )
     )
 
@@ -42,6 +41,13 @@ class CartItemCreateUpdateSerializer(serializers.ModelSerializer):
         read_only_fields = [
             "id",
         ]
+
+    def validate_product(self, value):
+        if value.is_out_of_stock:
+            raise serializers.ValidationError(
+                "This product is currently out of stock."
+            )
+        return value
 
     def create(self, validated_data):
         return add_cart_item(

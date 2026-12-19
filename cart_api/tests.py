@@ -265,7 +265,10 @@ class CartAPITest(TestCase):
             response.status_code,
             status.HTTP_400_BAD_REQUEST,
         )
-        self.assertIn("product", response.data["errors"])
+        self.assertIn(
+            "currently out of stock",
+            str(response.data["errors"]["product"]),
+        )
 
     def test_list_cart_items(self):
         self.client.post(
