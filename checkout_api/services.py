@@ -150,8 +150,8 @@ def _validate_cart_items(cart):
 
 def _validate_products(cart_items):
     """
-    Validate every product in the cart is active
-    and has a valid price.
+    Validate every product in the cart is active, not
+    flagged out of stock, and has a valid price.
 
     Returns a list of error strings. Empty means
     all products are valid.
@@ -163,6 +163,11 @@ def _validate_products(cart_items):
             errors.append(
                 f"Product '{product.name}' is no "
                 "longer available."
+            )
+        elif product.is_out_of_stock:
+            errors.append(
+                f"Product '{product.name}' is "
+                "currently out of stock."
             )
         elif (
             product.current_selling_price is None

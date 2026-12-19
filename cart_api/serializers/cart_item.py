@@ -28,6 +28,7 @@ class CartItemCreateUpdateSerializer(serializers.ModelSerializer):
     product = serializers.PrimaryKeyRelatedField(
         queryset=Product.objects.filter(
             is_active=True,
+            is_out_of_stock=False,
         )
     )
 
