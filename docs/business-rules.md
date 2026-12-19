@@ -1153,6 +1153,56 @@ The customer cannot read their own data through these endpoints.
 
 ---
 
+## Competitor price watching
+
+`price_watch_api` (issue #808) records how competitors price the same
+products. Competitors and their product URLs are **data managed through
+the admin** — this shared, multi-storefront codebase hardcodes no store.
+
+- **Linking never fetches.** Creating or editing a
+  `CompetitorProductLink` does not fetch anything: the link becomes due
+  and the background task (`price_watch_api.tasks
+  .refresh_competitor_prices_task`, a Celery Beat entry) fetches it
+  "in free time" — an optional server-local window
+  (`PRICE_WATCH_WINDOW_START_HOUR`/`_END_HOUR`, unset = any time). The
+  admin's refresh action (`POST /api/v1/price-watch/product-links/
+  {id}/refresh/`, behind `refresh_competitor_prices`) only **queues** a
+  background fetch; no scrape ever runs inside an HTTP request.
+- **Fetching is rate-limited on purpose** — too-frequent requests are
+  how a competitor or its firewall blocks our IP. Per-domain spacing
+  (`PRICE_WATCH_MIN_DELAY_SECONDS`), a per-run batch cap
+  (`PRICE_WATCH_BATCH_LIMIT`), a per-day ceiling
+  (`PRICE_WATCH_DAILY_LIMIT`), staleness-only fetching
+  (`PRICE_WATCH_REFRESH_INTERVAL_SECONDS`), and a **circuit breaker**:
+  consecutive failures (`BLOCKED`/`NETWORK_ERROR`) pause the domain,
+  doubling the backoff up to a week
+  (`PRICE_WATCH_BLOCK_BACKOFF_SECONDS`). The fetcher never retries
+  harder when blocked. All knobs are in `env.py`.
+- **Every attempt is history.** Each fetch stores a
+  `CompetitorPriceSnapshot` (price, optional regular price, status,
+  HTTP status, error) — failures included, so the history shows honest
+  gaps. Snapshots are immutable: written by the fetcher only (the admin
+  exposes them read-only, no add/delete).
+- **A blocked or stale competitor never reads as a price.** The
+  comparison endpoint (`GET /api/v1/price-watch/products/{id}/prices/`)
+  returns our price next to every competitor's latest known price with
+  backend-computed deltas (`delta`, `delta_percent`), the fetch
+  `status`, `is_stale` and `is_paused` — clients display these values
+  and never recalculate.
+- **Admin-only.** Competitor prices are internal data; every endpoint
+  is behind Django model permissions and must never surface on a
+  storefront endpoint.
+- Extraction reads only the publicly advertised price: Open Graph
+  `product:price:amount` → JSON-LD `offers.price` → the competitor's
+  configured `price_selector`. A competitor product published without a
+  price ("To be announced") records `NO_PRICE`, not an error. Only
+  price + status are stored — no page content.
+- One active link per product and competitor (a partial unique
+  constraint); a second URL for the same competitor needs the first
+  link deactivated first.
+
+---
+
 ## Content Security
 
 Rules approved 2026-08-25 for the Content Security Scanner
@@ -2349,6 +2399,13 @@ Content Security (`content_security_api`):
   `POST /api/v1/content-security/findings/{id}/review/`
 - `resolve_content_scan_finding` (on `ContentScanFinding`) - required by
   `POST /api/v1/content-security/findings/{id}/resolve/`
+
+Price Watch (`price_watch_api`):
+
+- `refresh_competitor_prices` (on `CompetitorProductLink`) - required by
+  `POST /api/v1/price-watch/product-links/{id}/refresh/`, which queues a
+  background fetch. The remaining price-watch endpoints use Django's
+  standard view/add/change/delete permissions.
 
 Request Logs (`request_log_api.RequestLog`):
 
