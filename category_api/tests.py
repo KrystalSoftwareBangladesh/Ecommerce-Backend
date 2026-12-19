@@ -558,6 +558,145 @@ class CategoryPriceRangeTests(APITestCase):
         self.assertEqual(response.status_code, 404)
 
 
+class CategoryCountsTests(APITestCase):
+    def setUp(self):
+        self.user = User.objects.create_user(
+            username='category-counts-staff',
+            email='category-counts-staff@example.com',
+            password='test-pass-123',
+            role='STAFF',
+        )
+        self.client.force_authenticate(user=self.user)
+        self.category = Category.objects.create(
+            name='Electronics',
+            slug='electronics',
+        )
+        self.other_category = Category.objects.create(
+            name='Books',
+            slug='books',
+        )
+
+    def _create_product(self, name, categories, **kwargs):
+        product = Product.objects.create(
+            name=name,
+            current_selling_price='500.00',
+            **kwargs,
+        )
+        product.categories.add(*categories)
+        return product
+
+    def test_counts_requires_authentication(self):
+        self.client.force_authenticate(user=None)
+
+        response = self.client.get(
+            f'/api/v1/categories/counts/?ids={self.category.id}'
+        )
+
+        self.assertEqual(response.status_code, 401)
+
+    def test_counts_requires_ids_or_slugs(self):
+        response = self.client.get('/api/v1/categories/counts/')
+
+        self.assertEqual(response.status_code, 400)
+
+    def test_counts_returns_product_and_subcategory_counts(self):
+        Category.objects.create(name='Phones', parent=self.category)
+        Category.objects.create(name='Laptops', parent=self.category)
+        self._create_product('Cable', [self.category])
+        # A product in two categories must count once in each, never
+        # multiply either count (the many-to-many fan-out this endpoint
+        # is built to avoid).
+        self._create_product(
+            'Combo Kit', [self.category, self.other_category],
+        )
+
+        response = self.client.get(
+            f'/api/v1/categories/counts/'
+            f'?ids={self.category.id},{self.other_category.id}'
+        )
+
+        self.assertEqual(response.status_code, 200)
+        by_id = {row['id']: row for row in response.data}
+        self.assertEqual(
+            by_id[self.category.id]['product_count'], 2,
+        )
+        self.assertEqual(
+            by_id[self.category.id]['subcategory_count'], 2,
+        )
+        self.assertEqual(
+            by_id[self.other_category.id]['product_count'], 1,
+        )
+        self.assertEqual(
+            by_id[self.other_category.id]['subcategory_count'], 0,
+        )
+
+    def test_counts_excludes_inactive_and_deleted_products(self):
+        self._create_product('Cable', [self.category])
+        self._create_product(
+            'Inactive Laptop', [self.category], is_active=False,
+        )
+        deleted = self._create_product('Deleted Cable', [self.category])
+        deleted.soft_delete()
+
+        response = self.client.get(
+            f'/api/v1/categories/counts/?ids={self.category.id}'
+        )
+
+        self.assertEqual(response.data[0]['product_count'], 1)
+
+    def test_counts_excludes_deleted_subcategories_only(self):
+        Category.objects.create(name='Phones', parent=self.category)
+        inactive_child = Category.objects.create(
+            name='Laptops', parent=self.category, is_active=False,
+        )
+        deleted_child = Category.objects.create(
+            name='Tablets', parent=self.category,
+        )
+        deleted_child.soft_delete()
+
+        response = self.client.get(
+            f'/api/v1/categories/counts/?ids={self.category.id}'
+        )
+
+        # Matches has_children's semantics: a soft-deleted child never
+        # counts, but an inactive (not deleted) one still does.
+        self.assertIsNotNone(inactive_child.pk)
+        self.assertEqual(response.data[0]['subcategory_count'], 2)
+
+    def test_counts_unknown_id_is_silently_dropped(self):
+        response = self.client.get(
+            f'/api/v1/categories/counts/?ids={self.category.id},999999'
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(len(response.data), 1)
+        self.assertEqual(response.data[0]['id'], self.category.id)
+
+    def test_counts_by_slug(self):
+        self._create_product('Cable', [self.category])
+
+        response = self.client.get(
+            f'/api/v1/categories/counts/?slugs={self.category.slug}'
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data[0]['product_count'], 1)
+
+    def test_counts_category_with_nothing_returns_zeros(self):
+        response = self.client.get(
+            f'/api/v1/categories/counts/?ids={self.other_category.id}'
+        )
+
+        self.assertEqual(
+            response.data[0],
+            {
+                'id': self.other_category.id,
+                'product_count': 0,
+                'subcategory_count': 0,
+            },
+        )
+
+
 class CategoryNavigationCacheTests(APITestCase):
     def setUp(self):
         self.user = User.objects.create_user(

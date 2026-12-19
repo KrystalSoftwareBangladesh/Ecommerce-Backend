@@ -397,6 +397,12 @@ class CategoryPriceRangeSerializer(serializers.Serializer):
     )
 
 
+class CategoryCountsSerializer(serializers.Serializer):
+    id = serializers.IntegerField()
+    product_count = serializers.IntegerField()
+    subcategory_count = serializers.IntegerField()
+
+
 class FeaturedCategorySerializer(serializers.ModelSerializer):
     class Meta:
         model = Category
