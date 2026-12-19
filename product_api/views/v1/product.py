@@ -97,6 +97,7 @@ class ProductFilter(django_filters.FilterSet):
         model = Product
         fields = [
             'categories', 'brands', 'is_zero', 'is_out_of_stock',
+            'is_upcoming',
         ]
 
     def filter_is_zero(self, queryset, name, value):
