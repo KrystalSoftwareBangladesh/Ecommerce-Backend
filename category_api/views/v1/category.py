@@ -8,7 +8,10 @@ from drf_spectacular.utils import (
 )
 from django.shortcuts import get_object_or_404
 from django.db import transaction
-from django.db.models import Prefetch, Exists, OuterRef, Count, Q, F
+from django.db.models import (
+    Prefetch, Exists, OuterRef, Count, Q, F, Subquery, IntegerField,
+)
+from django.db.models.functions import Coalesce
 
 from rest_framework import viewsets, status
 from rest_framework.permissions import IsAuthenticated
@@ -33,9 +36,11 @@ from category_api.serializers import (
     CategoryNavigationSerializer, CategoryStatisticsSerializer,
     CategoryBulkMenuUpdateSerializer, CategoryBulkMenuUpdateResponseSerializer,
     CategoryPathSerializer, CategoryPathResponseSerializer,
-    CategoryPriceRangeSerializer, FeaturedIconUploadSerializer,
+    CategoryPriceRangeSerializer, CategoryCountsSerializer,
+    FeaturedIconUploadSerializer,
     FeaturedCategorySerializer, FeaturedCategoryReorderSerializer,
 )
+from product_api.models import Product
 from category_api.services import (
     get_category_price_range, delete_category, upload_featured_category_icon,
     mark_category_as_featured, remove_category_from_featured,
@@ -763,6 +768,91 @@ class CategoryViewSet(
         return Response({
             "path": serializer.data,
         })
+
+    @extend_schema(
+        tags=["Categories"],
+        summary="Category counts",
+        filters=False,
+        parameters=[
+            OpenApiParameter(
+                name="ids",
+                type=OpenApiTypes.STR,
+                location=OpenApiParameter.QUERY,
+                required=False,
+                description="Comma-separated category IDs.",
+            ),
+            OpenApiParameter(
+                name="slugs",
+                type=OpenApiTypes.STR,
+                location=OpenApiParameter.QUERY,
+                required=False,
+                description="Comma-separated category slugs.",
+            ),
+        ],
+        responses={200: CategoryCountsSerializer(many=True)},
+        description=(
+            "Active product count and direct-subcategory count (not "
+            "soft-deleted, matching has_children) for a batch of "
+            "categories. A category with none of either still appears, "
+            "with both counts at 0; an unknown ID or slug is silently "
+            "dropped."
+        ),
+    )
+    @action(
+        detail=False,
+        methods=["get"],
+        url_path="counts",
+        filter_backends=[],
+        pagination_class=None,
+    )
+    def counts(self, request):
+        base_queryset = Category.objects.filter(deleted_at__isnull=True)
+        category_ids = self._get_category_ids_from_params(base_queryset)
+
+        if not category_ids:
+            raise ValidationError({
+                "detail": "At least one category ID or slug is required."
+            })
+
+        # Product.categories is many-to-many: a plain
+        # annotate(Count('products')) would join and multiply rows for a
+        # category whose products also carry other joined relations,
+        # inflating the count. A correlated Subquery avoids that fan-out,
+        # the same way has_children uses Exists() instead of a join.
+        product_count_subquery = Product.objects.filter(
+            categories=OuterRef("pk"),
+            is_active=True,
+            deleted_at__isnull=True,
+        ).order_by().values("categories").annotate(
+            count=Count("id", distinct=True),
+        ).values("count")
+
+        subcategory_count_subquery = Category.objects.filter(
+            parent_id=OuterRef("pk"),
+            deleted_at__isnull=True,
+        ).order_by().values("parent").annotate(
+            count=Count("id"),
+        ).values("count")
+
+        queryset = Category.objects.filter(
+            id__in=category_ids,
+            deleted_at__isnull=True,
+        ).annotate(
+            product_count=Coalesce(
+                Subquery(product_count_subquery, output_field=IntegerField()),
+                0,
+            ),
+            subcategory_count=Coalesce(
+                Subquery(
+                    subcategory_count_subquery, output_field=IntegerField(),
+                ),
+                0,
+            ),
+        ).values("id", "product_count", "subcategory_count")
+
+        serializer = CategoryCountsSerializer(queryset, many=True)
+
+        return Response(serializer.data)
 
     @extend_schema(
         tags=["Categories"],

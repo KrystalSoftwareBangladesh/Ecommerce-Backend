@@ -95,6 +95,30 @@ storefront category URLs), so a slug identifies exactly one category
   The migration prints every rename. A renamed category's old storefront URL
   no longer resolves; there is no redirect for categories.
 
+### Category counts
+
+`GET /api/v1/categories/counts/?ids=1,2,3` (or `?slugs=...`, issue #798)
+returns `product_count` and `subcategory_count` for a batch of categories,
+reusing the same `ids`/`slugs` resolution as the `children` action. It is
+a separate, narrow endpoint and is never merged into `/categories/`,
+`/roots/` or `/children/`, so those stay as lean as they already are; a
+caller fetches counts lazily, only for the categories it is currently
+showing.
+
+- `product_count` is active, non-deleted products linked to the category
+  (same definition as `price_range` and the `no_product` filter). Because
+  `Product.categories` is many-to-many, it is computed with a correlated
+  `Subquery`/`Count(distinct=True)`, not a join-based `annotate(Count(...))`,
+  which would multiply rows for a product that is also joined elsewhere.
+- `subcategory_count` is direct children that are not soft-deleted —
+  matching `has_children`'s existing semantics (an inactive-but-not-deleted
+  child still counts), not the stricter "active" definition the
+  `no_subcategory` filter uses.
+- An unknown ID or slug is silently dropped rather than erroring; a
+  category with neither products nor subcategories still appears, with
+  both counts at `0`. Authenticated only; not in `public_actions`, since
+  nothing on the storefront calls it yet.
+
 ### Brand
 
 Brand represents a product manufacturer or brand name.
@@ -320,6 +344,34 @@ Inventory should only change through:
 - Adjustment
 
 Never silently modify stock.
+
+### Manual out-of-stock override
+
+`Product.is_out_of_stock` (issue #801) is a manual staff override,
+independent of the real per-variant stock-tracking system described
+under [Storefront orders](#storefront-orders). A variant with no
+recorded inventory movement is "untracked" and normally sold
+unconditionally — this flag lets staff forcibly stop selling a product
+anyway (e.g. discontinued or temporarily unavailable), regardless of
+any tracked variant's real stock level. It takes precedence: a
+tracked, in-stock variant is still refused if its product is flagged.
+
+Enforced at two points:
+
+- `POST /api/v1/cart/items/` (and the create/update serializer's
+  `product` field generally): an inactive product id is still
+  rejected as not found (DRF's usual queryset-based behavior), but
+  an out-of-stock one is a readable, customer-facing error — "This
+  product is currently out of stock." — since, unlike an inactive
+  product, it is still shown and can go out of stock while a
+  customer is looking at it.
+- Checkout validation and order confirmation
+  (`checkout_api.services._validate_products`) reject a cart whose
+  product was flagged out of stock after it was added, with "Product
+  '&lt;name&gt;' is currently out of stock."
+
+Exposed on `GET /api/v1/products/` and `GET /api/v1/products/{id}/`;
+settable via the product create/update endpoints.
 
 ---
 

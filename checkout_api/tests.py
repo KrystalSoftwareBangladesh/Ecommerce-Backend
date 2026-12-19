@@ -232,6 +232,20 @@ class ProductValidationTest(
             response.data["errors"][0],
         )
 
+    def test_out_of_stock_product(self):
+        self.product.is_out_of_stock = True
+        self.product.save()
+        response = self.client.post(
+            self.url,
+            self._payload(),
+            format="json",
+        )
+        self.assertFalse(response.data["is_valid"])
+        self.assertIn(
+            "currently out of stock",
+            response.data["errors"][0],
+        )
+
 
 class AddressValidationTest(
     CheckoutValidateTestBase
@@ -1019,6 +1033,17 @@ class OrderCreationTest(OrderCreationTestBase):
         with self.assertRaises(ValidationError):
             self._create_order(
                 idempotency_key='inactive-prod'
+            )
+
+    def test_out_of_stock_product_raises(self):
+        from rest_framework.exceptions import (
+            ValidationError,
+        )
+        self.product.is_out_of_stock = True
+        self.product.save()
+        with self.assertRaises(ValidationError):
+            self._create_order(
+                idempotency_key='out-of-stock-prod'
             )
 
     def test_multiple_variants_raises(self):

@@ -42,6 +42,13 @@ class CartItemCreateUpdateSerializer(serializers.ModelSerializer):
             "id",
         ]
 
+    def validate_product(self, value):
+        if value.is_out_of_stock:
+            raise serializers.ValidationError(
+                "This product is currently out of stock."
+            )
+        return value
+
     def create(self, validated_data):
         return add_cart_item(
             user=self.context["request"].user,
