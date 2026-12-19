@@ -359,9 +359,12 @@ tracked, in-stock variant is still refused if its product is flagged.
 Enforced at two points:
 
 - `POST /api/v1/cart/items/` (and the create/update serializer's
-  `product` field generally) only accepts an active,
-  not-out-of-stock product; an out-of-stock product id is rejected the
-  same way an inactive one already is (`does_not_exist`).
+  `product` field generally): an inactive product id is still
+  rejected as not found (DRF's usual queryset-based behavior), but
+  an out-of-stock one is a readable, customer-facing error — "This
+  product is currently out of stock." — since, unlike an inactive
+  product, it is still shown and can go out of stock while a
+  customer is looking at it.
 - Checkout validation and order confirmation
   (`checkout_api.services._validate_products`) reject a cart whose
   product was flagged out of stock after it was added, with "Product
