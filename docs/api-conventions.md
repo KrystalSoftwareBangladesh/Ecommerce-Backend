@@ -147,7 +147,7 @@ preferred direction for new endpoints.
 - Existing tags: `Accounts`, `Authentication`, `Blog`, `Brands`, `Cart`,
   `Categories`, `Categories - Import`, `Content Security`, `Customers`,
   `Inventory Movement`, `Meta`, `Origins`, `Permissions & Groups`,
-  `Products`, `Purchases`, `Request Logs`, `Reviews`,
+  `Price Watch`, `Products`, `Purchases`, `Request Logs`, `Reviews`,
   `Sale Payment Methods`, `Sales`, `Suppliers`, `Transactions`, `Users`,
   `Wishlists`.
 - Custom `@action` endpoints declare `request`, `responses` and
