@@ -60,6 +60,14 @@ class Product(TimeStampedModel, UserStampedModel, SoftDeleteModel):
             "validation regardless of any tracked variant stock."
         ),
     )
+    is_upcoming = models.BooleanField(
+        default=False,
+        help_text=(
+            "Upcoming product: the price is kept for staff but never "
+            "sent to storefront API consumers, and the product cannot "
+            "be added to the cart or ordered until the flag is cleared."
+        ),
+    )
 
     class Meta:
         ordering = ['-view_count', 'id']
