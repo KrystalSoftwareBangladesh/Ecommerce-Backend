@@ -50,6 +50,16 @@ class Product(TimeStampedModel, UserStampedModel, SoftDeleteModel):
         default=0,
         db_index=True,
     )
+    is_out_of_stock = models.BooleanField(
+        default=False,
+        help_text=(
+            "Manual staff override marking this product unavailable, "
+            "independent of inventory_api's real per-variant stock "
+            "tracking. Takes precedence over it: an out-of-stock "
+            "product cannot be added to the cart and fails checkout "
+            "validation regardless of any tracked variant stock."
+        ),
+    )
 
     class Meta:
         ordering = ['-view_count', 'id']

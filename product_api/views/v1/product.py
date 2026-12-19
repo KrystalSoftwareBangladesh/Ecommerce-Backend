@@ -95,7 +95,9 @@ class ProductFilter(django_filters.FilterSet):
 
     class Meta:
         model = Product
-        fields = ['categories', 'brands', 'is_zero']
+        fields = [
+            'categories', 'brands', 'is_zero', 'is_out_of_stock',
+        ]
 
     def filter_is_zero(self, queryset, name, value):
         if value is None:
