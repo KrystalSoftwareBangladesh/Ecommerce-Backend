@@ -345,6 +345,31 @@ Inventory should only change through:
 
 Never silently modify stock.
 
+### Manual out-of-stock override
+
+`Product.is_out_of_stock` (issue #801) is a manual staff override,
+independent of the real per-variant stock-tracking system described
+under [Storefront orders](#storefront-orders). A variant with no
+recorded inventory movement is "untracked" and normally sold
+unconditionally — this flag lets staff forcibly stop selling a product
+anyway (e.g. discontinued or temporarily unavailable), regardless of
+any tracked variant's real stock level. It takes precedence: a
+tracked, in-stock variant is still refused if its product is flagged.
+
+Enforced at two points:
+
+- `POST /api/v1/cart/items/` (and the create/update serializer's
+  `product` field generally) only accepts an active,
+  not-out-of-stock product; an out-of-stock product id is rejected the
+  same way an inactive one already is (`does_not_exist`).
+- Checkout validation and order confirmation
+  (`checkout_api.services._validate_products`) reject a cart whose
+  product was flagged out of stock after it was added, with "Product
+  '&lt;name&gt;' is currently out of stock."
+
+Exposed on `GET /api/v1/products/` and `GET /api/v1/products/{id}/`;
+settable via the product create/update endpoints.
+
 ---
 
 ## Purchases
