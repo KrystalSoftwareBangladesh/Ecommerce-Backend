@@ -15,7 +15,9 @@ Including another URLconf
     2. Add a URL to urlpatterns:  path('blog/', include('blog.urls'))
 """
 from django.contrib import admin
-from django.urls import path, include
+from django.urls import path, include, re_path
+
+from EcommerceBackend.health import health
 from drf_spectacular.views import (
     SpectacularAPIView,
     SpectacularSwaggerView,
@@ -40,6 +42,9 @@ urlpatterns = [
         SpectacularRedocView.as_view(url_name="schema"),
         name="redoc"
     ),
+    # platform liveness probe (issue#806) — answers both `/health` and
+    # `/health/` because liveness probers use the un-slashed form
+    re_path(r"^health/?$", health, name="health"),
     # apis
     # path('user/', include('user_api.urls')),
     # path('customer/', include('customer_api.urls')),
