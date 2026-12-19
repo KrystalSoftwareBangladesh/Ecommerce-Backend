@@ -252,6 +252,57 @@ class ProductIsZeroFilterTests(TestCase):
         self.assertEqual(response.data['count'], 2)
 
 
+class ProductIsOutOfStockFilterTests(TestCase):
+    def setUp(self):
+        self.client = APIClient()
+        self.user = get_user_model().objects.create_user(
+            email='stock-tester@example.com',
+            username='stock-tester',
+            password='secret123'
+        )
+        self.client.force_authenticate(user=self.user)
+        self.out_of_stock_product = Product.objects.create(
+            name='Out Of Stock Product',
+            current_selling_price='25.00',
+            slug='out-of-stock-product',
+            is_out_of_stock=True,
+        )
+        self.in_stock_product = Product.objects.create(
+            name='In Stock Product',
+            current_selling_price='25.00',
+            slug='in-stock-product',
+        )
+
+    def test_is_out_of_stock_true_returns_only_flagged_products(self):
+        response = self.client.get(
+            '/api/v1/products/?is_out_of_stock=true'
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data['count'], 1)
+        self.assertEqual(
+            response.data['results'][0]['name'],
+            'Out Of Stock Product',
+        )
+
+    def test_is_out_of_stock_false_excludes_flagged_products(self):
+        response = self.client.get(
+            '/api/v1/products/?is_out_of_stock=false'
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data['count'], 1)
+        self.assertEqual(
+            response.data['results'][0]['name'], 'In Stock Product'
+        )
+
+    def test_is_out_of_stock_absent_returns_all_products(self):
+        response = self.client.get('/api/v1/products/')
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data['count'], 2)
+
+
 class ProductWriteSerializerTests(TestCase):
     def setUp(self):
         self.client = APIClient()
