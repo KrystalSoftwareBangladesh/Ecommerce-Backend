@@ -413,6 +413,10 @@ def get_category_price_range(category):
         storefront-visible products belonging to the given
         category or any of its descendants.
 
+        Upcoming products are excluded: their price is hidden
+        from storefront consumers and must not leak through the
+        filter bounds.
+
         Both values are ``None`` when the category has no
         eligible product.
     """
@@ -421,6 +425,7 @@ def get_category_price_range(category):
     price_range = Product.objects.filter(
         is_active=True,
         deleted_at__isnull=True,
+        is_upcoming=False,
         categories__id__in=category_ids,
     ).aggregate(
         min_price=Min("current_selling_price"),
