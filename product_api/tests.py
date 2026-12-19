@@ -19,6 +19,7 @@ from product_api.models import (
     Product,
     ProductAttributeValue,
     ProductImage,
+    ProductPriceHistory,
     ProductVariant,
 )
 from product_api.services import (
@@ -297,6 +298,54 @@ class ProductIsOutOfStockFilterTests(TestCase):
         )
 
     def test_is_out_of_stock_absent_returns_all_products(self):
+        response = self.client.get('/api/v1/products/')
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data['count'], 2)
+
+
+class ProductIsUpcomingFilterTests(TestCase):
+    def setUp(self):
+        self.client = APIClient()
+        self.user = get_user_model().objects.create_user(
+            email='upcoming-tester@example.com',
+            username='upcoming-tester',
+            password='secret123'
+        )
+        self.client.force_authenticate(user=self.user)
+        self.upcoming_product = Product.objects.create(
+            name='Upcoming Product',
+            current_selling_price='25.00',
+            slug='upcoming-product',
+            is_upcoming=True,
+        )
+        self.released_product = Product.objects.create(
+            name='Released Product',
+            current_selling_price='25.00',
+            slug='released-product',
+        )
+
+    def test_is_upcoming_true_returns_only_flagged_products(self):
+        response = self.client.get('/api/v1/products/?is_upcoming=true')
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data['count'], 1)
+        self.assertEqual(
+            response.data['results'][0]['name'],
+            'Upcoming Product',
+        )
+
+    def test_is_upcoming_false_excludes_flagged_products(self):
+        response = self.client.get('/api/v1/products/?is_upcoming=false')
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data['count'], 1)
+        self.assertEqual(
+            response.data['results'][0]['name'],
+            'Released Product',
+        )
+
+    def test_is_upcoming_absent_returns_all_products(self):
         response = self.client.get('/api/v1/products/')
 
         self.assertEqual(response.status_code, status.HTTP_200_OK)
@@ -637,6 +686,152 @@ class ProductWriteSerializerTests(TestCase):
             if r['name'] == 'Widget'
         )
         self.assertTrue(result['is_out_of_stock'])
+
+    def test_is_upcoming_defaults_to_false(self):
+        product = self._create_product()
+        self.assertFalse(product.is_upcoming)
+
+    def test_create_accepts_is_upcoming(self):
+        response = self.client.post(
+            '/api/v1/products/',
+            {
+                'name': 'Widget',
+                'current_selling_price': '10.00',
+                'is_upcoming': True,
+            },
+            format='json',
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        product = Product.objects.get(name='Widget')
+        self.assertTrue(product.is_upcoming)
+
+    def test_update_sets_is_upcoming(self):
+        product = self._create_product()
+
+        response = self.client.patch(
+            f'/api/v1/products/{product.pk}/',
+            {'is_upcoming': True},
+            format='json',
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        product.refresh_from_db()
+        self.assertTrue(product.is_upcoming)
+
+    def test_list_serializer_includes_is_upcoming(self):
+        product = self._create_product(name='Widget')
+        product.is_upcoming = True
+        product.save(update_fields=['is_upcoming'])
+
+        response = self.client.get('/api/v1/products/')
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        result = next(
+            r for r in response.data['results']
+            if r['name'] == 'Widget'
+        )
+        self.assertTrue(result['is_upcoming'])
+
+    def test_write_response_keeps_price_for_upcoming_product(self):
+        response = self.client.post(
+            '/api/v1/products/',
+            {
+                'name': 'Widget',
+                'current_selling_price': '10.00',
+                'is_upcoming': True,
+            },
+            format='json',
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(
+            str(response.data['current_selling_price']), '10.00'
+        )
+
+
+class ProductUpcomingPriceVisibilityTests(TestCase):
+    """The price of an upcoming product is visible only to users
+    holding product_api.change_product ("you can see the price iff
+    you can set it")."""
+
+    def setUp(self):
+        self.client = APIClient()
+        self.customer = get_user_model().objects.create_user(
+            email='shopper@example.com',
+            username='shopper',
+            password='secret123',
+        )
+        self.editor = get_user_model().objects.create_user(
+            email='editor@example.com',
+            username='editor',
+            password='secret123',
+        )
+        self.editor.user_permissions.add(
+            Permission.objects.get(codename='change_product'),
+        )
+        self.upcoming_product = Product.objects.create(
+            name='Upcoming Product',
+            current_selling_price='125.00',
+            slug='upcoming-product',
+            is_upcoming=True,
+        )
+        ProductPriceHistory.objects.create(
+            product=self.upcoming_product,
+            price='125.00',
+        )
+        self.released_product = Product.objects.create(
+            name='Released Product',
+            current_selling_price='75.00',
+            slug='released-product',
+        )
+
+    def _list_row(self, name):
+        response = self.client.get('/api/v1/products/')
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        return next(
+            r for r in response.data['results'] if r['name'] == name
+        )
+
+    def test_customer_sees_no_price_for_upcoming_product(self):
+        self.client.force_authenticate(user=self.customer)
+
+        row = self._list_row('Upcoming Product')
+        self.assertIsNone(row['current_selling_price'])
+
+        response = self.client.get(
+            f'/api/v1/products/{self.upcoming_product.pk}/'
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertIsNone(response.data['current_selling_price'])
+        self.assertEqual(response.data['price_histories'], [])
+
+    def test_anonymous_sees_no_price_for_upcoming_product(self):
+        self.client.force_authenticate(user=None)
+
+        row = self._list_row('Upcoming Product')
+        self.assertIsNone(row['current_selling_price'])
+
+    def test_customer_sees_price_for_released_product(self):
+        self.client.force_authenticate(user=self.customer)
+
+        row = self._list_row('Released Product')
+        self.assertEqual(str(row['current_selling_price']), '75.00')
+
+    def test_product_editor_sees_upcoming_price(self):
+        self.client.force_authenticate(user=self.editor)
+
+        row = self._list_row('Upcoming Product')
+        self.assertEqual(str(row['current_selling_price']), '125.00')
+
+        response = self.client.get(
+            f'/api/v1/products/{self.upcoming_product.pk}/'
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(
+            str(response.data['current_selling_price']), '125.00'
+        )
+        self.assertEqual(len(response.data['price_histories']), 1)
 
 
 class ProductImageApiTests(TestCase):

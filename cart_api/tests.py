@@ -270,6 +270,26 @@ class CartAPITest(TestCase):
             str(response.data["errors"]["product"]),
         )
 
+    def test_add_upcoming_item_rejected(self):
+        self.product.is_upcoming = True
+        self.product.save()
+        response = self.client.post(
+            "/api/v1/cart/items/",
+            {
+                "product": self.product.id,
+                "quantity": 1,
+            },
+            format="json",
+        )
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_400_BAD_REQUEST,
+        )
+        self.assertIn(
+            "not available for purchase yet",
+            str(response.data["errors"]["product"]),
+        )
+
     def test_list_cart_items(self):
         self.client.post(
             "/api/v1/cart/items/",
