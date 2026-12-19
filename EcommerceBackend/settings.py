@@ -480,6 +480,41 @@ CELERY_BROKER_URL = CELERY_BROKER_URL_SETTINGS
 # EcommerceBackend is not a Django app, so autodiscover skips it.
 CELERY_IMPORTS = ("EcommerceBackend.tasks",)
 # Run by a separate `celery beat` process; see docs/deployment.md.
+# Competitor price watching (issue#808): fetch politeness and the
+# block-safety limits. Every knob is env-tunable without a deploy.
+PRICE_WATCH_REFRESH_INTERVAL_SECONDS = int(getattr(
+    env, "PRICE_WATCH_REFRESH_INTERVAL_SECONDS_SETTINGS", 12 * 60 * 60))
+PRICE_WATCH_MIN_DELAY_SECONDS = int(getattr(
+    env, "PRICE_WATCH_MIN_DELAY_SECONDS_SETTINGS", 12))
+PRICE_WATCH_BATCH_LIMIT = int(getattr(
+    env, "PRICE_WATCH_BATCH_LIMIT_SETTINGS", 200))
+PRICE_WATCH_DAILY_LIMIT = int(getattr(
+    env, "PRICE_WATCH_DAILY_LIMIT_SETTINGS", 1500))
+PRICE_WATCH_BLOCK_BACKOFF_SECONDS = int(getattr(
+    env, "PRICE_WATCH_BLOCK_BACKOFF_SECONDS_SETTINGS", 24 * 60 * 60))
+PRICE_WATCH_BLOCK_BACKOFF_MAX_SECONDS = 7 * 24 * 60 * 60
+PRICE_WATCH_TIMEOUT_SECONDS = int(getattr(
+    env, "PRICE_WATCH_TIMEOUT_SECONDS_SETTINGS", 15))
+PRICE_WATCH_USER_AGENT = getattr(
+    env,
+    "PRICE_WATCH_USER_AGENT_SETTINGS",
+    "BestComputerHub-PriceWatch/1.0 (+https://bestcomputerhub.com)",
+)
+# Optional free-time fetch window in server-local hours (0-23); may
+# wrap midnight (e.g. 22 and 6). Unset means "any time".
+_price_watch_window_start = getattr(
+    env, "PRICE_WATCH_WINDOW_START_HOUR_SETTINGS", None)
+_price_watch_window_end = getattr(
+    env, "PRICE_WATCH_WINDOW_END_HOUR_SETTINGS", None)
+PRICE_WATCH_WINDOW_START_HOUR = (
+    int(_price_watch_window_start)
+    if _price_watch_window_start not in (None, "") else None
+)
+PRICE_WATCH_WINDOW_END_HOUR = (
+    int(_price_watch_window_end)
+    if _price_watch_window_end not in (None, "") else None
+)
+
 CELERY_BEAT_SCHEDULE = {
     "expire-pending-orders": {
         "task": "checkout_api.tasks.expire_pending_orders_task",
@@ -501,6 +536,13 @@ CELERY_BEAT_SCHEDULE = {
     "dispatch-email-campaigns": {
         "task": "email_api.tasks.dispatch_email_campaigns_task",
         "schedule": max(5, min(30, EMAIL_CAMPAIGN_BATCH_INTERVAL)),
+    },
+    "refresh-competitor-prices": {
+        # Short tick so the free-time window is caught promptly; what
+        # gets fetched is decided by staleness + limits, not by the
+        # tick (issue#808).
+        "task": "price_watch_api.tasks.refresh_competitor_prices_task",
+        "schedule": 30 * 60,
     },
     "cms-publish-scheduled": {
         "task": "cms_api.tasks.run_scheduled_publishing_task",
