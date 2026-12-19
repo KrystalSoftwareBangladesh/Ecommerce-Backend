@@ -112,6 +112,7 @@ LOCAL_APPS = [
     'system_builder_api',
     'product_question_api',
     'sms_api',
+    'price_watch_api',
 ]
 INSTALLED_APPS = BUILD_IN_APPS + THIRD_PARTY_APPS + LOCAL_APPS
 
@@ -178,6 +179,8 @@ SPECTACULAR_SETTINGS = {
         "FindingReviewStatusEnum": "content_security_api.models.choices.FindingReviewStatus.choices",  # noqa
         "RequestOutcomeEnum": "request_log_api.models.choices.RequestOutcome.choices",  # noqa
         "RequestClientTypeEnum": "request_log_api.models.choices.ClientType.choices",  # noqa
+        "FetcherTypeEnum": "price_watch_api.models.choices.FetcherType.choices",  # noqa
+        "FetchStatusEnum": "price_watch_api.models.choices.FetchStatus.choices",  # noqa
         "RequestDeviceTypeEnum": "request_log_api.models.choices.DeviceType.choices",  # noqa
         "KeywordMatchTypeEnum": "content_security_api.models.choices.KeywordMatchType.choices",  # noqa
         "DomainMatchTypeEnum": "content_security_api.models.choices.DomainMatchType.choices",  # noqa
