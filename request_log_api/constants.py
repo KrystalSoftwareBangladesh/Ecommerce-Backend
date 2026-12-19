@@ -30,10 +30,13 @@ CAPTURED_HEADERS = (
 
 # Paths that never produce a request log. Static and media are served by
 # the web server in every deployed environment; logging them locally would
-# add noise without adding observability.
+# add noise without adding observability. The health endpoint is probed
+# every few seconds by liveness checkers — its 200s/503s would drown the
+# log without telling anyone anything (issue#806).
 EXCLUDED_PATH_PREFIXES = (
     '/static/',
     '/media/',
+    '/health',
 )
 
 # Bodies are captured only for these content types. An HTML or binary

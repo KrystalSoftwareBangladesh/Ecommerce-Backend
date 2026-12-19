@@ -95,7 +95,7 @@ API rather than a dependency of it. See
 
 ```text
 Request
-  → EcommerceBackend/urls.py            (admin/, schema/, docs/, redoc/, api/)
+  → EcommerceBackend/urls.py            (admin/, schema/, docs/, redoc/, health/, api/)
   → EcommerceBackend/all_urls.py        (concatenates every app's urlpatterns)
   → <app>/urls/__init__.py              (mounts v1/)
   → <app>/urls/v1.py                    (DefaultRouter registration or path())
