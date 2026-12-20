@@ -6,7 +6,7 @@ All arithmetic lives here - clients display the returned deltas and
 never recalculate anything. Rows include the fetch status and age, so
 a stale or blocked competitor reads as exactly that.
 """
-from decimal import Decimal, ROUND_HALF_UP
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 
 from django.conf import settings
 from django.utils import timezone
@@ -16,8 +16,19 @@ from price_watch_api.services.refresh import get_domain_paused_until
 
 
 def _delta(competitor_price, our_price):
-    """(difference, percent) vs our price; None when not comparable."""
+    """(difference, percent) vs our price; None when not comparable.
+
+    Money may arrive as Decimal, str or int (a freshly created model
+    instance keeps assigned values unparsed), so both sides are
+    coerced; anything unparseable, absent or non-positive reads as
+    "not comparable" instead of raising (issue #810).
+    """
     if competitor_price is None or our_price is None:
+        return None, None
+    try:
+        competitor_price = Decimal(str(competitor_price))
+        our_price = Decimal(str(our_price))
+    except (InvalidOperation, ValueError):
         return None, None
     if our_price <= 0:
         return None, None

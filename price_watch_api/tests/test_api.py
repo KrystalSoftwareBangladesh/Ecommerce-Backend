@@ -295,3 +295,71 @@ class PriceComparisonTests(PriceWatchApiTestBase):
         )
 
         self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
+
+
+class DeltaCoercionTests(APITestCase):
+    """Money may reach the comparison as str/Decimal/int (issue #810)."""
+
+    def _compare(self, competitor_price, our_price):
+        from price_watch_api.services.comparison import _delta
+
+        return _delta(competitor_price, our_price)
+
+    def test_string_prices_are_coerced(self):
+        difference, percent = self._compare('900.00', '1000.00')
+
+        self.assertEqual(difference, Decimal('-100.00'))
+        self.assertEqual(percent, Decimal('-10.00'))
+
+    def test_mixed_decimal_and_int_prices_are_coerced(self):
+        difference, percent = self._compare(Decimal('1100.00'), 1000)
+
+        self.assertEqual(difference, Decimal('100.00'))
+        self.assertEqual(percent, Decimal('10.00'))
+
+    def test_uncomparable_prices_return_none_instead_of_raising(self):
+        for competitor_price, our_price in (
+            (None, '1000.00'),
+            ('900.00', None),
+            ('900.00', '0'),
+            ('900.00', 'not-a-price'),
+            ('also-not-a-price', '1000.00'),
+        ):
+            with self.subTest(
+                competitor_price=competitor_price, our_price=our_price
+            ):
+                self.assertEqual(
+                    self._compare(competitor_price, our_price),
+                    (None, None),
+                )
+
+    def test_comparison_endpoint_survives_a_string_price_instance(self):
+        from price_watch_api.services import get_product_price_comparison
+
+        product = Product.objects.create(
+            name='String Priced Product',
+            current_selling_price='1000.00',
+            slug='string-priced-product',
+        )
+        # A freshly created instance keeps assigned values unparsed.
+        product.current_selling_price = '1000.00'
+        competitor = Competitor.objects.create(
+            name='String Price Shop',
+            website='https://string.example',
+        )
+        link = CompetitorProductLink.objects.create(
+            product=product,
+            competitor=competitor,
+            url='https://string.example/product/one',
+        )
+        CompetitorPriceSnapshot.objects.create(
+            link=link,
+            status=FetchStatus.OK,
+            price=Decimal('900.00'),
+        )
+
+        data = get_product_price_comparison(product)
+
+        row = data['competitors'][0]
+        self.assertEqual(row['delta'], Decimal('-100.00'))
+        self.assertEqual(row['delta_percent'], Decimal('-10.00'))
