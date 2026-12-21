@@ -2441,3 +2441,92 @@ class ProductImageVariantTests(TestCase):
         out = StringIO()
         call_command('generate_product_image_variants', stdout=out)
         self.assertIn('0 image(s) processed', out.getvalue())
+
+
+class ProductPriceSortHidesUpcomingPriceTests(TestCase):
+    """Sorting by price must not reveal an upcoming product's hidden
+    price (issue #817)."""
+
+    def setUp(self):
+        self.client = APIClient()
+        self.customer = get_user_model().objects.create_user(
+            email='sorter@example.com',
+            username='sorter',
+            password='secret123',
+        )
+        self.editor = get_user_model().objects.create_user(
+            email='sort-editor@example.com',
+            username='sort-editor',
+            password='secret123',
+        )
+        self.editor.user_permissions.add(
+            Permission.objects.get(codename='change_product'),
+        )
+        self.cheap = self._product('Cheap', '10.00')
+        self.mid_upcoming = self._product(
+            'Upcoming Mid', '125.00', is_upcoming=True)
+        self.pricey = self._product('Pricey', '200.00')
+        self.top_upcoming = self._product(
+            'Upcoming Top', '999.00', is_upcoming=True)
+        self.low_upcoming = self._product(
+            'Upcoming Low', '1.00', is_upcoming=True)
+
+    def _product(self, name, price, **extra):
+        return Product.objects.create(
+            name=name,
+            slug=name.lower().replace(' ', '-'),
+            current_selling_price=price,
+            **extra,
+        )
+
+    def _names(self, ordering):
+        response = self.client.get(f'/api/v1/products/?ordering={ordering}')
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        return [r['name'] for r in response.data['results']]
+
+    def test_customer_price_low_puts_upcoming_last_by_id(self):
+        self.client.force_authenticate(user=self.customer)
+        self.assertEqual(
+            self._names('price_low'),
+            ['Cheap', 'Pricey',
+             'Upcoming Mid', 'Upcoming Top', 'Upcoming Low'],
+        )
+
+    def test_customer_price_high_puts_upcoming_last_by_id(self):
+        self.client.force_authenticate(user=self.customer)
+        self.assertEqual(
+            self._names('price_high'),
+            ['Pricey', 'Cheap',
+             'Upcoming Mid', 'Upcoming Top', 'Upcoming Low'],
+        )
+
+    def test_upcoming_order_does_not_depend_on_their_price(self):
+        """Both directions give the upcoming rows in the same order, and
+        that order is creation order, not 125 < 999 < 1 or its reverse."""
+        self.client.force_authenticate(user=self.customer)
+        low = self._names('price_low')[-3:]
+        high = self._names('price_high')[-3:]
+        self.assertEqual(low, high)
+        self.assertEqual(
+            low, ['Upcoming Mid', 'Upcoming Top', 'Upcoming Low'])
+
+    def test_anonymous_gets_the_same_hidden_order(self):
+        self.client.force_authenticate(user=None)
+        self.assertEqual(
+            self._names('price_low'),
+            ['Cheap', 'Pricey',
+             'Upcoming Mid', 'Upcoming Top', 'Upcoming Low'],
+        )
+
+    def test_editor_keeps_the_real_price_order(self):
+        self.client.force_authenticate(user=self.editor)
+        self.assertEqual(
+            self._names('price_low'),
+            ['Upcoming Low', 'Cheap', 'Upcoming Mid',
+             'Pricey', 'Upcoming Top'],
+        )
+        self.assertEqual(
+            self._names('price_high'),
+            ['Upcoming Top', 'Pricey', 'Upcoming Mid',
+             'Cheap', 'Upcoming Low'],
+        )
