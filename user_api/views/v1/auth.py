@@ -1,7 +1,11 @@
 # user_api/views/v1/auth.py
 from rest_framework.response import Response
+from rest_framework.exceptions import AuthenticationFailed
 from rest_framework_simplejwt.views import TokenObtainPairView
 from rest_framework_simplejwt.views import TokenRefreshView
+from rest_framework_simplejwt.serializers import (
+    TokenRefreshSerializer as BaseTokenRefreshSerializer,
+)
 from rest_framework_simplejwt.tokens import RefreshToken
 from rest_framework.views import APIView
 from rest_framework.throttling import AnonRateThrottle
@@ -9,6 +13,7 @@ from rest_framework import permissions
 from rest_framework import status
 from rest_framework import generics
 from django.contrib.auth.tokens import PasswordResetTokenGenerator
+from django.core.exceptions import ObjectDoesNotExist
 from django.utils.encoding import force_bytes, force_str
 from django.utils.http import (
     urlsafe_base64_decode,
@@ -34,9 +39,30 @@ from email_api.services import EmailService
 logger = logging.getLogger(__name__)
 
 
+class _AuthAnonRateThrottle(AnonRateThrottle):
+    """
+    AnonRateThrottle that no-ops when AUTH_THROTTLING_ENABLED is False.
+    Only EcommerceBackend/test_settings.py sets that: the Django test client
+    reuses the same fixed IP across every test in a run, and some existing
+    tests legitimately call /auth/login/ or /auth/register/ many times in a
+    few milliseconds (e.g. LoginCredentialTest looping over credential
+    formats), which a real per-IP rate limit would otherwise trip (#663).
+    """
+    def get_cache_key(self, request, view):
+        if not getattr(settings, "AUTH_THROTTLING_ENABLED", True):
+            return None
+        return super().get_cache_key(request, view)
+
+
+class LoginThrottle(_AuthAnonRateThrottle):
+    scope = "login"
+    rate = "10/min"
+
+
 @extend_schema(tags=["Authentication"])
 class LoginView(TokenObtainPairView):
     serializer_class = TokenSerializer
+    throttle_classes = [LoginThrottle]
 
     def post(self, request):
         serializer = self.serializer_class(data=request.data)
@@ -44,8 +70,27 @@ class LoginView(TokenObtainPairView):
         return Response(serializer.validated_data, status=status.HTTP_200_OK)
 
 
+class TokenRefreshSerializer(BaseTokenRefreshSerializer):
+    """
+    simplejwt's own validate() does an unguarded .objects.get(...) on the
+    refresh token's user id claim, which raises an uncaught DoesNotExist
+    (-> unhandled 500) if that user has since been deleted, instead of the
+    401 every other invalid-refresh-token case already returns (#183).
+    """
+    def validate(self, attrs):
+        try:
+            return super().validate(attrs)
+        except ObjectDoesNotExist:
+            raise AuthenticationFailed(
+                self.error_messages["no_active_account"],
+                "no_active_account",
+            )
+
+
 @extend_schema(tags=["Authentication"])
 class TokenRefreshView(TokenRefreshView):
+    serializer_class = TokenRefreshSerializer
+
     def post(self, request, *args, **kwargs):
         response = super().post(request, *args, **kwargs)
 
@@ -122,6 +167,11 @@ class ChangePasswordView(generics.UpdateAPIView):
         }, status=status.HTTP_200_OK)
 
 
+class RegisterThrottle(_AuthAnonRateThrottle):
+    scope = "register"
+    rate = "5/hour"
+
+
 @extend_schema(tags=["Authentication"])
 class RegisterView(generics.CreateAPIView):
     """
@@ -131,6 +181,7 @@ class RegisterView(generics.CreateAPIView):
     """
     serializer_class = CustomerSignupSerializer
     permission_classes = [permissions.AllowAny]
+    throttle_classes = [RegisterThrottle]
 
     def create(self, request, *args, **kwargs):
         """Handle customer registration."""
