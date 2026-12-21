@@ -13,7 +13,10 @@ from sale_api.models import (
     SaleStatus,
     get_next_sale_statuses,
 )
-from customer_api.serializers import CustomerProfileDetailSerializer
+from customer_api.serializers import (
+    CustomerProfileDetailSerializer,
+    CustomerProfileListSerializer,
+)
 
 
 CUSTOMER_PHONE_REQUIRED_MESSAGE = (
@@ -207,17 +210,17 @@ class SaleUpdateSerializer(serializers.ModelSerializer):
 
 
 class SaleListSerializer(serializers.ModelSerializer):
-    customer = CustomerProfileDetailSerializer()
-    payment_method = SalePaymentMethodSerializer(read_only=True)
-    account = SaleAccountSerializer(read_only=True)
-    accounting_transaction = SaleTransactionSerializer(read_only=True)
+    # A lean customer summary (no N+1 phone_verified lookup) and no nested
+    # payment method/account/transaction objects: the list view doesn't
+    # render them, only the detail view does (issue #452).
+    customer = CustomerProfileListSerializer()
+    item_count = serializers.IntegerField(read_only=True)
 
     class Meta:
         model = Sale
         fields = [
-            'id', 'customer', 'payment_method', 'account', 'sale_date',
-            'invoice_number', 'channel', 'status', 'total_amount',
-            'accounting_transaction',
+            'id', 'customer', 'sale_date', 'invoice_number', 'channel',
+            'status', 'payment_status', 'total_amount', 'item_count',
         ]
 
 

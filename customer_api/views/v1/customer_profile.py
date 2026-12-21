@@ -206,8 +206,9 @@ class CustomerViewSet(viewsets.ModelViewSet):
         description=(
             "Figures for the admin customers page, over the active "
             "customer profiles: the total and new in the last 7 and 30 "
-            "days; ordering customers (at least one order that is not "
-            "cancelled or returned) and the conversion rate; repeat "
+            "days; total orders that are not cancelled or returned; "
+            "ordering customers (at least one such order) and the "
+            "conversion rate; repeat "
             "customers (two or more such orders) and the repeat rate out "
             "of the ordering customers; customers with a valid phone "
             "(`User.phone`), a valid email, or either (reachable). A rate "

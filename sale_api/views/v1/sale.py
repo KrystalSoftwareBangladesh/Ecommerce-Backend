@@ -104,6 +104,14 @@ class SaleViewSet(CustomPermissionAccessMixin, viewsets.ModelViewSet):
 
     def get_queryset(self):
         qs = Sale.objects.filter(is_active=True)
+        if self.action == 'list':
+            # The list view only needs the customer's name and an item
+            # count, not the nested payment method/account/transaction
+            # objects or full item rows the detail view renders
+            # (issue #452).
+            return qs.select_related('customer__user').annotate(
+                item_count=Count('items')
+            )
         return qs.select_related(
             'customer__user',
             'payment_method',
