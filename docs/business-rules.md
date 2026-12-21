@@ -371,6 +371,12 @@ Email must be unique. An account created for a guest product question has
 no password; signing up with its email returns `400` pointing to "Forgot
 password", which sets the password (see [Product questions](#product-questions)).
 
+`POST /api/v1/auth/refresh/` returns `401` for a refresh token whose user no
+longer exists (issue #183), instead of an unhandled `500` — `simplejwt`'s own
+`TokenRefreshSerializer.validate()` does an unguarded user lookup; this app's
+`TokenRefreshSerializer` wraps it and converts a `DoesNotExist` into the same
+`AuthenticationFailed` every other invalid-refresh-token case already returns.
+
 ---
 
 ## Inventory
@@ -799,7 +805,13 @@ credential is an email, a username or a phone number, looked up by
   is right, so a guesser learns nothing). Before #698 such an account got
   tokens that every later request rejected.
 - An account with no usable password (a guest account) cannot log in.
-- `last_login` is not updated and there is no rate limit yet (issue #663).
+- `last_login` is not updated. `POST /api/v1/auth/login/` is throttled to
+  `10/min` per IP and `POST /api/v1/auth/register/` to `5/hour` per IP
+  (issue #663), the same `AnonRateThrottle` pattern
+  `PasswordResetRequestView` already used. Disabled only in
+  `EcommerceBackend/test_settings.py` (`AUTH_THROTTLING_ENABLED = False`),
+  since the Django test client's fixed IP would otherwise make existing
+  tests that call these endpoints many times in a row trip the limit.
 
 ### Promotional SMS opt-out
 
