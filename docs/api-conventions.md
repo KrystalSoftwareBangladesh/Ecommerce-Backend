@@ -137,12 +137,17 @@ preferred direction for new endpoints.
 ## OpenAPI / drf-spectacular
 
 - Schema at `/schema/`, Swagger UI at `/docs/`, ReDoc at `/redoc/`.
+- Platform liveness probe at `/health` (also `/health/`): unauthenticated,
+  plain Django view (`EcommerceBackend/health.py`), so it is deliberately
+  absent from the schema. Returns `200 {"status": "ok", "checks":
+  {"database": "ok"}}` or `503 {"status": "unavailable", ...}` when the
+  database check fails, and is excluded from request logging.
 - **Every** view module in the repository applies
   `@extend_schema(tags=["..."])` at class level. Keep this at 100%.
 - Existing tags: `Accounts`, `Authentication`, `Blog`, `Brands`, `Cart`,
   `Categories`, `Categories - Import`, `Content Security`, `Customers`,
   `Inventory Movement`, `Meta`, `Origins`, `Permissions & Groups`,
-  `Products`, `Purchases`, `Request Logs`, `Reviews`,
+  `Price Watch`, `Products`, `Purchases`, `Request Logs`, `Reviews`,
   `Sale Payment Methods`, `Sales`, `Suppliers`, `Transactions`, `Users`,
   `Wishlists`.
 - Custom `@action` endpoints declare `request`, `responses` and

@@ -246,6 +246,20 @@ class ProductValidationTest(
             response.data["errors"][0],
         )
 
+    def test_upcoming_product(self):
+        self.product.is_upcoming = True
+        self.product.save()
+        response = self.client.post(
+            self.url,
+            self._payload(),
+            format="json",
+        )
+        self.assertFalse(response.data["is_valid"])
+        self.assertIn(
+            "not available for purchase yet",
+            response.data["errors"][0],
+        )
+
 
 class AddressValidationTest(
     CheckoutValidateTestBase
@@ -1044,6 +1058,17 @@ class OrderCreationTest(OrderCreationTestBase):
         with self.assertRaises(ValidationError):
             self._create_order(
                 idempotency_key='out-of-stock-prod'
+            )
+
+    def test_upcoming_product_raises(self):
+        from rest_framework.exceptions import (
+            ValidationError,
+        )
+        self.product.is_upcoming = True
+        self.product.save()
+        with self.assertRaises(ValidationError):
+            self._create_order(
+                idempotency_key='upcoming-prod'
             )
 
     def test_multiple_variants_raises(self):

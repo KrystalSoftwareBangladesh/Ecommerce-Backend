@@ -13,7 +13,7 @@ repository. Business rules that govern these entities are in
 | `user_api` | Accounts, authentication, roles (Django `Group`s), permissions; `User.phone` is optional and unique (issue #669) | `User` |
 | `customer_api` | Customer profile attached to a user account, saved billing/shipping addresses | `CustomerProfile`, `CustomerAddress` |
 | `category_api` | Hierarchical product categorisation, storefront menu, bulk import | `Category` |
-| `product_api` | Catalogue: products, variants, price history, brands, images, structured attributes | `Product`, `ProductVariant`, `ProductPriceHistory`, `Brand`, `ProductImage`, `Attribute`, `AttributeValue`, `ProductAttributeValue` |
+| `product_api` | Catalogue: products (incl. the availability flags `is_out_of_stock` / `is_upcoming`), variants, price history, brands, images, structured attributes | `Product`, `ProductVariant`, `ProductPriceHistory`, `Brand`, `ProductImage`, `Attribute`, `AttributeValue`, `ProductAttributeValue` |
 | `origin_api` | Hierarchical country/region of origin | `Origin` |
 | `supplier_api` | Suppliers and their category coverage | `Supplier` |
 | `inventory_api` | Auditable stock movement ledger | `InventoryMovement` |
@@ -33,6 +33,7 @@ repository. Business rules that govern these entities are in
 | `sms_api` | SMS delivery through a provider adapter (Songbird Telecom, or a logging console provider) and its log (issue #632); phone verification codes (issue #681) | `SmsLog`, `PhoneVerification`, `SmsTemplate`, `SmsCampaign`, `SmsCampaignRecipient`, `SmsContactList`, `SmsContact`, `SmsDoNotMessage` |
 | `cms_api` | Wagtail CMS: pages and global sections with draft/publish lifecycle, revisions and rollback (issue #463) | `CmsPage`, `CmsPageSection`, `CmsSection` |
 | `system_builder_api` | PC/CC system builder configuration: named builders, their ordered steps, and each step's mapping onto existing `category_api` categories (issue #604) | `Builder`, `BuilderStepGroup`, `BuilderStep`, `BuilderStepCategory` |
+| `price_watch_api` | Competitor price tracking: competitor product pages linked to our products, background price fetching with rate limits and a per-domain circuit breaker, and the immutable fetch history (issue #808) | `Competitor`, `CompetitorProductLink`, `CompetitorPriceSnapshot` |
 
 There is **no `Order` model** — a completed customer purchase is a `Sale`.
 There is **no standalone SEO model**: blog SEO fields live on `BlogPost`
@@ -57,6 +58,12 @@ Product 1──* ProductVariant     (sku; a product with none gets a default `P-
 Product 1──* ProductImage       (stores width/height resolution, set at write time)
 Product 1──* ProductPriceHistory
 Product 1──* ProductAttributeValue *──1 AttributeValue *──1 Attribute
+
+Competitor 1──* CompetitorProductLink ──> Product  (one active link per
+                                        product+competitor; linking never
+                                        fetches)
+CompetitorProductLink 1──* CompetitorPriceSnapshot (immutable fetch
+                                        history - failures included)
 
 Brand                            (standalone — no FK to Product; see note)
 

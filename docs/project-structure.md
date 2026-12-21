@@ -53,6 +53,8 @@ Ecommerce-Backend/
 │   ├── all_urls.py
 │   ├── asgi.py
 │   ├── wsgi.py
+│   ├── health.py                    # GET /health: liveness + DB check
+│   ├── tests.py                     # tests for health.py
 │   ├── tasks.py                     # Celery: hourly pg_dump + backup cleanup
 │   └── core/
 │       ├── choices.py
@@ -328,6 +330,22 @@ Ecommerce-Backend/
 │   ├── tasks.py                       # Celery send + stale-log recovery
 │   ├── admin.py                       # read-only log
 │   └── tests.py
+│
+├── price_watch_api/                  # competitor price tracking (issue#808)
+│   ├── models/{choices.py,competitor.py,competitor_link.py,
+│   │          price_snapshot.py}    # Competitor; CompetitorProductLink;
+│   │                                 # CompetitorPriceSnapshot (history)
+│   ├── serializers/{competitor.py,competitor_link.py,
+│   │               comparison.py,price_snapshot.py}
+│   ├── services/{fetchers.py,refresh.py,comparison.py}
+│   │                                 # direct-HTTP fetch + price extraction;
+│   │                                 # rate-limited refresh + circuit
+│   │                                 # breaker; comparison arithmetic
+│   ├── views/v1/{competitor.py,competitor_link.py,comparison.py}
+│   ├── urls/{__init__.py,v1.py}      # /api/v1/price-watch/...
+│   ├── tasks.py                      # Beat refresh + queued link refresh
+│   ├── admin.py
+│   └── tests/
 │
 ├── review_api/
 │   ├── models/review.py
