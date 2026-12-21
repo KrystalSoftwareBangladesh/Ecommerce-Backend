@@ -222,6 +222,13 @@ and returning the real price. To keep the price from leaking through
 derived data, `GET /api/v1/categories/{id}/price-range/` excludes
 upcoming products from its min/max.
 
+Sorting must not leak it either (issue #817): for a consumer who cannot
+see the price, `?ordering=price_low` and `price_high` place upcoming
+products after every priced product, in both directions, ordered by id
+only (never by their price). A user who can see the price gets the plain
+price sort. One helper, `product_api.utils.price_visibility.
+can_see_upcoming_prices`, holds the rule for the serializers and the sort.
+
 Enforced at two points (mirroring
 [Manual out-of-stock override](#manual-out-of-stock-override)):
 
