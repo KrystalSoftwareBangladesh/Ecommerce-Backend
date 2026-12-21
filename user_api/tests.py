@@ -912,3 +912,34 @@ class UserDuplicatePhoneFilterTest(TestCase):
         self.assertIn("dup-a", usernames)
         self.assertNotIn("uniq", usernames)
         self.assertNotIn("dup-b", usernames)
+
+
+class TokenRefreshDeletedUserTest(TestCase):
+    """A deleted user's refresh token is rejected, not a 500 (#183)."""
+
+    URL = "/api/v1/auth/refresh/"
+
+    def test_a_deleted_users_refresh_token_is_rejected_not_a_500(self):
+        from rest_framework_simplejwt.tokens import RefreshToken
+
+        user = User.objects.create_user(
+            username="to-be-removed", email="to-be-removed@example.com",
+            password="TestPass123!")
+        refresh = str(RefreshToken.for_user(user))
+        user.delete()
+
+        resp = APIClient().post(self.URL, {"refresh": refresh}, format="json")
+        self.assertEqual(resp.status_code, 401)
+        self.assertNotIn("access", resp.json())
+
+    def test_a_live_users_refresh_token_still_works(self):
+        from rest_framework_simplejwt.tokens import RefreshToken
+
+        user = User.objects.create_user(
+            username="still-here", email="still-here@example.com",
+            password="TestPass123!")
+        refresh = str(RefreshToken.for_user(user))
+
+        resp = APIClient().post(self.URL, {"refresh": refresh}, format="json")
+        self.assertEqual(resp.status_code, 200)
+        self.assertIn("access", resp.json())

@@ -29,3 +29,10 @@ CACHES = {
 
 # Tests never call a real SMS gateway.
 SMS_PROVIDER = "console"
+
+# The Django test client reuses the same fixed IP across every test in a
+# run, and some tests legitimately call /auth/login/ or /auth/register/
+# many times in a few milliseconds, which the real per-IP rate limit on
+# those views would otherwise trip (#663). See _AuthAnonRateThrottle in
+# user_api/views/v1/auth.py.
+AUTH_THROTTLING_ENABLED = False
