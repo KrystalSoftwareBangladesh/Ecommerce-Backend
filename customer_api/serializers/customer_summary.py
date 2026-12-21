@@ -44,6 +44,9 @@ class CustomerOverviewSerializer(serializers.Serializer):
     total_customers = serializers.IntegerField()
     new_last_7_days = serializers.IntegerField()
     new_last_30_days = serializers.IntegerField()
+    total_orders = serializers.IntegerField(
+        help_text="Orders that are not cancelled or returned, across "
+                  "the active customers in scope.")
     ordering_customers = serializers.IntegerField(
         help_text="Customers with at least one order that is not "
                   "cancelled or returned.")
