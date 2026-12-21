@@ -555,6 +555,7 @@ class CustomerOverviewTestCase(TestCase):
     def test_an_empty_store_has_counts_of_zero_and_no_rates(self):
         data = self.get()
         self.assertEqual(data["total_customers"], 0)
+        self.assertEqual(data["total_orders"], 0)
         for key in ("conversion_rate", "repeat_rate", "valid_phone_rate",
                     "valid_email_rate", "reachable_rate"):
             self.assertIsNone(data[key], key)
@@ -590,6 +591,7 @@ class CustomerOverviewTestCase(TestCase):
         data = self.get()
 
         self.assertEqual(data["total_customers"], 5)
+        self.assertEqual(data["total_orders"], 6)
         self.assertEqual(data["ordering_customers"], 3)
         self.assertEqual(data["conversion_rate"], "60.0")
         self.assertEqual(data["repeat_customers"], 2)

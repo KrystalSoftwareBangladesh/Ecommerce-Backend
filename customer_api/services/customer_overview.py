@@ -33,6 +33,7 @@ def get_customer_overview(now=None):
 
     - total, and new in the last 7 and 30 days by registration time
       (``User.date_joined``);
+    - total orders (qualifying orders across these customers);
     - ordering customers (at least one qualifying order) and the
       conversion rate (out of all customers);
     - repeat customers (two or more qualifying orders) and the repeat rate
@@ -49,10 +50,14 @@ def get_customer_overview(now=None):
     new_30 = customers.filter(
         user__date_joined__gte=now - timedelta(days=30)).count()
 
-    per_customer = (
+    qualifying_sales = (
         Sale.objects
         .filter(is_active=True, customer__in=customers)
         .exclude(status__in=NOT_ORDERED)
+    )
+    total_orders = qualifying_sales.count()
+    per_customer = (
+        qualifying_sales
         .order_by()
         .values("customer")
         .annotate(orders=Count("id"))
@@ -71,6 +76,7 @@ def get_customer_overview(now=None):
         "total_customers": total,
         "new_last_7_days": new_7,
         "new_last_30_days": new_30,
+        "total_orders": total_orders,
         "ordering_customers": ordering,
         "conversion_rate": _rate(ordering, total),
         "repeat_customers": repeat,
