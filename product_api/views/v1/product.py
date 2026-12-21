@@ -1,6 +1,6 @@
 # product_api/views/v1/product.py
 from django.db.models import (
-    Sum, Value, IntegerField, Q, Avg, Count,
+    Sum, Value, IntegerField, Q, Avg, Count, F, Case, When,
 )
 from django.db.models.functions import Coalesce
 from django.shortcuts import get_object_or_404
@@ -37,6 +37,7 @@ from product_api.services import (
     parse_attribute_selections,
 )
 from product_api.filters import ProductAttributeFilterBackend
+from product_api.utils.price_visibility import can_see_upcoming_prices
 from product_api.serializers import (
     ProductListSerializer,
     ProductDetailSerializer,
@@ -113,9 +114,13 @@ class ProductFilter(django_filters.FilterSet):
 
 
 class ProductOrderingFilter(filters.BaseFilterBackend):
+    # Price sorts are handled separately (see `_order_by_price`): they
+    # must not reveal the hidden price of an upcoming product.
+    price_ordering = {
+        "price_low": False,
+        "price_high": True,
+    }
     ordering_map = {
-        "price_low": ["current_selling_price", "id"],
-        "price_high": ["-current_selling_price", "id"],
         "popularity": ["-view_count", "id"],
         "rating": ["-average_rating", "-total_reviews", "id"],
         "latest": ["-created_at", "id"],
@@ -124,11 +129,39 @@ class ProductOrderingFilter(filters.BaseFilterBackend):
     }
     default_ordering = ["-view_count", "id"]
 
+    def _order_by_price(self, request, queryset, descending):
+        if can_see_upcoming_prices(request.user):
+            prefix = "-" if descending else ""
+            return queryset.order_by(f"{prefix}current_selling_price", "id")
+
+        # An upcoming product's price is hidden from this user, so it
+        # must not decide where the product lands either (issue #817):
+        # it gets no sort key, goes last in both directions, and its
+        # rows are then ordered by id alone.
+        price_field = Product._meta.get_field("current_selling_price")
+        sort_key = F("visible_price_sort_key")
+        return queryset.annotate(
+            visible_price_sort_key=Case(
+                When(is_upcoming=True, then=Value(None)),
+                default=F("current_selling_price"),
+                output_field=price_field,
+            ),
+        ).order_by(
+            sort_key.desc(nulls_last=True) if descending
+            else sort_key.asc(nulls_last=True),
+            "id",
+        )
+
     def filter_queryset(self, request, queryset, view):
         ordering = request.query_params.get("ordering")
 
         if not ordering:
             return queryset.order_by(*self.default_ordering)
+
+        if ordering in self.price_ordering:
+            return self._order_by_price(
+                request, queryset, self.price_ordering[ordering],
+            )
 
         ordering_fields = self.ordering_map.get(ordering)
 
