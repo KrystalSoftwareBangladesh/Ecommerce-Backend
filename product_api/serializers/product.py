@@ -15,6 +15,7 @@ from product_api.serializers.product_image import ProductDefaultImageSerializer
 from product_api.serializers.brand import BrandSummarySerializer
 from origin_api.serializers import OriginSummarySerializer
 from product_api.serializers.attribute import ProductAttributeSerializer
+from product_api.utils.price_visibility import can_see_upcoming_prices
 from product_api.services.attribute import (
     get_product_attributes,
     set_product_attribute_values,
@@ -71,12 +72,7 @@ class UpcomingPriceVisibilityMixin:
         if not product.is_upcoming:
             return True
         request = self.context.get('request')
-        user = getattr(request, 'user', None)
-        return bool(
-            user
-            and user.is_authenticated
-            and user.has_perm('product_api.change_product')
-        )
+        return can_see_upcoming_prices(getattr(request, 'user', None))
 
     @extend_schema_field(serializers.DecimalField(
         max_digits=12, decimal_places=2, allow_null=True))
