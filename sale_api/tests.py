@@ -591,6 +591,66 @@ class SaleStatusApiTests(APITestCase):
             403,
         )
 
+    def test_list_endpoint_returns_payment_status_item_count_and_lean_customer(self):
+        # issue #452: the list response was missing payment_status and
+        # item_count entirely, and nested a full customer/payment
+        # method/account/transaction shape meant for the detail view.
+        response = self.client.get('/api/v1/sales/')
+
+        self.assertEqual(response.status_code, 200)
+        row = next(
+            r for r in response.data['results'] if r['id'] == self.sale.id
+        )
+        self.assertEqual(row['payment_status'], self.sale.payment_status)
+        self.assertEqual(row['item_count'], 1)
+        self.assertEqual(row['customer']['full_name'], self.customer.user.full_name)
+        self.assertNotIn('phone_verified', row['customer'])
+        self.assertNotIn('payment_method', row)
+        self.assertNotIn('account', row)
+        self.assertNotIn('accounting_transaction', row)
+
+    def test_list_endpoint_query_count_does_not_grow_with_more_sales(self):
+        # Guards against the N+1 phone_verified lookup the old nested
+        # customer serializer ran once per row (issue #452).
+        self.client.get('/api/v1/sales/')  # warm the permission cache
+
+        with CaptureQueriesContext(connection) as small_queries:
+            response = self.client.get('/api/v1/sales/')
+        self.assertEqual(response.status_code, 200)
+
+        for i in range(10):
+            other_customer_user = User.objects.create_user(
+                username=f'customer-bulk-{i}',
+                email=f'customer-bulk-{i}@example.com',
+                password='test-pass-123',
+                role='CUSTOMER',
+            )
+            other_customer = CustomerProfile.objects.create(
+                user=other_customer_user, phone=f'017110{i:05d}'
+            )
+            create_sale(self.staff_user, {
+                'customer': other_customer,
+                'account': self.cash_account,
+                'sale_date': date(2026, 3, 6),
+                'invoice_number': None,
+                'discount_amount': Decimal('0.00'),
+                'tax_amount': Decimal('0.00'),
+                'notes': None,
+                'items': [
+                    {
+                        'product_variant': self.variant,
+                        'quantity': 1,
+                        'unit_price': Decimal('450.00'),
+                        'line_total': Decimal('450.00'),
+                    }
+                ]
+            })
+
+        with CaptureQueriesContext(connection) as large_queries:
+            response = self.client.get('/api/v1/sales/')
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(len(small_queries), len(large_queries))
+
     def test_customer_cannot_update_or_delete_a_sale(self):
         self.client.force_authenticate(user=self.customer_user)
 
