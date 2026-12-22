@@ -229,6 +229,8 @@ only (never by their price). A user who can see the price gets the plain
 price sort. One helper, `product_api.utils.price_visibility.
 can_see_upcoming_prices`, holds the rule for the serializers and the sort.
 
+The `is_zero` filter must not leak it either (issue #871): for a consumer who cannot see the price, `is_zero` only ever matches non-upcoming products (`is_zero=true` never returns an upcoming product, `is_zero=false` never excludes one), so `?is_upcoming=true&is_zero=true` reveals nothing. A user holding `change_product` keeps the true filter.
+
 Enforced at two points (mirroring
 [Manual out-of-stock override](#manual-out-of-stock-override)):
 
