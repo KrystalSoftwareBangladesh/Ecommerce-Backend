@@ -32,6 +32,7 @@ from product_api.services import (
     increment_product_view_count,
     soft_delete_product,
     get_top_selling_products,
+    get_restock_insight,
     get_storefront_product_queryset,
     get_attribute_facets,
     parse_attribute_selections,
@@ -49,6 +50,8 @@ from product_api.serializers import (
     ProductImageListSerializer,
     TopSellingProductsReportSerializer,
     TopSellingProductsQuerySerializer,
+    RestockInsightReportSerializer,
+    RestockInsightQuerySerializer,
     ProductCategoriesQuerySerializer,
     ProductCategoriesReportSerializer,
     AttributeFacetSerializer,
@@ -522,6 +525,66 @@ class ProductViewSet(
         )
 
         serializer = TopSellingProductsReportSerializer({
+            'success': True,
+            'data': data,
+        })
+        return Response(serializer.data)
+
+    @extend_schema(
+        summary="Restock insight",
+        description=(
+            "Products with high recent sales velocity against low "
+            "current stock-on-hand -- a plain rule-based threshold "
+            "(sold units per day vs. stock on hand), not a prediction "
+            "or machine-learning recommendation. Flags a product when "
+            "its estimated days of stock remaining, at its own recent "
+            "sales rate, is below `cover_days`. CANCELLED and RETURNED "
+            "sales are excluded; products with no sales in the window "
+            "are never flagged. Returns at most 10 products, most "
+            "urgent (lowest days of cover) first."
+        ),
+        parameters=[
+            OpenApiParameter(
+                name="days",
+                type=int,
+                required=False,
+                description=(
+                    "Reporting period length in days, used to compute "
+                    "sales velocity. Default 90, maximum 365."
+                ),
+            ),
+            OpenApiParameter(
+                name="cover_days",
+                type=int,
+                required=False,
+                description=(
+                    "Days-of-cover threshold below which a product is "
+                    "flagged. Default 7, maximum 90."
+                ),
+            ),
+        ],
+        request=None,
+        responses={200: RestockInsightReportSerializer},
+    )
+    @action(
+        detail=False,
+        methods=['get'],
+        url_path='reports/restock-insight',
+        filter_backends=[],
+        pagination_class=None,
+    )
+    def restock_insight(self, request):
+        query_serializer = RestockInsightQuerySerializer(
+            data=request.query_params
+        )
+        query_serializer.is_valid(raise_exception=True)
+
+        data = get_restock_insight(
+            days=query_serializer.validated_data['days'],
+            cover_days=query_serializer.validated_data['cover_days'],
+        )
+
+        serializer = RestockInsightReportSerializer({
             'success': True,
             'data': data,
         })
