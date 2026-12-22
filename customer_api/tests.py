@@ -10,6 +10,7 @@ from rest_framework import status
 
 from user_api.models import User
 from customer_api.models import CustomerProfile, CustomerAddress
+from customer_api.services import get_signup_report
 from shipping_api.models import ShippingZone
 from sale_api.models import Sale, SaleStatus
 from cart_api.models import Cart, CartItem
@@ -506,6 +507,56 @@ class CustomerSignupReportAPITestCase(TestCase):
     def test_rejects_days_over_max(self):
         resp = self.client.get(f"{self.url}?days=400")
         self.assertEqual(resp.status_code, status.HTTP_400_BAD_REQUEST)
+
+
+class SignupReportServiceTests(TestCase):
+    """The zero-filled daily trend behind the new-customers report."""
+
+    def _signup(self, name, joined, **profile):
+        user = User.objects.create_user(
+            username=f"{name}@example.com",
+            email=f"{name}@example.com",
+            password="TestPass123!",
+        )
+        CustomerProfile.objects.create(
+            user=user, customer_type="WEBSITE", **profile
+        )
+        User.objects.filter(pk=user.pk).update(date_joined=joined)
+
+    def test_fills_every_day_with_zero_and_counts_signups(self):
+        today = date(2026, 12, 20)
+        noon = timezone.make_aware(
+            timezone.datetime(2026, 12, 18, 12, 0)
+        )
+        self._signup("a", noon)
+        self._signup("b", noon)
+        self._signup("c", noon - timedelta(days=9))  # outside the window
+
+        report = get_signup_report(3, today=today)
+
+        self.assertEqual(report["period"], {
+            "days": 3,
+            "start_date": date(2026, 12, 18),
+            "end_date": today,
+        })
+        self.assertEqual(report["daily_trend"], [
+            {"date": date(2026, 12, 18), "count": 2},
+            {"date": date(2026, 12, 19), "count": 0},
+            {"date": date(2026, 12, 20), "count": 0},
+        ])
+
+    def test_inactive_profiles_are_not_counted(self):
+        today = date(2026, 12, 20)
+        noon = timezone.make_aware(
+            timezone.datetime(2026, 12, 20, 12, 0)
+        )
+        self._signup("gone", noon, is_active=False)
+
+        report = get_signup_report(1, today=today)
+
+        self.assertEqual(
+            report["daily_trend"], [{"date": today, "count": 0}]
+        )
 
 
 class CustomerOverviewTestCase(TestCase):
