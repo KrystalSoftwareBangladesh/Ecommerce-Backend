@@ -38,7 +38,7 @@ from sale_api.serializers import (
 )
 from sale_api.services import (
     create_sale, update_sale, update_sale_status,
-    get_sales_by_brand, get_sales_by_category,
+    get_recent_orders, get_sales_by_brand, get_sales_by_category,
     mark_cod_payment_collected,
 )
 from EcommerceBackend.core.permission import (
@@ -549,29 +549,7 @@ class SaleViewSet(CustomPermissionAccessMixin, viewsets.ModelViewSet):
         pagination_class=None,
     )
     def recent(self, request):
-        sales = (
-            Sale.objects.filter(is_active=True)
-            .select_related('customer__user')
-            .prefetch_related('items__product_variant__product')
-            .order_by('-sale_date', '-id')[:5]
-        )
-
-        data = []
-        for sale in sales:
-            data.append({
-                'invoice_number': sale.invoice_number,
-                'customer_name': sale.customer.user.full_name,
-                'items': [
-                    {
-                        'id': item.product_variant.product_id,
-                        'slug': item.product_variant.product.slug,
-                        'name': item.product_variant.product.name,
-                    }
-                    for item in sale.items.all()
-                ],
-                'status': sale.status,
-                'total': sale.total_amount,
-            })
+        data = get_recent_orders()
 
         serializer = RecentOrdersSerializer({
             'success': True,
