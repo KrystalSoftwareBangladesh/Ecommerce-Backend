@@ -1,5 +1,7 @@
 import os
 import tempfile
+from datetime import date
+from decimal import Decimal
 from io import BytesIO, StringIO
 from unittest.mock import patch
 
@@ -9,12 +11,15 @@ from django.core.management import call_command
 from django.db import connection
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import TestCase
+from django.utils import timezone
 from django.test.utils import CaptureQueriesContext
 from PIL import Image as PilImage
 from rest_framework import status
 from rest_framework.test import APIClient
 
 from category_api.models import Category
+from customer_api.models import CustomerProfile
+from inventory_api.models import InventoryMovement, MovementType
 from product_api.models import (
     Attribute,
     AttributeValue,
@@ -24,6 +29,7 @@ from product_api.models import (
     ProductPriceHistory,
     ProductVariant,
 )
+from sale_api.models import Sale, SaleItem, SaleStatus
 from product_api.services import (
     get_product_image_optimize_run,
     get_product_image_recalc_run,
@@ -2602,3 +2608,62 @@ class ProductPriceSortHidesUpcomingPriceTests(TestCase):
             ['Upcoming Top', 'Pricey', 'Upcoming Mid',
              'Cheap', 'Upcoming Low'],
         )
+
+
+class RestockInsightApiTests(TestCase):
+    # cover_days=90 flags a product with 1 unit left against 10 sold.
+    URL = '/api/v1/products/reports/restock-insight/?cover_days=90'
+
+    def setUp(self):
+        User = get_user_model()
+        self.client = APIClient()
+        self.customer_user = User.objects.create_user(
+            email='shopper@example.com', username='shopper',
+            password='secret123', role='CUSTOMER',
+        )
+        self.customer = CustomerProfile.objects.create(
+            user=self.customer_user
+        )
+        self.staff = User.objects.create_user(
+            email='restock-staff@example.com', username='restockstaff',
+            password='secret123', is_staff=True,
+        )
+        self.staff.user_permissions.add(
+            Permission.objects.get(codename='view_product')
+        )
+        self.product = Product.objects.create(
+            name='Restock Product', current_selling_price='10.00',
+            slug='restock-product',
+        )
+        self.variant = ProductVariant.objects.create(
+            product=self.product, sku='RESTOCK-1',
+        )
+        sale = Sale.objects.create(
+            customer=self.customer,
+            sale_date=timezone.now().date(),
+            status=SaleStatus.PENDING,
+            channel=Sale.SaleChannel.WEBSITE,
+            subtotal_amount=Decimal('100.00'),
+            shipping_amount=Decimal('0.00'),
+            total_amount=Decimal('100.00'),
+        )
+        SaleItem.objects.create(
+            sale=sale, product_variant=self.variant, quantity=10,
+            unit_price=Decimal('10.00'), line_total=Decimal('100.00'),
+        )
+
+    def _movement(self, quantity, **extra):
+        return InventoryMovement.objects.create(
+            product_variant=self.variant, quantity=quantity,
+            movement_type=MovementType.OPENING, **extra
+        )
+
+    def test_stock_ignores_inactive_movements(self):
+        self._movement(1)
+        self._movement(1000, is_active=False)
+        self.client.force_authenticate(user=self.staff)
+        resp = self.client.get(self.URL)
+        self.assertEqual(resp.status_code, status.HTTP_200_OK)
+        products = resp.data['data']['products']
+        self.assertEqual(len(products), 1)
+        self.assertEqual(products[0]['current_stock'], 1)
