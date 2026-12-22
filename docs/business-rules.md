@@ -159,6 +159,12 @@ storefront: no attribute or value is seeded.
 - Admin endpoints (`/attributes/`, `/attribute-values/`) are guarded by
   Django model permissions (`view_`/`add_`/`change_`/`delete_attribute` and
   `..._attributevalue`).
+- **The Django admin cannot delete attributes** (issue #862): `Attribute`,
+  `AttributeValue` and `ProductAttributeValue` have no admin delete, bulk
+  delete or inline delete box, because the default delete cascades through
+  the product links and erases specifications of active products, which
+  `delete_attribute`/`delete_attribute_value` refuse to do. Deletion goes
+  through the API.
 
 #### Filtering and facets
 
