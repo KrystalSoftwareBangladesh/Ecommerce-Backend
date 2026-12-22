@@ -1,14 +1,15 @@
 # Deployment: Celery worker and Celery Beat
 
 Storefront orders and email delivery depend on two background processes
-besides Gunicorn. Neither is started by the GitHub deploy workflows today;
-they must be installed and managed on each server.
+besides Gunicorn. The units must be installed and managed on each server;
+the GitHub deploy workflows only restart them (see
+[Deploy implications](#deploy-implications)).
 
 ## What runs where
 
 | Process | Command | Needed for |
 |---|---|---|
-| Gunicorn | `ecommerce-backend.service` (restarted by the deploy workflow) | the API |
+| Gunicorn | a systemd unit such as `gunicorn-best-computer-hub.service` (restarted by the deploy workflow) | the API |
 | Celery worker | `celery -A EcommerceBackend worker --loglevel=INFO` | sending emails, running scheduled tasks |
 | Celery Beat | `celery -A EcommerceBackend beat --loglevel=INFO --schedule <writable path>/celerybeat-schedule` | scheduling the periodic tasks below |
 | Redis | broker at `CELERY_BROKER_URL_SETTINGS` | both Celery processes |
@@ -43,8 +44,7 @@ the sweep alone (without the redirect step) if needed.
 
 If Beat is not running, expired storefront orders stay PENDING (they still
 cannot be confirmed), lost order emails are never retried, and CMS content
-scheduled via `go_live_at`/`expire_at` never actually goes live or expires —
-this joins the existing "no new systemd unit" caveat below.
+scheduled via `go_live_at`/`expire_at` never actually goes live or expires.
 
 ## Environment and settings
 
@@ -64,8 +64,13 @@ In `EcommerceBackend/settings.py` (not environment-driven):
 
 ## Example systemd units
 
-Adjust paths, user and unit names to the server. These are examples only;
-the deploy workflows do not reference them.
+Adjust paths, user and unit names to the server. These are examples only.
+Unit names differ per server: the production workflow restarts
+`gunicorn-best-computer-hub`, `celery-worker-bestcomputerhub` and
+`celery-beat-bestcomputerhub`, and the dev workflow restarts
+`gunicorn-best-computer-hub`, `celery-best-computer-hub` and
+`celery-best-computer-hub-beat`. A server must provide the unit names its
+own workflow restarts.
 
 ```ini
 # /etc/systemd/system/ecommerce-celery-worker.service
@@ -101,15 +106,16 @@ WantedBy=multi-user.target
 
 ## Deploy implications
 
-- The workflows only restart Gunicorn. After a deploy that changes task
-  code (any `tasks.py`, `email_api/services/email.py`,
-  `checkout_api/services.py`, settings), restart the worker and Beat too,
-  or they keep running the old code.
-- Migrations run before Gunicorn restarts; the worker should be restarted
-  after `migrate`.
-- Adding `sudo systemctl restart <worker> <beat>` to the workflows is a
-  deliberate follow-up once the unit names exist on every server: the
-  workflow scripts run with `set -e`, so a missing unit fails the deploy.
+- The deploy workflows restart Gunicorn, the Celery worker and Celery Beat
+  (`sudo systemctl restart <unit>`), so task code changes (any `tasks.py`,
+  `email_api/services/email.py`, `checkout_api/services.py`, settings) go
+  live with the deploy.
+- Migrations run before the restarts, so the worker and Beat start on the
+  migrated schema.
+- The workflow scripts run with `set -e`: a unit that does not exist on the
+  server fails the deploy at that step. Unit names differ per server, so
+  install units under the names the server's workflow restarts before
+  deploying there.
 
 ## Wagtail CMS site setup (issue #463)
 
