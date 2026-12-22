@@ -621,6 +621,11 @@ address or phone. Each active, non-deleted recipient gets its own email,
 idempotent per sale, event and recipient. Like customer order emails it is
 queued after commit and never affects the order.
 
+A recipient's email is stored lowercase by `save()` (API, admin, shell) and
+is unique case-insensitively among non-deleted recipients (`Lower("email")`
+constraint), so `Warehouse@example.com` and `warehouse@example.com` are one
+recipient. Collecting active recipients also drops case-variant duplicates.
+
 The currency shown in these emails and in the order confirmation email is
 the deployment setting `STORE_CURRENCY` (`STORE_CURRENCY_SETTINGS` in
 `env.py`, default `BDT`); it is also the fallback currency of competitor
