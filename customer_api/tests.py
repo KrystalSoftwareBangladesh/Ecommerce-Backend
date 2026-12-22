@@ -807,6 +807,20 @@ class CustomerSummaryAPITestCase(TestCase):
         self.assertIsNone(data["return_rate"])
         self.assertIsNone(data["last_order"])
 
+    def test_lifetime_total_beyond_one_order_capacity(self):
+        # Two orders at the largest whole-unit total sum past the 15 digits
+        # one order can hold; the summary must still answer.
+        biggest = "9999999999999.00"
+        self.make_sale(SaleStatus.DELIVERED, biggest)
+        self.make_sale(SaleStatus.DELIVERED, biggest)
+        self.client.force_authenticate(self.staff)
+        resp = self.client.get(self.url)
+
+        self.assertEqual(resp.status_code, status.HTTP_200_OK)
+        data = resp.json()
+        self.assertEqual(data["net_ltv"], "19999999999998.00")
+        self.assertEqual(data["average_order_value"], biggest)
+
     def test_requires_both_view_permissions(self):
         self.client.force_authenticate(self.staff)
         self.staff.user_permissions.remove(*Permission.objects.filter(
