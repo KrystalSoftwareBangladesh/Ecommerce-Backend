@@ -686,7 +686,7 @@ class SaleViewSet(CustomPermissionAccessMixin, viewsets.ModelViewSet):
     @action(
         detail=False,
         methods=['get'],
-        url_path='track/(?P<invoice_number>[^/.]+)',
+        url_path='track/(?P<invoice_number>[^/]+)',
         permission_classes=[AllowAny],
         pagination_class=None,
     )
