@@ -11,7 +11,6 @@ from drf_spectacular.utils import (
 
 from rest_framework import viewsets, filters, status
 from rest_framework.decorators import action
-from rest_framework.exceptions import NotFound
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
@@ -33,6 +32,7 @@ from product_api.services import (
     soft_delete_product,
     get_top_selling_products,
     get_restock_insight,
+    get_product_categories,
     get_storefront_product_queryset,
     get_attribute_facets,
     parse_attribute_selections,
@@ -623,34 +623,10 @@ class ProductViewSet(
         query_serializer.is_valid(raise_exception=True)
 
         validated = query_serializer.validated_data
-        if validated.get('product_ids') is not None:
-            keys = validated['product_ids']
-            lookup = {'pk__in': keys}
-            key_attr = 'pk'
-        else:
-            keys = validated['slugs']
-            lookup = {'slug__in': keys}
-            key_attr = 'slug'
-
-        products = Product.objects.filter(
-            is_active=True, **lookup
-        ).prefetch_related('categories')
-
-        found = {
-            getattr(product, key_attr): product
-            for product in products
-        }
-        if len(found) != len(keys):
-            raise NotFound('Product not found.')
-
-        data = [
-            {
-                'product_id': found[key].pk,
-                'product_slug': found[key].slug,
-                'categories': found[key].categories.all(),
-            }
-            for key in keys
-        ]
+        data = get_product_categories(
+            product_ids=validated.get('product_ids'),
+            slugs=validated.get('slugs'),
+        )
         serializer = ProductCategoriesReportSerializer({
             'success': True,
             'data': data,
