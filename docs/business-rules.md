@@ -2424,6 +2424,27 @@ Reads (list, retrieve, roots, children, path, price-range, featured) are
 unchanged, and so are the featured actions with their own permissions
 (`mark_category_as_featured`, `remove_category_from_featured`).
 
+#### Deleting categories in bulk
+
+`POST /api/v1/categories/bulk-delete/` (`delete_category`, issue #837) takes
+`{"ids": [...], "dry_run": false}` with 1-100 ids. It applies the single
+delete rule to each category on its own, through the same function
+(`get_category_delete_blockers`), so a category cannot be deleted while it is
+featured, or while it has an active subcategory, product, blog post,
+supplier or System Builder step mapping. Inactive or soft-deleted
+dependencies do not block.
+
+- One blocked category never blocks the others; the response lists
+  `deleted`, `skipped` (with every reason per category, in the single-delete
+  messages) and `not_found` (unknown or already deleted ids), plus counts.
+- Children are processed before their parents, so a parent selected together
+  with all of its deletable children is deleted as well. A parent with an
+  unselected, or blocked, active child stays blocked (`subcategories`).
+- Each category is locked and re-checked inside its own transaction, then
+  soft-deleted like the single delete.
+- `dry_run: true` returns the same report and deletes nothing, so the admin
+  can preview the result.
+
 Content Security (`content_security_api`):
 
 - `run_content_scan` (on `ContentScan`) - required by

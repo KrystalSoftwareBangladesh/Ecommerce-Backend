@@ -7,6 +7,7 @@ from EcommerceBackend.core.serializers.fields import LowercaseSlugField
 from category_api.validators.featured_icon import (
     validate_featured_icon,
 )
+from category_api.constants import BULK_DELETE_MAX_IDS
 from category_api.models import Category
 
 
@@ -367,6 +368,42 @@ class CategoryBulkMenuUpdateSerializer(serializers.Serializer):
 class CategoryBulkMenuUpdateResponseSerializer(serializers.Serializer):
     updated_count = serializers.IntegerField()
     show_in_menu = serializers.BooleanField()
+
+
+class CategoryBulkDeleteSerializer(serializers.Serializer):
+    ids = serializers.ListField(
+        child=serializers.IntegerField(min_value=1),
+        allow_empty=False,
+        max_length=BULK_DELETE_MAX_IDS,
+    )
+    dry_run = serializers.BooleanField(required=False, default=False)
+
+
+class CategoryBulkDeleteItemSerializer(serializers.Serializer):
+    id = serializers.IntegerField()
+    name = serializers.CharField()
+
+
+class CategoryBulkDeleteSkippedSerializer(
+    CategoryBulkDeleteItemSerializer
+):
+    reasons = serializers.DictField(
+        child=serializers.CharField(),
+        help_text=(
+            "Why the category cannot be deleted, keyed by reason: "
+            "featured, products, blog_posts, subcategories, suppliers, "
+            "builder_steps."
+        ),
+    )
+
+
+class CategoryBulkDeleteResponseSerializer(serializers.Serializer):
+    dry_run = serializers.BooleanField()
+    deleted = CategoryBulkDeleteItemSerializer(many=True)
+    skipped = CategoryBulkDeleteSkippedSerializer(many=True)
+    not_found = serializers.ListField(child=serializers.IntegerField())
+    deleted_count = serializers.IntegerField()
+    skipped_count = serializers.IntegerField()
 
 
 class CategoryPathSerializer(serializers.ModelSerializer):

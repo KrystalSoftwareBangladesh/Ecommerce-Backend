@@ -439,6 +439,89 @@ def get_category_price_range(category):
     }
 
 
+def get_category_delete_blockers(category, *, ignore_subcategory_ids=()):
+    """
+    Why ``category`` cannot be deleted right now, as ``{key: message}``.
+
+    An empty dict means it can be deleted. This is the one place the
+    delete rule lives; the single delete and the bulk delete both use it.
+    A category is blocked while it is:
+
+    - ``featured``: currently a featured category (reported alone, since
+      it must be un-featured first);
+    - ``products``, ``blog_posts``, ``suppliers``: used by an active one;
+    - ``subcategories``: the parent of an active subcategory;
+    - ``builder_steps``: mapped to an active System Builder step.
+
+    ``ignore_subcategory_ids`` lets a bulk preview treat subcategories
+    that are themselves about to be deleted as already gone.
+    """
+    if category.is_featured:
+        return {
+            "featured": (
+                "This category is currently featured. "
+                "Remove it from featured categories before deleting it."
+            )
+        }
+
+    blockers = {}
+
+    if Product.objects.filter(
+        categories=category,
+        is_active=True,
+        deleted_at__isnull=True,
+    ).exists():
+        blockers["products"] = (
+            "Cannot delete this category because it is "
+            "associated with one or more active products."
+        )
+
+    if BlogPost.objects.filter(
+        categories=category,
+        is_active=True,
+        deleted_at__isnull=True,
+    ).exists():
+        blockers["blog_posts"] = (
+            "Cannot delete this category because it is "
+            "associated with one or more active blog posts."
+        )
+
+    if Category.objects.filter(
+        parent=category,
+        is_active=True,
+        deleted_at__isnull=True,
+    ).exclude(id__in=list(ignore_subcategory_ids)).exists():
+        blockers["subcategories"] = (
+            "Cannot delete this category because it has "
+            "one or more active subcategories."
+        )
+
+    if Supplier.objects.filter(
+        categories=category,
+        is_active=True,
+        deleted_at__isnull=True,
+    ).exists():
+        blockers["suppliers"] = (
+            "Cannot delete this category because it is "
+            "associated with one or more active suppliers."
+        )
+
+    # Imported locally to avoid a circular import: system_builder_api's
+    # models import category_api.models.Category at module load time.
+    from system_builder_api.models import BuilderStepCategory
+    if BuilderStepCategory.objects.filter(
+        category=category,
+        is_active=True,
+        deleted_at__isnull=True,
+    ).exists():
+        blockers["builder_steps"] = (
+            "Cannot delete this category because it is "
+            "mapped to one or more active builder steps."
+        )
+
+    return blockers
+
+
 def delete_category(*, category: Category) -> None:
     """
     Soft-delete a category if it has no active dependencies.
@@ -449,87 +532,99 @@ def delete_category(*, category: Category) -> None:
     - Active blog posts
     - Active subcategories
     - Active suppliers
+    - Active System Builder step mappings
 
     Raises:
         ValidationError: If the category has active dependencies.
     """
-    if category.is_featured:
-        raise ValidationError(
-            {
-                "detail": (
-                    "This category is currently featured. "
-                    "Remove it from featured categories before deleting it."
-                )
-            }
-        )
+    blockers = get_category_delete_blockers(category)
 
-    has_products = Product.objects.filter(
-        categories=category,
-        is_active=True,
-        deleted_at__isnull=True,
-    ).exists()
-
-    has_blog_posts = BlogPost.objects.filter(
-        categories=category,
-        is_active=True,
-        deleted_at__isnull=True,
-    ).exists()
-
-    has_subcategories = Category.objects.filter(
-        parent=category,
-        is_active=True,
-        deleted_at__isnull=True,
-    ).exists()
-
-    has_suppliers = Supplier.objects.filter(
-        categories=category,
-        is_active=True,
-        deleted_at__isnull=True,
-    ).exists()
-
-    # Imported locally to avoid a circular import: system_builder_api's
-    # models import category_api.models.Category at module load time.
-    from system_builder_api.models import BuilderStepCategory
-    has_builder_step_mappings = BuilderStepCategory.objects.filter(
-        category=category,
-        is_active=True,
-        deleted_at__isnull=True,
-    ).exists()
-
-    if (has_products or has_blog_posts or has_subcategories
-            or has_suppliers or has_builder_step_mappings):
-        errors = {}
-
-        if has_products:
-            errors["products"] = (
-                "Cannot delete this category because it is "
-                "associated with one or more active products."
-            )
-
-        if has_blog_posts:
-            errors["blog_posts"] = (
-                "Cannot delete this category because it is "
-                "associated with one or more active blog posts."
-            )
-
-        if has_subcategories:
-            errors["subcategories"] = (
-                "Cannot delete this category because it has "
-                "one or more active subcategories."
-            )
-
-        if has_suppliers:
-            errors["suppliers"] = (
-                "Cannot delete this category because it is "
-                "associated with one or more active suppliers."
-            )
-
-        if has_builder_step_mappings:
-            errors["builder_steps"] = (
-                "Cannot delete this category because it is "
-                "mapped to one or more active builder steps."
-            )
-
-        raise ValidationError(errors)
+    if "featured" in blockers:
+        raise ValidationError({"detail": blockers["featured"]})
+    if blockers:
+        raise ValidationError(blockers)
 
     category.soft_delete()
+
+
+def _category_depths(category_ids):
+    """Number of ancestors of each id, from one read of the parent links."""
+    parent_of = dict(Category.objects.values_list("id", "parent_id"))
+    depths = {}
+    for category_id in category_ids:
+        depth, current, seen = 0, parent_of.get(category_id), set()
+        while current is not None and current not in seen:
+            seen.add(current)
+            depth += 1
+            current = parent_of.get(current)
+        depths[category_id] = depth
+    return depths
+
+
+def bulk_delete_categories(*, ids, dry_run=False):
+    """
+    Delete several categories under the same rule as a single delete.
+
+    Each category is checked and soft-deleted on its own, so one blocked
+    category never blocks the others. Children are handled before their
+    parents, so selecting a parent together with all of its deletable
+    children deletes both, while a parent with an unselected (or blocked)
+    active child stays blocked. With ``dry_run`` nothing is deleted and
+    the report shows what would happen.
+
+    Returns ``{"deleted": [...], "skipped": [...], "not_found": [...]}``;
+    ``deleted``/``skipped`` hold ``{"id", "name"}`` (skipped adds
+    ``reasons``), all in the order the ids were given.
+    """
+    ids = list(dict.fromkeys(ids))
+    found = {
+        category.id: category
+        for category in Category.objects.filter(
+            id__in=ids, deleted_at__isnull=True,
+        )
+    }
+    not_found = [i for i in ids if i not in found]
+
+    depths = _category_depths(list(found))
+    processing_order = sorted(found, key=lambda i: (-depths[i], i))
+
+    outcome = {}
+    will_delete = set()
+    for category_id in processing_order:
+        if dry_run:
+            category = found[category_id]
+            blockers = get_category_delete_blockers(
+                category, ignore_subcategory_ids=will_delete,
+            )
+            if not blockers:
+                will_delete.add(category_id)
+        else:
+            with transaction.atomic():
+                category = (
+                    Category.objects.select_for_update()
+                    .filter(pk=category_id, deleted_at__isnull=True)
+                    .first()
+                )
+                if category is None:
+                    not_found.append(category_id)
+                    continue
+                blockers = get_category_delete_blockers(category)
+                if not blockers:
+                    category.soft_delete()
+        outcome[category_id] = blockers
+
+    deleted, skipped = [], []
+    for category_id in ids:
+        if category_id not in outcome:
+            continue
+        entry = {"id": category_id, "name": found[category_id].name}
+        if outcome[category_id]:
+            skipped.append({**entry, "reasons": outcome[category_id]})
+        else:
+            deleted.append(entry)
+
+    return {
+        "deleted": deleted,
+        "skipped": skipped,
+        "not_found": [i for i in ids if i in set(not_found)],
+    }
