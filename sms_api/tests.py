@@ -1032,6 +1032,16 @@ class WelcomeSmsTest(TestCase):
         self.assertFalse(SmsLog.objects.filter(
             sms_type=SmsType.WELCOME).exists())
 
+    def test_a_broker_error_on_dispatch_never_fails_the_signup(self):
+        with mock.patch(DELAY, side_effect=RuntimeError("broker down")):
+            with self.captureOnCommitCallbacks(execute=True):
+                resp = APIClient().post(
+                    self.URL, self._payload(), format="json")
+        self.assertEqual(resp.status_code, 201)
+        log = SmsLog.objects.get(sms_type=SmsType.WELCOME)
+        self.assertEqual(log.status, SmsStatus.PENDING)
+        self.assertIn("Dispatch failed", log.error_message)
+
     def test_an_invalid_signup_sends_nothing(self):
         resp = APIClient().post(
             self.URL, self._payload(phone="12"), format="json")
