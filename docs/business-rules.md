@@ -594,6 +594,11 @@ which is done for order emails but not for emails carrying tokens. An email
 stuck in PROCESSING is marked FAILED and never resent automatically, since
 it may already have been delivered.
 
+The company name in the footer of transactional emails is the deployment
+setting `EMAIL_FOOTER_COMPANY_NAME` (`EMAIL_FOOTER_COMPANY_NAME_SETTINGS`
+in `env.py`, default `Best Technology BD` so existing deployments do not
+change); it is passed to the templates as `footer_company_name`.
+
 ### Order notifications
 
 Internal recipients (`OrderNotificationRecipient`, managed at
