@@ -10,6 +10,7 @@ from django.core.management import call_command
 from django.db import connection
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import TestCase
+from django.urls import reverse
 from django.utils import timezone
 from django.test.utils import CaptureQueriesContext
 from PIL import Image as PilImage
@@ -2719,6 +2720,76 @@ class ProductPriceSortHidesUpcomingPriceTests(TestCase):
             self._names('price_high'),
             ['Upcoming Top', 'Pricey', 'Upcoming Mid',
              'Cheap', 'Upcoming Low'],
+        )
+
+
+class AttributeAdminDeleteGuardTests(TestCase):
+    """The Django admin must not hard-delete attributes (issue #862)."""
+
+    def setUp(self):
+        self.admin_user = get_user_model().objects.create_superuser(
+            email='attr-admin@example.com', username='attr-admin',
+            password='secret123',
+        )
+        self.client.force_login(self.admin_user)
+        self.attribute = Attribute.objects.create(name='Socket')
+        self.value, _ = get_or_create_attribute_value(
+            attribute=self.attribute, value='AM5',
+        )
+        self.product = Product.objects.create(
+            name='Board', current_selling_price='10.00', slug='board',
+        )
+        self.link = ProductAttributeValue.objects.create(
+            product=self.product, value=self.value,
+        )
+
+    def _post_delete(self, name, obj):
+        url = reverse(
+            f'admin:product_api_{name}_delete', args=[obj.pk]
+        )
+        return self.client.post(url, {'post': 'yes'})
+
+    def test_attribute_delete_is_refused(self):
+        self.assertEqual(
+            self._post_delete('attribute', self.attribute).status_code, 403
+        )
+        self.assertTrue(
+            Attribute.objects.filter(pk=self.attribute.pk).exists()
+        )
+        self.assertTrue(
+            ProductAttributeValue.objects.filter(pk=self.link.pk).exists()
+        )
+
+    def test_attribute_value_delete_is_refused(self):
+        self.assertEqual(
+            self._post_delete('attributevalue', self.value).status_code, 403
+        )
+        self.assertTrue(
+            ProductAttributeValue.objects.filter(pk=self.link.pk).exists()
+        )
+
+    def test_product_attribute_link_delete_is_refused(self):
+        self.assertEqual(
+            self._post_delete(
+                'productattributevalue', self.link
+            ).status_code,
+            403,
+        )
+        self.assertTrue(
+            ProductAttributeValue.objects.filter(pk=self.link.pk).exists()
+        )
+
+    def test_bulk_delete_action_is_not_offered(self):
+        self.client.post(
+            reverse('admin:product_api_attribute_changelist'),
+            {
+                'action': 'delete_selected',
+                '_selected_action': [self.attribute.pk],
+                'post': 'yes',
+            },
+        )
+        self.assertTrue(
+            Attribute.objects.filter(pk=self.attribute.pk).exists()
         )
 
 
