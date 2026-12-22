@@ -321,6 +321,21 @@ class OrderPlacedNotificationTest(OrderNotificationTestBase):
             f"https://shop.example/admin/orders/{sale.id}/",
         )
 
+    def test_currency_comes_from_the_store_currency_setting(self):
+        self._recipient("ops@example.com")
+        self._create_sale()
+        self._create_sale()
+        with self.settings(STORE_CURRENCY="USD"):
+            self._create_sale()
+
+        currencies = [
+            log.metadata["context"]["currency"]
+            for log in self._notification_logs(
+                EmailType.ORDER_PLACED_NOTIFICATION
+            ).order_by("id")
+        ]
+        self.assertEqual(currencies, ["BDT", "BDT", "USD"])
+
     def test_no_recipients_queues_nothing(self):
         self._create_sale()
 
