@@ -1495,6 +1495,50 @@ class SmsCampaignServiceTest(TestCase):
         self.assertEqual(result["dispatched"], 0)
         self.assertEqual(SmsLog.objects.count(), 2)
 
+    def test_a_completed_campaign_can_be_cancelled_while_messages_are_pending(
+            self):
+        from sms_api.constants import CampaignStatus, RecipientStatus
+        from sms_api.services import campaign as svc
+        for n in range(1, 3):
+            make_customer(n, f"+880171100000{n}")
+        campaign = self.campaign()
+        t0 = timezone.now()
+        svc.start_campaign(campaign.pk, self.staff, now=t0)
+        with self.captureOnCommitCallbacks(execute=True):
+            svc.run_campaign_dispatch(now=t0)
+        campaign.refresh_from_db()
+        # One batch covered everyone, so the campaign is already done
+        # although the messages have not been picked up yet.
+        self.assertEqual(campaign.status, CampaignStatus.COMPLETED)
+        self.assertEqual(
+            SmsLog.objects.filter(status=SmsStatus.PENDING).count(), 2)
+
+        svc.cancel_campaign(campaign.pk, self.staff)
+
+        campaign.refresh_from_db()
+        self.assertEqual(campaign.status, CampaignStatus.CANCELLED)
+        self.assertEqual(
+            SmsLog.objects.filter(status=SmsStatus.FAILED).count(), 2)
+        self.assertEqual(campaign.recipients.filter(
+            status=RecipientStatus.CANCELLED).count(), 2)
+
+    def test_a_completed_campaign_with_nothing_pending_cannot_be_cancelled(
+            self):
+        from rest_framework.exceptions import ValidationError
+        from sms_api.constants import CampaignStatus
+        from sms_api.services import campaign as svc
+        make_customer(1, "+8801711000001")
+        campaign = self.campaign()
+        t0 = timezone.now()
+        svc.start_campaign(campaign.pk, self.staff, now=t0)
+        with self.captureOnCommitCallbacks(execute=True):
+            svc.run_campaign_dispatch(now=t0)
+        SmsLog.objects.update(status=SmsStatus.SENT)
+        with self.assertRaises(ValidationError):
+            svc.cancel_campaign(campaign.pk, self.staff)
+        campaign.refresh_from_db()
+        self.assertEqual(campaign.status, CampaignStatus.COMPLETED)
+
     def test_start_rules(self):
         from rest_framework.exceptions import ValidationError
         from sms_api.services import campaign as svc

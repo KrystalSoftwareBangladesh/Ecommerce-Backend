@@ -944,8 +944,11 @@ many customers, batch by batch (`sms_api.SmsCampaign`).
 - **Cancel:** a `DRAFT`, `SCHEDULED` or `SENDING` campaign can be cancelled.
   Recipients not yet dispatched are cancelled, and a message created but not
   yet picked up by the send task is failed. A message already handed to the
-  gateway cannot be recalled. A cancelled campaign stays as a record; there
-  is no delete and no restore.
+  gateway cannot be recalled. A `COMPLETED` campaign (every batch created)
+  can still be cancelled while some of its messages are `PENDING`: those are
+  failed, so a one-batch campaign can be stopped before the send task picks
+  the messages up; once none is `PENDING` it is refused. A cancelled
+  campaign stays as a record; there is no delete and no restore.
 - **Preview** (`GET .../preview/`, draft or scheduled): recipients, skipped
   by reason, total SMS parts, up to three rendered samples and warnings: a
   Unicode message costs more parts, and a send time outside 9:00-21:00
