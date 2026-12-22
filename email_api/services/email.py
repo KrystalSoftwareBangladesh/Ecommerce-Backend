@@ -115,7 +115,10 @@ class EmailService:
 
     @staticmethod
     def send(email_log, context=None):
-        context = context or {}
+        context = {
+            "footer_company_name": settings.EMAIL_FOOTER_COMPANY_NAME,
+            **(context or {}),
+        }
 
         if email_log.email_type in (EmailType.CAMPAIGN, EmailType.TEST):
             # Pre-rendered on the log at creation time (see create_log):

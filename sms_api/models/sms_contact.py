@@ -51,6 +51,18 @@ class SmsContact(models.Model):
     )
     phone = models.CharField(max_length=30)
     name = models.CharField(max_length=120, blank=True)
+    # The consent confirmation of the import that added this number (who,
+    # when, from which source): an append to a list can come from another
+    # source than the list's own (issue #868).
+    consent_source = models.CharField(max_length=200, blank=True)
+    consent_confirmed_by = models.ForeignKey(
+        User,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="sms_contact_consents",
+    )
+    consent_confirmed_at = models.DateTimeField(null=True, blank=True)
 
     class Meta:
         ordering = ["id"]

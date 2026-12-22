@@ -10,6 +10,7 @@ from rest_framework import status
 
 from user_api.models import User
 from customer_api.models import CustomerProfile, CustomerAddress
+from customer_api.services import get_signup_report
 from shipping_api.models import ShippingZone
 from sale_api.models import Sale, SaleStatus
 from cart_api.models import Cart, CartItem
@@ -508,6 +509,56 @@ class CustomerSignupReportAPITestCase(TestCase):
         self.assertEqual(resp.status_code, status.HTTP_400_BAD_REQUEST)
 
 
+class SignupReportServiceTests(TestCase):
+    """The zero-filled daily trend behind the new-customers report."""
+
+    def _signup(self, name, joined, **profile):
+        user = User.objects.create_user(
+            username=f"{name}@example.com",
+            email=f"{name}@example.com",
+            password="TestPass123!",
+        )
+        CustomerProfile.objects.create(
+            user=user, customer_type="WEBSITE", **profile
+        )
+        User.objects.filter(pk=user.pk).update(date_joined=joined)
+
+    def test_fills_every_day_with_zero_and_counts_signups(self):
+        today = date(2026, 12, 20)
+        noon = timezone.make_aware(
+            timezone.datetime(2026, 12, 18, 12, 0)
+        )
+        self._signup("a", noon)
+        self._signup("b", noon)
+        self._signup("c", noon - timedelta(days=9))  # outside the window
+
+        report = get_signup_report(3, today=today)
+
+        self.assertEqual(report["period"], {
+            "days": 3,
+            "start_date": date(2026, 12, 18),
+            "end_date": today,
+        })
+        self.assertEqual(report["daily_trend"], [
+            {"date": date(2026, 12, 18), "count": 2},
+            {"date": date(2026, 12, 19), "count": 0},
+            {"date": date(2026, 12, 20), "count": 0},
+        ])
+
+    def test_inactive_profiles_are_not_counted(self):
+        today = date(2026, 12, 20)
+        noon = timezone.make_aware(
+            timezone.datetime(2026, 12, 20, 12, 0)
+        )
+        self._signup("gone", noon, is_active=False)
+
+        report = get_signup_report(1, today=today)
+
+        self.assertEqual(
+            report["daily_trend"], [{"date": today, "count": 0}]
+        )
+
+
 class CustomerOverviewTestCase(TestCase):
     """GET /api/v1/customers/reports/overview/ (issue #733)."""
 
@@ -806,6 +857,20 @@ class CustomerSummaryAPITestCase(TestCase):
         self.assertEqual(data["total_orders"], 0)
         self.assertIsNone(data["return_rate"])
         self.assertIsNone(data["last_order"])
+
+    def test_lifetime_total_beyond_one_order_capacity(self):
+        # Two orders at the largest whole-unit total sum past the 15 digits
+        # one order can hold; the summary must still answer.
+        biggest = "9999999999999.00"
+        self.make_sale(SaleStatus.DELIVERED, biggest)
+        self.make_sale(SaleStatus.DELIVERED, biggest)
+        self.client.force_authenticate(self.staff)
+        resp = self.client.get(self.url)
+
+        self.assertEqual(resp.status_code, status.HTTP_200_OK)
+        data = resp.json()
+        self.assertEqual(data["net_ltv"], "19999999999998.00")
+        self.assertEqual(data["average_order_value"], biggest)
 
     def test_requires_both_view_permissions(self):
         self.client.force_authenticate(self.staff)
@@ -1583,6 +1648,34 @@ class MigrateShippingPhoneToUserTestCase(TestCase):
         user.refresh_from_db()
         self.assertIsNone(user.phone)
         self.assertIn("with a shipping address that has a phone: 0", out)
+        self.assertIn("no_shipping_phone: 1", out)
+
+    def test_report_lists_customers_with_no_usable_shipping_phone(self):
+        import csv
+        import os
+        import tempfile
+        self._customer("noaddr")
+        _, billing = self._customer("billingonly")
+        self._address(billing, "01711000020", address_type="BILLING")
+        _, inactive = self._customer("inactiveonly")
+        self._address(inactive, "01711000021", is_active=False)
+        _, blank = self._customer("blankonly")
+        self._address(blank, "")
+        ok, ok_profile = self._customer("fine2")
+        self._address(ok_profile, "01711000022")
+        path = os.path.join(tempfile.mkdtemp(), "report.csv")
+
+        self._run("--dry-run", "--report", path)
+
+        with open(path, newline="", encoding="utf-8") as handle:
+            rows = {r["email"]: r for r in csv.DictReader(handle)}
+        self.assertEqual(
+            set(rows),
+            {"noaddr@example.com", "billingonly@example.com",
+             "inactiveonly@example.com", "blankonly@example.com"})
+        for row in rows.values():
+            self.assertEqual(row["status"], "no_shipping_phone")
+            self.assertEqual(row["new_phone"], "")
 
     def test_a_phone_is_never_overwritten(self):
         user, profile = self._customer("has-phone", user_phone="+8801711000006")

@@ -2,6 +2,7 @@ from decimal import Decimal
 
 from django.contrib.auth.models import Permission
 from django.contrib.contenttypes.models import ContentType
+from django.urls import reverse
 from rest_framework.exceptions import ValidationError
 from rest_framework.test import APITestCase
 
@@ -755,3 +756,47 @@ class BuilderStepGroupTests(APITestCase):
         )
         self.client.force_authenticate(user=plain)
         self.assertEqual(self.client.get(self.GROUPS_URL).status_code, 403)
+
+
+class AdminDeleteGuardTests(APITestCase):
+    """The Django admin must not hard-delete past the API guards."""
+
+    def setUp(self):
+        self.admin_user = User.objects.create_superuser(
+            email='admin-root@example.com', username='admin-root',
+            password='secret123',
+        )
+        self.client.force_login(self.admin_user)
+        self.builder = Builder.objects.create(name='Admin Builder')
+        self.step = BuilderStep.objects.create(
+            builder=self.builder, name='CPU',
+        )
+
+    def test_builder_delete_page_is_refused_and_rows_survive(self):
+        url = reverse(
+            'admin:system_builder_api_builder_delete',
+            args=[self.builder.pk],
+        )
+        self.assertEqual(self.client.post(url, {'post': 'yes'}).status_code,
+                         403)
+        self.assertTrue(Builder.objects.filter(pk=self.builder.pk).exists())
+        self.assertTrue(BuilderStep.objects.filter(pk=self.step.pk).exists())
+
+    def test_step_delete_page_is_refused(self):
+        url = reverse(
+            'admin:system_builder_api_builderstep_delete',
+            args=[self.step.pk],
+        )
+        self.assertEqual(self.client.post(url, {'post': 'yes'}).status_code,
+                         403)
+        self.assertTrue(BuilderStep.objects.filter(pk=self.step.pk).exists())
+
+    def test_bulk_delete_action_is_not_offered(self):
+        url = reverse('admin:system_builder_api_builder_changelist')
+        self.client.post(url, {
+            'action': 'delete_selected',
+            '_selected_action': [self.builder.pk],
+            'post': 'yes',
+        })
+        self.assertTrue(Builder.objects.filter(pk=self.builder.pk).exists())
+        self.assertTrue(BuilderStep.objects.filter(pk=self.step.pk).exists())

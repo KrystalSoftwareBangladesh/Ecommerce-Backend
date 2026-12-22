@@ -141,6 +141,9 @@ class UserProfileSerializer(UserPhoneValidationMixin, PhoneVerifiedMixin,
         ]
         read_only_fields = ['id', 'is_superuser']
         write_only = ['password', 'confirm_password']
+        # The model validator expects the stored form; separators are
+        # removed (and uniqueness checked) by `validate_phone` instead.
+        extra_kwargs = {'phone': {'validators': []}}
 
     def __init__(self, *args, **kwargs):
         """Dynamically modify fields based on request method."""
@@ -257,6 +260,7 @@ class UserCreateSerializer(UserPhoneValidationMixin,
             "confirm_password",
         ]
         read_only_fields = ["id"]
+        extra_kwargs = {"phone": {"validators": []}}
 
     def validate(self, attrs):
         password = attrs.get("password")
@@ -308,6 +312,7 @@ class UserUpdateSerializer(UserPhoneValidationMixin,
             "username",
         ]
         read_only_fields = ["id"]
+        extra_kwargs = {"phone": {"validators": []}}
 
     def validate_email(self, value):
         value = value.strip().lower()
