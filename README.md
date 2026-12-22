@@ -275,10 +275,14 @@ python scripts/export_cms_pages.py
 ```
 Import CMS pages
 ```bash
-python manage.py import_cms_pages resources/cms_pages.json
+python manage.py import_cms_pages resources/cms_pages.json --home-id <legacy_id>
 ```
+`--home-id` is required: it is the `legacy_id` of the exported page that
+becomes the site's home page (it must be published). The command fails
+with a clear message if no page in the file has that id.
+
 If your Wagtail site hostname differs:
 ```bash
 python manage.py import_cms_pages resources/cms_pages.json \
-    --site-hostname localhost
+    --home-id <legacy_id> --site-hostname localhost
 ```

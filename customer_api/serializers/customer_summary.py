@@ -13,9 +13,11 @@ class CustomerSummarySerializer(serializers.Serializer):
     """Response of `GET /api/v1/customers/{id}/summary/` (read-only)."""
 
     customer_id = serializers.IntegerField()
-    net_ltv = serializers.DecimalField(max_digits=15, decimal_places=2)
+    # An order total holds 13 integer digits; the sum over many orders
+    # needs more room, or quantizing fails and the endpoint answers 500.
+    net_ltv = serializers.DecimalField(max_digits=22, decimal_places=2)
     average_order_value = serializers.DecimalField(
-        max_digits=15, decimal_places=2, allow_null=True
+        max_digits=22, decimal_places=2, allow_null=True
     )
     total_orders = serializers.IntegerField()
     cancelled_orders = serializers.IntegerField()

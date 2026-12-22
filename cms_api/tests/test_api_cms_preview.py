@@ -6,6 +6,7 @@ from django.core import signing
 from rest_framework.test import APITestCase
 
 from cms_api.models import CmsPage, CmsSection
+from cms_api.services import publish_page
 from cms_api.services.preview import PREVIEW_SALT
 from cms_api.tests import factories
 
@@ -178,6 +179,7 @@ class PreviewRichTextExpansionTests(CmsPreviewTestCase):
     def test_page_preview_expands_links_and_images(self):
         self.authenticate()
         target = factories.page(self.editor, slug='about', title='About')
+        publish_page(page=target, user=self.editor)
         image = factories.cms_image(user=self.editor)
         page = factories.page(self.editor, slug='compose')
         factories.page_section(
@@ -207,6 +209,7 @@ class PreviewRichTextExpansionTests(CmsPreviewTestCase):
     def test_section_preview_expands_rich_text(self):
         self.authenticate()
         target = factories.page(self.editor, slug='about', title='About')
+        publish_page(page=target, user=self.editor)
         section = factories.section(
             name='Rich copy', section_type='rich_text',
             content=factories.rich_text_content(
