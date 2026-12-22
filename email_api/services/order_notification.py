@@ -57,7 +57,10 @@ def delete_order_notification_recipient(*, recipient, user):
 
 
 def get_active_order_notification_emails():
-    return list(
+    """(id, email) of each active recipient, one per lowercased address."""
+    seen = set()
+    recipients = []
+    rows = (
         OrderNotificationRecipient.objects.filter(
             is_active=True,
             deleted_at__isnull=True,
@@ -65,6 +68,13 @@ def get_active_order_notification_emails():
         .order_by("id")
         .values_list("id", "email")
     )
+    for recipient_id, email in rows:
+        key = normalize_recipient_email(email)
+        if key in seen:
+            continue
+        seen.add(key)
+        recipients.append((recipient_id, key))
+    return recipients
 
 
 def _order_admin_url(sale_id):
@@ -114,7 +124,7 @@ def queue_order_notifications(sale_id, email_type, cancelled_by=None):
             ),
             "item_count": item_count,
             "total_amount": sale.total_amount,
-            "currency": "BDT",
+            "currency": settings.STORE_CURRENCY,
             "order_admin_url": _order_admin_url(sale.id),
             "cancelled_by": cancelled_by or "",
         }

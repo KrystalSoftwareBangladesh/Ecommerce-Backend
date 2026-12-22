@@ -341,21 +341,30 @@ def cancel_campaign(campaign_id, user, now=None):
     dispatched are cancelled, and a message created but not yet picked up
     by the send task is failed instead of sent. A message already handed
     to the gateway cannot be recalled.
+
+    A COMPLETED campaign (its last batch was created) can still be
+    cancelled while some of its messages are PENDING: those are failed
+    the same way. Once every message has left PENDING there is nothing
+    left to stop and it is refused (issue #867).
     """
     now = now or timezone.now()
     campaign = SmsCampaign.objects.select_for_update().get(pk=campaign_id)
-    if campaign.status not in (
-            CampaignStatus.DRAFT, CampaignStatus.SCHEDULED,
-            CampaignStatus.SENDING):
+    unsent_logs = SmsLog.objects.filter(
+        campaign=campaign, status=SmsStatus.PENDING,
+        campaign_recipient__isnull=False)
+    open_statuses = (
+        CampaignStatus.DRAFT, CampaignStatus.SCHEDULED,
+        CampaignStatus.SENDING)
+    cancellable = campaign.status in open_statuses or (
+        campaign.status == CampaignStatus.COMPLETED
+        and unsent_logs.exists())
+    if not cancellable:
         raise ValidationError(
             f"A {campaign.get_status_display().lower()} campaign cannot "
             "be cancelled.")
     campaign.recipients.filter(status=RecipientStatus.PENDING).update(
         status=RecipientStatus.CANCELLED)
-    unsent = list(SmsLog.objects.filter(
-        campaign=campaign, status=SmsStatus.PENDING,
-        campaign_recipient__isnull=False,
-    ).values_list("pk", flat=True))
+    unsent = list(unsent_logs.values_list("pk", flat=True))
     SmsLog.objects.filter(pk__in=unsent, status=SmsStatus.PENDING).update(
         status=SmsStatus.FAILED,
         error_message="The campaign was cancelled before this was sent.",
