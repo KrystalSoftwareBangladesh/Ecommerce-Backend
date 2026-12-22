@@ -1981,6 +1981,11 @@ navigation/configuration layer, not a new product or order system:
   delete a category that is still mapped to an active builder step, so a
   category in active use by a builder cannot be silently pulled out from
   under it through the unrelated category API.
+- **The Django admin cannot delete these models** (issue #861): the
+  default admin delete cascades past the guards above, so `Builder`,
+  `BuilderStep`, `BuilderStepCategory` and `BuilderStepGroup` have no admin
+  delete button, bulk delete action or inline delete box. Deletion goes
+  through the API.
 - **A step's eligible-product list is never a superset of what checkout
   can actually sell.** `GET
   /api/v1/system-builder/builders/{slug}/steps/{step}/products/` reuses
