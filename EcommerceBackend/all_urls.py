@@ -26,6 +26,7 @@ from system_builder_api import urls as system_builder_urls
 from product_question_api import urls as product_question_urls
 from sms_api import urls as sms_urls
 from price_watch_api import urls as price_watch_urls
+from analytics_api import urls as analytics_urls
 
 
 urlpatterns = []
@@ -57,3 +58,4 @@ urlpatterns += system_builder_urls.urlpatterns
 urlpatterns += product_question_urls.urlpatterns
 urlpatterns += sms_urls.urlpatterns
 urlpatterns += price_watch_urls.urlpatterns
+urlpatterns += analytics_urls.urlpatterns
