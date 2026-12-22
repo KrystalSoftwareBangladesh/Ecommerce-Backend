@@ -231,6 +231,9 @@ def reorder_product_images(
         images.insert(new_position, target_image)
 
         for index, image in enumerate(images):
+            # Every image belongs to ``product``; reuse it so serialising
+            # the result does not load the relation once per image.
+            image.product = product
             image.display_order = index
             image.updated_by = updated_by
             image.save(

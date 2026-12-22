@@ -6,8 +6,10 @@ from unittest.mock import patch
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Permission
 from django.core.management import call_command
+from django.db import connection
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import TestCase
+from django.test.utils import CaptureQueriesContext
 from PIL import Image as PilImage
 from rest_framework import status
 from rest_framework.test import APIClient
@@ -1045,6 +1047,76 @@ class ProductImageApiTests(TestCase):
             ProductImage.objects.filter(is_active=True).count(),
             0,
         )
+
+
+class ProductImageQueryCountTests(TestCase):
+    """Image list and reorder responses must not query per image."""
+
+    def setUp(self):
+        self.client = APIClient()
+        self.user = get_user_model().objects.create_superuser(
+            email='image_queries@example.com',
+            username='image_queries',
+            password='secret123',
+        )
+        self.client.force_authenticate(user=self.user)
+        self.product = Product.objects.create(
+            name='Image Product',
+            current_selling_price='10.00',
+            slug='image-query-product',
+        )
+
+    def _create_test_image(self, filename='test.png'):
+        buffer = BytesIO()
+        PilImage.new('RGB', (100, 100), color=(255, 0, 0)).save(
+            buffer, format='PNG',
+        )
+        return SimpleUploadedFile(
+            filename, buffer.getvalue(), content_type='image/png',
+        )
+
+    def _create_images(self, count):
+        return [
+            ProductImage.objects.create(
+                product=self.product,
+                image=self._create_test_image(f'image-{index}.png'),
+                alt_text=f'Image {index}',
+                display_order=index,
+            )
+            for index in range(1, count + 1)
+        ]
+
+    def _count_queries(self, call):
+        with CaptureQueriesContext(connection) as queries:
+            response = call()
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        return len([
+            query for query in queries.captured_queries
+            if query['sql'].lstrip().upper().startswith('SELECT')
+        ])
+
+    def test_product_images_action_query_count_does_not_grow(self):
+        self._create_images(2)
+        url = f'/api/v1/products/{self.product.id}/product-images/'
+        small = self._count_queries(lambda: self.client.get(url))
+        self._create_images(4)
+        large = self._count_queries(lambda: self.client.get(url))
+        self.assertEqual(small, large)
+
+    def test_reorder_query_count_does_not_grow(self):
+        images = self._create_images(2)
+        url = f'/api/v1/product-images/{images[0].id}/reorder/'
+        small = self._count_queries(
+            lambda: self.client.post(url, {'display_order': 1}, format='json')
+        )
+        images += self._create_images(4)
+        large = self._count_queries(
+            lambda: self.client.post(url, {'display_order': 1}, format='json')
+        )
+        # Only SELECTs are counted: reorder writes each image once by
+        # design, but reading must not cost a query per image.
+        self.assertEqual(small, large)
+
 
 
 class ProductImageBusinessRuleTests(TestCase):

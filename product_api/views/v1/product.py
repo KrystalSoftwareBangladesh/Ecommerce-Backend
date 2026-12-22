@@ -292,7 +292,7 @@ class ProductViewSet(
     @action(detail=True, methods=['get'], url_path='product-images')
     def product_images(self, request, id=None):
         product = self.get_object()
-        queryset = ProductImage.objects.filter(
+        queryset = ProductImage.objects.select_related('product').filter(
             product=product,
             is_active=True,
             deleted_at__isnull=True,
