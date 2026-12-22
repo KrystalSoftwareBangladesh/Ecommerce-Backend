@@ -3,6 +3,7 @@ from datetime import timedelta
 from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
+from django.contrib.auth.models import Permission
 from django.test import TestCase, override_settings
 from django.utils import timezone
 from rest_framework import status
@@ -45,10 +46,39 @@ class AnalyticsApiTests(TestCase):
     def setUp(self):
         self.user = User.objects.create_user(
             email='staff@example.com',
+            username='staff',
             password='pass1234',
             is_staff=True,
         )
+        self.user.user_permissions.add(
+            Permission.objects.get(codename='view_analytics_report')
+        )
+        self.customer = User.objects.create_user(
+            email='customer@example.com',
+            username='customer',
+            password='pass1234',
+        )
         self.client = APIClient()
+
+    def test_reports_refuse_a_customer_account(self):
+        self.client.force_authenticate(user=self.customer)
+        for url in (
+            '/api/v1/analytics/live-visitors/',
+            '/api/v1/analytics/traffic/',
+        ):
+            resp = self.client.get(url)
+            self.assertEqual(resp.status_code, status.HTTP_403_FORBIDDEN)
+
+    def test_reports_refuse_staff_without_the_permission(self):
+        other = User.objects.create_user(
+            email='nopermission@example.com',
+            username='nopermission',
+            password='pass1234',
+            is_staff=True,
+        )
+        self.client.force_authenticate(user=other)
+        resp = self.client.get('/api/v1/analytics/live-visitors/')
+        self.assertEqual(resp.status_code, status.HTTP_403_FORBIDDEN)
 
     def test_heartbeat_is_public_and_upserts(self):
         resp = self.client.post(
