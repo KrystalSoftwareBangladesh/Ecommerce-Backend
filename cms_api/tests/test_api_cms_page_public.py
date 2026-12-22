@@ -8,6 +8,7 @@ from cms_api.services import (
     archive_page,
     publish_page,
     publish_section,
+    unpublish_page,
 )
 from cms_api.tests import factories
 
@@ -248,6 +249,46 @@ class PublicRichTextExpansionTests(CmsPagePublicTestCase):
         )
 
         self.assertIn('<a>Gone</a>', body)
+
+    def test_links_to_a_draft_page_leave_a_bare_anchor(self):
+        target = factories.page(
+            self.owner, slug='secret-draft', title='Secret',
+        )
+        page = factories.page(self.owner, slug='compose')
+
+        body = self.rich_body(
+            page,
+            '<p><a linktype="page" id="%d">Soon</a></p>' % target.pk,
+        )
+
+        self.assertIn('<a>Soon</a>', body)
+        self.assertNotIn('secret-draft', body)
+
+    def test_links_to_an_unpublished_page_leave_a_bare_anchor(self):
+        target = self.published_page(slug='gone-live')
+        unpublish_page(page=target, user=self.owner)
+        page = factories.page(self.owner, slug='compose')
+
+        body = self.rich_body(
+            page,
+            '<p><a linktype="page" id="%d">Old</a></p>' % target.pk,
+        )
+
+        self.assertIn('<a>Old</a>', body)
+        self.assertNotIn('gone-live', body)
+
+    def test_links_to_an_archived_page_leave_a_bare_anchor(self):
+        target = self.published_page(slug='retired')
+        archive_page(page=target, user=self.owner)
+        page = factories.page(self.owner, slug='compose')
+
+        body = self.rich_body(
+            page,
+            '<p><a linktype="page" id="%d">Retired</a></p>' % target.pk,
+        )
+
+        self.assertIn('<a>Retired</a>', body)
+        self.assertNotIn('retired', body)
 
     def test_embedded_images_expand_to_media_urls(self):
         image = factories.cms_image(user=self.owner)

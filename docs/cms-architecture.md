@@ -1505,7 +1505,10 @@ the public and preview responses.
   not Wagtail's own `Page.url`/`Site.root_page` expansion: the latter
   yields `None` for every page in this project (see the Phase 3
   redirect note) and would embed draft slugs. A link whose page no
-  longer exists becomes a bare `<a>`, matching Wagtail's fallback.
+  longer exists, is not live, or is archived becomes a bare `<a>`,
+  matching Wagtail's fallback, so no unpublished path is exposed
+  (issue #851). Previews follow the same rule: a preview only links to
+  pages that are live.
 - Images expand through `wagtail.rich_text.expand_db_html` to
   rendition `<img>` tags under `MEDIA_URL`. Placeholders are
   normalised to Wagtail's canonical `<embed ... />` spelling first,
