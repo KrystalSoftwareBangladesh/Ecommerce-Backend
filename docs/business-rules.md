@@ -2417,8 +2417,10 @@ self-registered CUSTOMER, could create, edit, delete and reorder categories:
 - `POST /api/v1/categories/` - `add_category`
 - `PUT`/`PATCH /api/v1/categories/{id}/` - `change_category`
 - `DELETE /api/v1/categories/{id}/` - `delete_category`
-- `reorder`, `featured/reorder`, and the featured-icon upload and delete -
-  `change_category`
+- `reorder`, `featured/reorder`, and the featured-icon upload (`POST`) and
+  removal (`DELETE`, both on `/api/v1/categories/{id}/featured-icon/`) -
+  `change_category`. An icon cannot be removed while its category is
+  featured, or when it has none (issue #840).
 
 Reads (list, retrieve, roots, children, path, price-range, featured) are
 unchanged, and so are the featured actions with their own permissions

@@ -1156,11 +1156,11 @@ class CategoryViewSet(
             "The category must not currently be featured."
         ),
     )
-    @action(
-        detail=True,
-        methods=["delete"],
-        url_path="featured-icon",
-    )
+    # Same route as `featured_icon` (a router keeps one handler per route,
+    # so a second `@action` on this url_path left DELETE unrouted, 405).
+    # `self.action` is still `remove_featured_icon` for DELETE, which is
+    # the key `custom_permissions` uses.
+    @featured_icon.mapping.delete
     def remove_featured_icon(self, request, *args, **kwargs):
         category = self.get_object()
 
