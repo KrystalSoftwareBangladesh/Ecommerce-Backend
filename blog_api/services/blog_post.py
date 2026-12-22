@@ -9,6 +9,29 @@ from blog_api.models import BlogPost, BlogPostStatus, BlogTag
 from category_api.models import Category
 
 
+def blog_posts_counted_for(user):
+    """
+    Blog posts a caller may count as "attached" to a tag or category.
+
+    A caller holding `view_blogpost` sees drafts through the post API, so
+    for them every active, non-deleted post counts (an editor must not
+    mistake a tag used only by a draft for an unused one). Everyone else
+    sees only published posts, so a draft must not show through a tag or
+    category list either. Same gate as `BlogPostViewSet`.
+    """
+    queryset = BlogPost.objects.filter(
+        is_active=True,
+        deleted_at__isnull=True,
+    )
+
+    if user is not None and user.is_authenticated and user.has_perm(
+        'blog_api.view_blogpost'
+    ):
+        return queryset
+
+    return queryset.filter(status=BlogPostStatus.PUBLISHED)
+
+
 @transaction.atomic
 def create_blog_post(*, validated_data, user):
     """
