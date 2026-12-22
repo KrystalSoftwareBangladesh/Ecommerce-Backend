@@ -25,6 +25,9 @@ def queue_welcome_sms(user):
             recipient=user.phone,
             message=f"{greeting}! Your account is ready.",
             related_user=user,
+            # Best effort: a broker error after the sign-up commits must
+            # not fail the request; recovery re-dispatches the PENDING log.
+            raise_errors=False,
         )
     except Exception:
         logger.exception(
