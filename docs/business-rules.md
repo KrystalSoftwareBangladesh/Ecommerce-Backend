@@ -710,10 +710,12 @@ replace `CustomerProfile.phone` and later serve as a login credential.
   means no filtering.
 - **Valid or invalid phone (issue #723).**
   `GET /api/v1/customers/?phone_valid=true|false` checks the phone the list
-  shows (`User.phone`, else `CustomerProfile.phone`) with the shared rule
+  shows (`User.phone` only, never `CustomerProfile.phone`, since issue #726)
+  with the shared rule
   (separators ignored, optional leading `+`, 7 to 15 digits): `true` keeps
   the valid ones, `false` the customers that have a phone which is not
-  valid. A customer with no phone is in neither; use `has_phone` for them.
+  valid. A customer without a `User.phone` (including one whose phone exists
+  only on `CustomerProfile.phone`) is in neither; use `has_phone` for them.
 - **Repeat and reachable customers (issue #750).**
   `GET /api/v1/customers/?repeat_customer=true|false` and
   `?reachable=true|false` back the overview cards: `true` returns the
