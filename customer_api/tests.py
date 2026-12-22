@@ -1583,6 +1583,34 @@ class MigrateShippingPhoneToUserTestCase(TestCase):
         user.refresh_from_db()
         self.assertIsNone(user.phone)
         self.assertIn("with a shipping address that has a phone: 0", out)
+        self.assertIn("no_shipping_phone: 1", out)
+
+    def test_report_lists_customers_with_no_usable_shipping_phone(self):
+        import csv
+        import os
+        import tempfile
+        self._customer("noaddr")
+        _, billing = self._customer("billingonly")
+        self._address(billing, "01711000020", address_type="BILLING")
+        _, inactive = self._customer("inactiveonly")
+        self._address(inactive, "01711000021", is_active=False)
+        _, blank = self._customer("blankonly")
+        self._address(blank, "")
+        ok, ok_profile = self._customer("fine2")
+        self._address(ok_profile, "01711000022")
+        path = os.path.join(tempfile.mkdtemp(), "report.csv")
+
+        self._run("--dry-run", "--report", path)
+
+        with open(path, newline="", encoding="utf-8") as handle:
+            rows = {r["email"]: r for r in csv.DictReader(handle)}
+        self.assertEqual(
+            set(rows),
+            {"noaddr@example.com", "billingonly@example.com",
+             "inactiveonly@example.com", "blankonly@example.com"})
+        for row in rows.values():
+            self.assertEqual(row["status"], "no_shipping_phone")
+            self.assertEqual(row["new_phone"], "")
 
     def test_a_phone_is_never_overwritten(self):
         user, profile = self._customer("has-phone", user_phone="+8801711000006")
