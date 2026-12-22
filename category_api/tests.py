@@ -465,6 +465,7 @@ class CategoryWritePermissionTests(APITestCase):
             ('patch', '/api/v1/categories/featured/reorder/',
              {'ids': [self.category.id]}),
             ('post', self._url('featured-icon/'), {}),
+            ('delete', self._url('featured-icon/'), None),
             ('post', '/api/v1/categories/bulk-menu-update/',
              {'ids': [self.category.id], 'show_in_menu': True}),
         ]
@@ -1347,6 +1348,86 @@ class CategoryBulkDeleteTests(APITestCase):
             ).data['results']
         ]
         self.assertNotIn('Menu Root', names)
+
+
+class CategoryFeaturedIconRemovalTests(APITestCase):
+    """
+    `DELETE /api/v1/categories/{id}/featured-icon/` shares its route with
+    the upload (`POST`); it used to answer 405 for everyone (issue #840).
+    """
+
+    ICON = 'categories/featured-icons/icon.webp'
+
+    def setUp(self):
+        self.user = User.objects.create_user(
+            username='icon-staff',
+            email='icon-staff@example.com',
+            password='test-pass-123',
+            role='STAFF',
+        )
+        grant_category_permissions(self.user, 'change_category')
+        self.client.force_authenticate(user=self.user)
+        self.category = Category.objects.create(
+            name='Phones', slug='phones',
+        )
+
+    def _url(self):
+        return f'/api/v1/categories/{self.category.id}/featured-icon/'
+
+    def _give_icon(self, **extra):
+        Category.objects.filter(pk=self.category.pk).update(
+            featured_icon=self.ICON, **extra,
+        )
+
+    def test_delete_removes_the_icon(self):
+        self._give_icon()
+
+        response = self.client.delete(self._url())
+
+        self.assertEqual(response.status_code, 200)
+        self.category.refresh_from_db()
+        self.assertFalse(self.category.featured_icon)
+
+    def test_delete_is_refused_while_the_category_is_featured(self):
+        self._give_icon(is_featured=True)
+
+        response = self.client.delete(self._url())
+
+        self.assertEqual(response.status_code, 400)
+        self.category.refresh_from_db()
+        self.assertTrue(self.category.featured_icon)
+
+    def test_delete_without_an_icon_is_a_validation_error(self):
+        response = self.client.delete(self._url())
+
+        self.assertEqual(response.status_code, 400)
+        self.assertIn('featured_icon', response.data['errors'])
+
+    def test_delete_needs_change_category(self):
+        self._give_icon()
+        other = User.objects.create_user(
+            username='icon-viewer',
+            email='icon-viewer@example.com',
+            password='test-pass-123',
+            role='STAFF',
+        )
+        grant_category_permissions(other, 'delete_category')
+        self.client.force_authenticate(user=User.objects.get(pk=other.pk))
+
+        response = self.client.delete(self._url())
+
+        self.assertEqual(response.status_code, 403)
+        self.category.refresh_from_db()
+        self.assertTrue(self.category.featured_icon)
+
+    def test_upload_route_still_exists_and_other_methods_are_refused(self):
+        self.assertEqual(self.client.get(self._url()).status_code, 405)
+        # POST reaches the upload action (400: no file), not a 405.
+        self.assertEqual(
+            self.client.post(self._url(), {}, format='multipart')
+            .status_code,
+            400,
+        )
 
 
 class CategoryListFilterTests(APITestCase):
