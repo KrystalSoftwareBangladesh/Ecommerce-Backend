@@ -1714,6 +1714,11 @@ type matches its immutable `section_type`. Architecture:
 - **Dependency-guarded delete** (`delete_cmspage`): a page with child
   pages is refused with 400 listing them; deleting the subtree requires
   `?acknowledge=true`.
+- **Management reads need a permission.** `GET /api/v1/cms/pages/` and
+  `/{id or slug}/` return drafts and current composition, so they
+  require authentication and `cms_api.view_cmspage` (issue #849); an
+  anonymous caller gets 401, a user without it 403. The only anonymous
+  page read is `/api/v1/cms/public/pages/`.
 - **Public reads are draft-isolated.**
   `GET /api/v1/cms/public/pages/?path=` serves published pages only:
   content comes from the published revision, and rows referencing
