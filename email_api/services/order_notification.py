@@ -124,7 +124,7 @@ def queue_order_notifications(sale_id, email_type, cancelled_by=None):
             ),
             "item_count": item_count,
             "total_amount": sale.total_amount,
-            "currency": "BDT",
+            "currency": settings.STORE_CURRENCY,
             "order_admin_url": _order_admin_url(sale.id),
             "cancelled_by": cancelled_by or "",
         }

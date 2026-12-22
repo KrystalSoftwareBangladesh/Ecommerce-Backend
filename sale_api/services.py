@@ -43,6 +43,8 @@ SALES_REVENUE_ACCOUNT_DESCRIPTION = (
     'System-managed revenue account used when recording sales.'
 )
 
+RECENT_ORDERS_LIMIT = 5
+
 
 def get_or_create_sales_revenue_account(user=None):
     with transaction.atomic():
@@ -925,6 +927,38 @@ def mark_cod_payment_collected(user, sale):
         ]
     )
     return locked_sale
+
+
+def get_recent_orders(limit=RECENT_ORDERS_LIMIT):
+    """The ``limit`` most recently placed active sales, newest first.
+
+    Each entry carries the invoice number, the customer's name, the
+    ordered products (id, slug, name), the status and the order total.
+    """
+    sales = (
+        Sale.objects.filter(is_active=True)
+        .select_related('customer__user')
+        .prefetch_related('items__product_variant__product')
+        .order_by('-sale_date', '-id')[:limit]
+    )
+
+    return [
+        {
+            'invoice_number': sale.invoice_number,
+            'customer_name': sale.customer.user.full_name,
+            'items': [
+                {
+                    'id': item.product_variant.product_id,
+                    'slug': item.product_variant.product.slug,
+                    'name': item.product_variant.product.name,
+                }
+                for item in sale.items.all()
+            ],
+            'status': sale.status,
+            'total': sale.total_amount,
+        }
+        for sale in sales
+    ]
 
 
 def get_sales_by_category(days):

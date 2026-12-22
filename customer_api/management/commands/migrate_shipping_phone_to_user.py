@@ -5,6 +5,7 @@ from collections import Counter
 from django.core.management.base import BaseCommand, CommandError
 
 from customer_api.services.shipping_phone_migration import (
+    NO_PHONE,
     READY,
     apply_plan,
     count_customers_without_phone,
@@ -53,8 +54,9 @@ class Command(BaseCommand):
             if row["status"] == READY and row["candidates"] > 1)
 
         self.stdout.write(f"Customers without a phone: {without_phone}")
+        with_address = len(rows) - counts.get(NO_PHONE, 0)
         self.stdout.write(
-            f"  with a shipping address that has a phone: {len(rows)}")
+            f"  with a shipping address that has a phone: {with_address}")
         for status, count in sorted(counts.items()):
             self.stdout.write(f"    {status}: {count}")
         if several:
