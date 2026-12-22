@@ -771,7 +771,10 @@ replace `CustomerProfile.phone` and later serve as a login credential.
   older valid phone is used when the newest is unusable. It only fills an
   empty phone, never overwrites, is safe to run again, and changes neither
   the addresses nor `CustomerProfile.phone`. Rows it cannot fill are skipped
-  and listed by `--report file.csv`: no usable shipping phone (`invalid`), a
+  and listed by `--report file.csv`: no active shipping address with a phone at
+  all (`no_shipping_phone`: no address, billing or inactive only, blank
+  phone; address columns empty), a phone that cannot be converted
+  (`invalid`), a
   number another user already has (`taken_by_other_user`) and a number
   several customers would claim (`claimed_by_several_customers`). The report
   also gives `candidates`, the number of distinct usable phones across the
