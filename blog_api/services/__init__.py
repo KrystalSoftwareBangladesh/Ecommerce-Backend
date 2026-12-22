@@ -1,5 +1,6 @@
 # blog_api/services/__init__.py
 from .blog_post import (
+    blog_posts_counted_for,
     create_blog_post,
     delete_blog_post,
     get_blog_categories_with_post_counts,
@@ -35,6 +36,7 @@ __all__ = [
     'get_blog_categories_with_post_counts',
     'get_blog_post_tags',
     'get_most_viewed_blog_posts',
+    'blog_posts_counted_for',
     'publish_blog_post',
     'record_blog_post_view',
     'unpublish_blog_post',

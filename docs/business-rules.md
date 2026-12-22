@@ -1500,6 +1500,12 @@ only**, on both list and detail. The restriction is applied to the queryset
 before filtering, so `?status=DRAFT` and every other filter search within
 the published set and can never surface a draft or a soft-deleted post.
 
+The tag and category lists' `no_blog_post` filter follows the same gate
+(`blog_posts_counted_for`): for a caller with `view_blogpost` every active,
+non-deleted post counts, drafts included, so an editor does not mistake a tag
+used only by a draft for an unused one; for everyone else only published
+posts count, so the lists never reveal what is attached to a draft.
+
 ### Content
 
 - `content` holds HTML and is stored verbatim; the blog owns no markup

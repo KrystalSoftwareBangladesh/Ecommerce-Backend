@@ -2,7 +2,7 @@
 import django_filters
 from django.db.models import Exists, OuterRef
 
-from blog_api.models import BlogPost
+from blog_api.services import blog_posts_counted_for
 from category_api.models import Category
 from product_api.models import Product
 from supplier_api.models import Supplier
@@ -38,8 +38,9 @@ class CategoryFilter(django_filters.FilterSet):
     no_blog_post = django_filters.BooleanFilter(
         method='filter_no_blog_post',
         help_text=(
-            'If true, only categories with no active blog post; '
-            'if false, only categories with at least one.'
+            'If true, only categories with no visible blog post; '
+            'if false, only categories with at least one. Drafts '
+            'count only for callers who can view them.'
         ),
     )
     no_supplier = django_filters.BooleanFilter(
@@ -109,11 +110,9 @@ class CategoryFilter(django_filters.FilterSet):
         return self.filter_by_exists(queryset, value, condition)
 
     def filter_no_blog_post(self, queryset, name, value):
-        condition = BlogPost.objects.filter(
-            categories=OuterRef('pk'),
-            is_active=True,
-            deleted_at__isnull=True,
-        )
+        condition = blog_posts_counted_for(
+            getattr(self.request, 'user', None),
+        ).filter(categories=OuterRef('pk'))
         return self.filter_by_exists(queryset, value, condition)
 
     def filter_no_supplier(self, queryset, name, value):
