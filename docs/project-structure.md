@@ -53,6 +53,7 @@ Ecommerce-Backend/
 │   ├── all_urls.py
 │   ├── asgi.py
 │   ├── wsgi.py
+│   ├── celery.py                    # Celery app (autodiscovers tasks)
 │   ├── health.py                    # GET /health: liveness + DB check
 │   ├── tests.py                     # tests for health.py
 │   ├── tasks.py                     # Celery: hourly pg_dump + backup cleanup
@@ -63,8 +64,19 @@ Ecommerce-Backend/
 │       ├── models.py
 │       ├── pagination.py
 │       ├── permission.py
+│       ├── schema.py                # drf-spectacular hook: drops Wagtail's admin API from the schema
 │       ├── phone.py                 # normalize_phone / is_valid_phone (issue#630)
 │       └── serializers/fields.py    # AbsoluteImageField, AbsoluteFileField, LowercaseSlugField, PhoneField
+│
+├── banner_api/
+│   ├── models/{banner.py,placement.py}
+│   ├── serializers/{banner.py,placement.py}
+│   ├── services/{banner.py,placement.py}
+│   ├── views/v1/{banner.py,placement.py}
+│   ├── urls/{__init__.py,v1.py}
+│   ├── filters/{banner.py,placement.py}
+│   ├── admin.py
+│   └── tests.py
 │
 ├── blog_api/
 │   ├── models/{choices.py,blog_post.py,blog_tag.py}

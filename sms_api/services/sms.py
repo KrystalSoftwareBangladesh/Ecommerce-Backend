@@ -46,9 +46,15 @@ class SmsService:
         redacted_message=None,
         campaign=None,
         sender_type=SenderType.MASKED,
+        raise_errors=True,
     ):
         """
         Create an SmsLog and send it through Celery after commit.
+
+        The dispatch runs after the surrounding transaction commits, so a
+        broker error there is raised to the caller's request unless
+        ``raise_errors=False`` (best-effort messages): it is then logged
+        and the log stays PENDING for ``recover_stale_sms_logs``.
 
         A message that carries a secret (a verification code) passes a
         ``redacted_message``: the real text is only used to send, the API
@@ -78,7 +84,9 @@ class SmsService:
                    if redacted_message else {}),
             },
         )
-        transaction.on_commit(lambda: dispatch_send_task(sms_log.id))
+        transaction.on_commit(
+            lambda: dispatch_send_task(
+                sms_log.id, raise_errors=raise_errors))
         return sms_log
 
     @staticmethod

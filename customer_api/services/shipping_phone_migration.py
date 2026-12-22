@@ -24,6 +24,7 @@ from customer_api.services.profile_phone_migration import (
 from user_api.models import User
 
 CLAIMED_TWICE = "claimed_by_several_customers"
+NO_PHONE = "no_shipping_phone"
 
 
 def _shipping_addresses():
@@ -41,8 +42,11 @@ def _shipping_addresses():
 
 def plan_shipping_phone_migration():
     """
-    One dict per customer that has no ``User.phone`` and at least one
-    shipping address with a phone (read-only). The newest address whose
+    One dict per customer that has no ``User.phone`` (read-only). A customer
+    with no active shipping address that carries a phone (no address,
+    billing only, inactive only, blank phone) gets the ``NO_PHONE`` status
+    and empty address fields, so the report shows who is left without one.
+    Otherwise the newest address whose
     phone converts to the stored form is used; ``candidates`` is how many
     distinct usable phones the customer's addresses had.
     """
@@ -60,6 +64,16 @@ def plan_shipping_phone_migration():
     for profile in profiles:
         addresses = profile.shipping_with_phone
         if not addresses:
+            rows.append({
+                "profile_id": profile.id,
+                "user_id": profile.user_id,
+                "email": profile.user.email or "",
+                "address_id": "",
+                "address_phone": "",
+                "new_phone": "",
+                "candidates": 0,
+                "status": NO_PHONE,
+            })
             continue
         usable = [
             (address, to_user_phone(address.phone)) for address in addresses
