@@ -2397,6 +2397,10 @@ Customer profile (`customer_api.CustomerProfile`):
 - `convert_customer_to_staff` - required by `POST /api/v1/customers/{id}/convert-to-staff/`
 - `change_customer_phone` - required (with `view_customerprofile`) by `PATCH /api/v1/customers/{id}/phone/`
 
+Analytics (`analytics_api.VisitorHeartbeat`):
+
+- `view_analytics_report` - required by `GET /api/v1/analytics/live-visitors/` and `GET /api/v1/analytics/traffic/` (issue #872). Both used to need only a signed-in user, so a self-registered customer could read them. The visitor `heartbeat` stays public.
+
 Category (`category_api.Category`):
 
 - `mark_category_as_menu` - required by `POST /api/v1/categories/{id}/mark-as-menu/`
