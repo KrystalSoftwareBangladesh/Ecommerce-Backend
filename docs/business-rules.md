@@ -966,6 +966,13 @@ that are not (necessarily) customers.
   numbers (`SmsContact`: canonical phone, optional name, unique per list).
   The name is unique case-insensitively, deleted names stay taken. It records
   who imported it, when, a free-text `source` and `consent_confirmed`.
+  **Consent per import (issue #868):** every contact also records the
+  consent confirmation of the import that added it (`consent_source`,
+  `consent_confirmed_by`, `consent_confirmed_at`), because numbers appended
+  later may come from another source and another person than the list's
+  own. `POST .../{id}/import/` takes an optional `source` (default: the
+  list's source); the list keeps its original `source`. Contacts that
+  existed before are filled from their list's record by the migration.
 - **Import:** a CSV file (`file`, multipart, UTF-8 with or without a BOM, at
   most 5 MB), an Excel `.xlsx` workbook (same field and cap; recognised by
   its content, not its name; only the first sheet is read, at most 100,000
