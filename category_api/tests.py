@@ -14,6 +14,22 @@ from supplier_api.models import Supplier
 from user_api.models import User
 
 
+def grant_category_permissions(user, *codenames):
+    """Give ``user`` category model permissions (default add/change/delete).
+
+    Category writes require Django model permissions (issue #835), so
+    tests that create, edit or delete categories through the API need
+    them.
+    """
+    codenames = codenames or (
+        'add_category', 'change_category', 'delete_category',
+    )
+    user.user_permissions.add(*Permission.objects.filter(
+        content_type__app_label='category_api',
+        codename__in=codenames,
+    ))
+
+
 class CategoryApiTests(APITestCase):
     def setUp(self):
         self.user = User.objects.create_user(
@@ -22,6 +38,7 @@ class CategoryApiTests(APITestCase):
             password='test-pass-123',
             role='STAFF',
         )
+        grant_category_permissions(self.user)
         self.client.force_authenticate(user=self.user)
 
     def test_create_category_allows_null_slug(self):
@@ -108,6 +125,7 @@ class CategoryWriteSerializerTests(APITestCase):
             password='test-pass-123',
             role='STAFF',
         )
+        grant_category_permissions(self.user)
         self.client.force_authenticate(user=self.user)
 
     def test_create_uses_create_serializer(self):
@@ -394,37 +412,209 @@ class CategoryMenuPermissionTests(APITestCase):
         self.category.refresh_from_db()
         self.assertTrue(self.category.show_in_menu)
 
-    def test_other_category_actions_still_only_require_authentication(self):
-        """
-        Guard against widening the permission change: actions outside
-        `custom_permissions` must keep working for an authenticated user
-        that holds no category model permissions.
-        """
+    def test_reads_stay_available_without_category_permissions(self):
         self.client.force_authenticate(user=self.user)
+        for url in (
+            '/api/v1/categories/summary/',
+            '/api/v1/categories/roots/',
+            '/api/v1/categories/featured/',
+        ):
+            self.assertEqual(self.client.get(url).status_code, 200, url)
 
-        create_response = self.client.post(
+
+class CategoryWritePermissionTests(APITestCase):
+    """
+    Every category write needs Django model permissions (issue #835).
+    A signed-in user without them, such as a self-registered customer,
+    must be refused.
+    """
+
+    def setUp(self):
+        self.customer = User.objects.create_user(
+            username='cat-customer',
+            email='cat-customer@example.com',
+            password='test-pass-123',
+            role='CUSTOMER',
+        )
+        self.staff = User.objects.create_user(
+            username='cat-writer-staff',
+            email='cat-writer-staff@example.com',
+            password='test-pass-123',
+            role='STAFF',
+        )
+        self.category = Category.objects.create(
+            name='Electronics', slug='electronics',
+        )
+
+    def _url(self, suffix=''):
+        return f'/api/v1/categories/{self.category.id}/{suffix}'
+
+    def _as(self, user, *codenames):
+        if codenames:
+            grant_category_permissions(user, *codenames)
+        self.client.force_authenticate(user=User.objects.get(pk=user.pk))
+
+    def test_user_without_permissions_is_refused_on_every_write(self):
+        self._as(self.customer)
+        attempts = [
+            ('post', '/api/v1/categories/', {'name': 'Books'}),
+            ('patch', self._url(), {'name': 'Renamed'}),
+            ('put', self._url(), {'name': 'Renamed'}),
+            ('delete', self._url(), None),
+            ('post', self._url('reorder/'), {'display_order': 1}),
+            ('patch', '/api/v1/categories/featured/reorder/',
+             {'ids': [self.category.id]}),
+            ('post', self._url('featured-icon/'), {}),
+            ('post', '/api/v1/categories/bulk-menu-update/',
+             {'ids': [self.category.id], 'show_in_menu': True}),
+        ]
+        for method, url, payload in attempts:
+            response = getattr(self.client, method)(
+                url, payload, format='json',
+            )
+            self.assertEqual(
+                response.status_code, 403, f'{method.upper()} {url}',
+            )
+
+        self.category.refresh_from_db()
+        self.assertEqual(self.category.name, 'Electronics')
+        self.assertIsNone(self.category.deleted_at)
+        self.assertEqual(Category.objects.count(), 1)
+
+    def test_add_permission_allows_create_only(self):
+        self._as(self.staff, 'add_category')
+        created = self.client.post(
+            '/api/v1/categories/', {'name': 'Books'}, format='json',
+        )
+        self.assertEqual(created.status_code, 201)
+        self.assertEqual(
+            self.client.patch(
+                self._url(), {'name': 'x'}, format='json',
+            ).status_code, 403,
+        )
+        self.assertEqual(self.client.delete(self._url()).status_code, 403)
+
+    def test_change_permission_allows_update_and_reorder_only(self):
+        self._as(self.staff, 'change_category')
+        updated = self.client.patch(
+            self._url(), {'name': 'Gadgets'}, format='json',
+        )
+        self.assertEqual(updated.status_code, 200)
+        self.assertEqual(
+            self.client.post(
+                self._url('reorder/'), {'display_order': 1}, format='json',
+            ).status_code, 200,
+        )
+        self.assertEqual(
+            self.client.post(
+                '/api/v1/categories/', {'name': 'Books'}, format='json',
+            ).status_code, 403,
+        )
+        self.assertEqual(self.client.delete(self._url()).status_code, 403)
+
+    def test_delete_permission_allows_delete_only(self):
+        self._as(self.staff, 'delete_category')
+        self.assertEqual(
+            self.client.patch(
+                self._url(), {'name': 'x'}, format='json',
+            ).status_code, 403,
+        )
+        self.assertEqual(self.client.delete(self._url()).status_code, 204)
+        self.category.refresh_from_db()
+        self.assertIsNotNone(self.category.deleted_at)
+
+    def test_superuser_can_write(self):
+        admin = User.objects.create_superuser(
+            username='cat-root',
+            email='cat-root@example.com',
+            password='test-pass-123',
+        )
+        self.client.force_authenticate(user=admin)
+        self.assertEqual(
+            self.client.post(
+                '/api/v1/categories/', {'name': 'Books'}, format='json',
+            ).status_code, 201,
+        )
+        self.assertEqual(self.client.delete(self._url()).status_code, 204)
+
+    def test_create_with_show_in_menu_needs_the_mark_permission(self):
+        self._as(self.staff, 'add_category')
+        refused = self.client.post(
             '/api/v1/categories/',
-            {'name': 'Books'},
+            {'name': 'Books', 'show_in_menu': True},
             format='json',
         )
-        self.assertEqual(create_response.status_code, 201)
+        self.assertEqual(refused.status_code, 403)
+        self.assertFalse(Category.objects.filter(name='Books').exists())
 
-        summary_response = self.client.get('/api/v1/categories/summary/')
-        self.assertEqual(summary_response.status_code, 200)
-
-        reorder_response = self.client.post(
-            f'/api/v1/categories/{self.category.id}/reorder/',
-            {'display_order': 1},
+        self._as(self.staff, 'mark_category_as_menu')
+        allowed = self.client.post(
+            '/api/v1/categories/',
+            {'name': 'Books', 'show_in_menu': True},
             format='json',
         )
-        self.assertEqual(reorder_response.status_code, 200)
+        self.assertEqual(allowed.status_code, 201)
 
-        bulk_response = self.client.post(
-            '/api/v1/categories/bulk-menu-update/',
-            {'ids': [self.category.id], 'show_in_menu': True},
-            format='json',
+    def test_update_changing_show_in_menu_needs_the_menu_permission(self):
+        self._as(self.staff, 'change_category')
+        # Unchanged value: fine without the menu permission.
+        same = self.client.patch(
+            self._url(), {'show_in_menu': False}, format='json',
         )
-        self.assertEqual(bulk_response.status_code, 200)
+        self.assertEqual(same.status_code, 200)
+        # Turning it on needs mark_category_as_menu.
+        on = self.client.patch(
+            self._url(), {'show_in_menu': True}, format='json',
+        )
+        self.assertEqual(on.status_code, 403)
+        self.category.refresh_from_db()
+        self.assertFalse(self.category.show_in_menu)
+
+        self._as(self.staff, 'mark_category_as_menu')
+        self.assertEqual(
+            self.client.patch(
+                self._url(), {'show_in_menu': True}, format='json',
+            ).status_code, 200,
+        )
+        # Turning it off needs remove_category_from_menu, not mark.
+        self.assertEqual(
+            self.client.patch(
+                self._url(), {'show_in_menu': False}, format='json',
+            ).status_code, 403,
+        )
+        self._as(self.staff, 'remove_category_from_menu')
+        self.assertEqual(
+            self.client.patch(
+                self._url(), {'show_in_menu': False}, format='json',
+            ).status_code, 200,
+        )
+
+    def test_bulk_menu_update_needs_the_direction_specific_permission(self):
+        payload_on = {'ids': [self.category.id], 'show_in_menu': True}
+        payload_off = {'ids': [self.category.id], 'show_in_menu': False}
+
+        self._as(self.staff, 'change_category')
+        self.assertEqual(
+            self.client.post(
+                '/api/v1/categories/bulk-menu-update/',
+                payload_on, format='json',
+            ).status_code, 403,
+        )
+
+        self._as(self.staff, 'mark_category_as_menu')
+        self.assertEqual(
+            self.client.post(
+                '/api/v1/categories/bulk-menu-update/',
+                payload_on, format='json',
+            ).status_code, 200,
+        )
+        # mark does not grant remove.
+        self.assertEqual(
+            self.client.post(
+                '/api/v1/categories/bulk-menu-update/',
+                payload_off, format='json',
+            ).status_code, 403,
+        )
 
 
 class CategoryPriceRangeTests(APITestCase):
@@ -722,6 +912,7 @@ class CategoryNavigationCacheTests(APITestCase):
             password='test-pass-123',
             role='STAFF',
         )
+        grant_category_permissions(self.user)
         self.client.force_authenticate(user=self.user)
         self.addCleanup(cache.clear)
 
@@ -832,6 +1023,7 @@ class CategoryDeleteGuardTests(APITestCase):
             password='test-pass-123',
             role='STAFF',
         )
+        grant_category_permissions(self.user)
         self.client.force_authenticate(user=self.user)
         self.category = Category.objects.create(
             name='Electronics',

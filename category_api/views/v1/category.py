@@ -18,7 +18,9 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.decorators import action
 from rest_framework.response import Response
 from rest_framework.filters import SearchFilter, OrderingFilter
-from rest_framework.exceptions import ValidationError, NotFound
+from rest_framework.exceptions import (
+    ValidationError, NotFound, PermissionDenied,
+)
 from rest_framework.parsers import (
     FormParser,
     MultiPartParser,
@@ -78,7 +80,18 @@ class CategoryViewSet(
         "price_range",
         "featured",
     ]
+    # Every write needs Django model permissions (issue #835); without an
+    # entry here an action falls back to plain `IsAuthenticated`, which any
+    # self-registered customer satisfies. Reads stay as they are.
     custom_permissions = {
+        "create": "add_category",
+        "update": "change_category",
+        "partial_update": "change_category",
+        "destroy": "delete_category",
+        "reorder": "change_category",
+        "reorder_featured": "change_category",
+        "featured_icon": "change_category",
+        "remove_featured_icon": "change_category",
         "mark_as_menu": "mark_category_as_menu",
         "remove_from_menu": "remove_category_from_menu",
         "mark_as_featured": "mark_category_as_featured",
@@ -161,11 +174,36 @@ class CategoryViewSet(
 
         return CategorySerializer
 
+    def _require_menu_permission(self, show_in_menu):
+        """
+        Changing the menu flag needs the same dedicated permission as the
+        single mark/remove actions, whichever endpoint it comes through
+        (create, update or bulk), so `add_category`/`change_category`
+        alone cannot be used to bypass it.
+        """
+        codename = (
+            "mark_category_as_menu" if show_in_menu
+            else "remove_category_from_menu"
+        )
+        if not self.request.user.has_perm(f"category_api.{codename}"):
+            raise PermissionDenied(
+                "You do not have permission to "
+                + ("add categories to" if show_in_menu else "remove "
+                   "categories from")
+                + " the menu."
+            )
+
     def perform_create(self, serializer):
+        if serializer.validated_data.get("show_in_menu"):
+            self._require_menu_permission(True)
         super().perform_create(serializer)
         invalidate_category_navigation_cache()
 
     def perform_update(self, serializer):
+        if "show_in_menu" in serializer.validated_data:
+            new_value = serializer.validated_data["show_in_menu"]
+            if bool(new_value) != bool(serializer.instance.show_in_menu):
+                self._require_menu_permission(bool(new_value))
         super().perform_update(serializer)
         invalidate_category_navigation_cache()
 
@@ -540,6 +578,7 @@ class CategoryViewSet(
         select_all = serializer.validated_data.get("select_all", False)
         filters = serializer.validated_data.get("filters", {})
         show_in_menu = serializer.validated_data["show_in_menu"]
+        self._require_menu_permission(show_in_menu)
 
         queryset = Category.objects.filter(
             deleted_at__isnull=True,
