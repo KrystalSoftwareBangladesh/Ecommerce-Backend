@@ -2841,6 +2841,32 @@ class RestockInsightApiTests(TestCase):
             movement_type=MovementType.OPENING, **extra
         )
 
+    def test_it_refuses_an_anonymous_request(self):
+        resp = self.client.get(self.URL)
+        self.assertEqual(resp.status_code, status.HTTP_401_UNAUTHORIZED)
+
+    def test_it_refuses_a_customer_account(self):
+        self._movement(1)
+        self.client.force_authenticate(user=self.customer_user)
+        resp = self.client.get(self.URL)
+        self.assertEqual(resp.status_code, status.HTTP_403_FORBIDDEN)
+
+    def test_it_refuses_staff_without_view_product(self):
+        other = get_user_model().objects.create_user(
+            email='nopermission@example.com', username='nopermission',
+            password='secret123', is_staff=True,
+        )
+        self.client.force_authenticate(user=other)
+        resp = self.client.get(self.URL)
+        self.assertEqual(resp.status_code, status.HTTP_403_FORBIDDEN)
+
+    def test_it_serves_staff_holding_view_product(self):
+        self._movement(1)
+        self.client.force_authenticate(user=self.staff)
+        resp = self.client.get(self.URL)
+        self.assertEqual(resp.status_code, status.HTTP_200_OK)
+        self.assertEqual(len(resp.data['data']['products']), 1)
+
     def test_stock_ignores_inactive_movements(self):
         self._movement(1)
         self._movement(1000, is_active=False)
