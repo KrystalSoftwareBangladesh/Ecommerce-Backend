@@ -9,6 +9,12 @@ from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 
 import requests
+from http.client import RemoteDisconnected
+from urllib3.exceptions import (
+    MaxRetryError,
+    NewConnectionError,
+    ProtocolError,
+)
 
 from rest_framework import status
 from rest_framework.test import APIClient
@@ -28,6 +34,18 @@ from sms_api.tasks import send_sms_task
 
 DELAY = "sms_api.tasks.send_sms_task.delay"
 POST = "sms_api.providers.songbird.requests.post"
+
+
+def _connect_refused():
+    """What `requests` raises when the connection is refused (not sent)."""
+    return requests.ConnectionError(MaxRetryError(
+        None, "/sendtext", NewConnectionError(None, "Connection refused")))
+
+
+def _connection_dropped():
+    """What `requests` raises when the peer hangs up mid-request."""
+    return requests.ConnectionError(
+        ProtocolError("Connection aborted.", RemoteDisconnected()))
 
 SONGBIRD = dict(
     SONGBIRD_SMS_BASE_URL="http://gateway.test:8746/",
@@ -149,11 +167,24 @@ class SongbirdProviderTest(TestCase):
             result = self.provider.send(to="01521000000", message="hi")
         self.assertTrue(result.retryable)
 
-    def test_connection_error_is_retryable(self):
-        with mock.patch(POST, side_effect=requests.ConnectionError()):
+    def test_refused_connection_is_retryable(self):
+        with mock.patch(POST, side_effect=_connect_refused()):
             with self.assertRaises(SmsDeliveryError) as ctx:
                 self.provider.send(to="01521000000", message="hi")
         self.assertTrue(ctx.exception.retryable)
+
+    def test_connect_timeout_is_retryable(self):
+        with mock.patch(POST, side_effect=requests.ConnectTimeout()):
+            with self.assertRaises(SmsDeliveryError) as ctx:
+                self.provider.send(to="01521000000", message="hi")
+        self.assertTrue(ctx.exception.retryable)
+
+    def test_connection_dropped_after_sending_is_never_retried(self):
+        for error in (_connection_dropped(), requests.ConnectionError()):
+            with mock.patch(POST, side_effect=error):
+                with self.assertRaises(SmsDeliveryError) as ctx:
+                    self.provider.send(to="01521000000", message="hi")
+            self.assertFalse(ctx.exception.retryable)
 
     def test_read_timeout_is_never_retried(self):
         with mock.patch(POST, side_effect=requests.ReadTimeout()):
@@ -250,7 +281,7 @@ class SendTaskTest(TestCase):
     @override_settings(**SONGBIRD)
     def test_retryable_error_goes_back_to_pending_for_a_retry(self):
         log = _log(provider="songbird")
-        with mock.patch(POST, side_effect=requests.ConnectionError()), \
+        with mock.patch(POST, side_effect=_connect_refused()), \
                 mock.patch.object(
                     send_sms_task, "retry", side_effect=RuntimeError("retry")
                 ) as retry:
@@ -433,7 +464,7 @@ class SmsLogAPITest(TestCase):
         self._grant("check_sms_delivery")
         log = _log(status=SmsStatus.SENT, provider="songbird",
                    provider_message_id="1373129")
-        with mock.patch(POST, side_effect=requests.ConnectionError()):
+        with mock.patch(POST, side_effect=_connect_refused()):
             response = self.client.post(
                 f"{self.url}{log.id}/check-status/")
         self.assertEqual(response.status_code, status.HTTP_502_BAD_GATEWAY)

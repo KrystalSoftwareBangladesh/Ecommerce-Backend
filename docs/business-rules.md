@@ -2022,10 +2022,12 @@ and a staff test send; login codes and order messages will use the same
   polled automatically yet, because the provider has not documented their
   format.
 - Retries (3, a minute apart) happen only when a resend cannot deliver
-  the message twice: the request never reached the gateway, an HTTP 5xx,
+  the message twice: the request provably never reached the gateway (a
+  connect timeout or a refused/unresolvable connection), an HTTP 5xx,
   or the Songbird statuses `101` (internal error) and `137` (TPS limit). A
-  read timeout is **never** retried, because the gateway may already have
-  accepted the message. Every other refusal fails the log with the
+  read timeout, or a connection that dropped or was reset after connecting,
+  is **never** retried, because the gateway may already have accepted the
+  message (issue #864). Every other refusal fails the log with the
   gateway's status, text and, when Songbird gives one, its
   `StatusDescription` reason, e.g.
   `Gateway refused the message: -59 REJECTD (IP Not Allowed)` (issue #661).
