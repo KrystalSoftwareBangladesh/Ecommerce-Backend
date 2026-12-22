@@ -350,6 +350,75 @@ class UserPhoneTestCase(TestCase):
         self.assertIsNone(serializer.validated_data['phone'])
 
 
+class UserPhoneModelValidationTestCase(TestCase):
+    """User.phone is format-checked outside the serializers (issue #865)."""
+
+    def _user(self, phone):
+        return User(username='model-phone', email='model-phone@example.com',
+                    password='x', phone=phone)
+
+    def test_full_clean_refuses_a_value_outside_the_stored_form(self):
+        from django.core.exceptions import ValidationError
+        for bad in ('call me', '01711000000', '+88017110000'):
+            with self.assertRaises(ValidationError) as ctx:
+                self._user(bad).full_clean()
+            self.assertIn('phone', ctx.exception.message_dict)
+
+    def test_full_clean_accepts_the_stored_form_and_a_blank(self):
+        for good in ('+8801711000000', '', None):
+            self._user(good).full_clean()
+
+    @override_settings(USER_PHONE_PATTERN=r'^\+1\d{10}$')
+    def test_the_deployment_pattern_is_used(self):
+        from django.core.exceptions import ValidationError
+        self._user('+12025550123').full_clean()
+        with self.assertRaises(ValidationError):
+            self._user('+8801711000000').full_clean()
+
+    def test_the_staff_serializers_still_accept_separators(self):
+        from user_api.serializers.user import (
+            UserCreateSerializer,
+            UserProfileSerializer,
+            UserUpdateSerializer,
+        )
+        user = User.objects.create_user(
+            email='sep@example.com', username='sep', password='x')
+        serializer = UserProfileSerializer(
+            user, data={'phone': '+88 01711-000001'}, partial=True)
+        self.assertTrue(serializer.is_valid(), serializer.errors)
+        self.assertEqual(
+            serializer.validated_data['phone'], '+8801711000001')
+        for cls in (UserUpdateSerializer,):
+            other = cls(user, data={'phone': '+88 01711-000002'},
+                        partial=True)
+            self.assertTrue(other.is_valid(), other.errors)
+        create = UserCreateSerializer(data={
+            'email': 'new-sep@example.com', 'username': 'new-sep',
+            'phone': '+88 01711-000003', 'password': 'SecurePassword123!',
+            'confirm_password': 'SecurePassword123!'})
+        self.assertTrue(create.is_valid(), create.errors)
+        bad = UserProfileSerializer(
+            user, data={'phone': 'call me'}, partial=True)
+        self.assertFalse(bad.is_valid())
+
+    def test_the_admin_form_enforces_it(self):
+        from django.contrib import admin
+        from django.test import RequestFactory
+        model_admin = admin.site._registry[User]
+        request = RequestFactory().get('/')
+        request.user = User.objects.create_superuser(
+            email='root@example.com', password='x', username='root')
+        form_class = model_admin.get_form(request)
+        data = {'username': 'admin-phone', 'email': 'a-p@example.com',
+                'phone': 'call me', 'role': 'CUSTOMER', 'password': 'x',
+                'date_joined': '2026-12-01 10:00:00'}
+        form = form_class(data)
+        self.assertFalse(form.is_valid())
+        self.assertIn('phone', form.errors)
+        data['phone'] = '+8801711000001'
+        self.assertNotIn('phone', form_class(data).errors)
+
+
 class RoleDeleteAPITestCase(TestCase):
     """Test cases for DELETE /api/v1/roles/{id}/."""
 
