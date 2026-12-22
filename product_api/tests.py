@@ -6,10 +6,13 @@ from unittest.mock import patch
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Permission
 from django.core.management import call_command
+from django.db import connection
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import TestCase
+from django.test.utils import CaptureQueriesContext
 from PIL import Image as PilImage
 from rest_framework import status
+from rest_framework.exceptions import NotFound
 from rest_framework.test import APIClient
 
 from category_api.models import Category
@@ -23,6 +26,7 @@ from product_api.models import (
     ProductVariant,
 )
 from product_api.services import (
+    get_product_categories,
     get_product_image_optimize_run,
     get_product_image_recalc_run,
     record_product_image_recalc_batch,
@@ -1829,6 +1833,55 @@ def _grant_perms(user, *codenames):
             )
         )
     return get_user_model().objects.get(pk=user.pk)
+
+
+class GetProductCategoriesServiceTests(TestCase):
+    def setUp(self):
+        self.gadget = Category.objects.create(name='Gadget', slug='gadget')
+        self.product = Product.objects.create(
+            name='Reader', slug='reader', current_selling_price=10,
+        )
+        self.product.categories.add(self.gadget)
+        self.bare = Product.objects.create(
+            name='Bare', slug='bare', current_selling_price=10,
+        )
+
+    def test_looks_up_by_ids_in_request_order(self):
+        result = get_product_categories(
+            product_ids=[self.bare.pk, self.product.pk],
+        )
+
+        self.assertEqual(
+            [entry['product_id'] for entry in result],
+            [self.bare.pk, self.product.pk],
+        )
+        self.assertEqual(list(result[0]['categories']), [])
+        self.assertEqual(list(result[1]['categories']), [self.gadget])
+
+    def test_looks_up_by_slugs(self):
+        result = get_product_categories(slugs=['reader'])
+
+        self.assertEqual(result[0]['product_slug'], 'reader')
+        self.assertEqual(result[0]['product_id'], self.product.pk)
+
+    def test_an_unknown_product_raises_not_found(self):
+        with self.assertRaises(NotFound):
+            get_product_categories(product_ids=[self.product.pk, 999999])
+
+    def test_an_inactive_product_raises_not_found(self):
+        Product.objects.filter(pk=self.bare.pk).update(is_active=False)
+
+        with self.assertRaises(NotFound):
+            get_product_categories(slugs=['bare'])
+
+    def test_categories_are_prefetched(self):
+        with CaptureQueriesContext(connection) as queries:
+            result = get_product_categories(
+                product_ids=[self.bare.pk, self.product.pk],
+            )
+            [list(entry['categories']) for entry in result]
+
+        self.assertEqual(len(queries), 2)
 
 
 class AttributeValueServiceTests(TestCase):
