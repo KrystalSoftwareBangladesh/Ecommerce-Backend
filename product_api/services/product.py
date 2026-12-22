@@ -3,7 +3,9 @@ from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.db.models import (
     F, Sum, Count, Prefetch, Avg, Q, Exists, OuterRef, Value, BooleanField,
+    IntegerField,
 )
+from django.db.models.functions import Coalesce
 from django.utils import timezone
 from datetime import timedelta
 
@@ -419,4 +421,101 @@ def get_top_selling_products(days, request=None):
             'end_date': end_date,
         },
         'products': products,
+    }
+
+
+def get_restock_insight(days, cover_days=7):
+    """
+    Products at risk of stocking out: high recent sales velocity against
+    low current stock-on-hand. A plain rule-based threshold (sold units
+    per day vs. stock on hand) -- not a prediction or ML recommendation.
+
+    A product is "at risk" when its estimated days of stock remaining,
+    at its own recent sales rate, is below ``cover_days``. Products with
+    no sales in the window are not flagged (no velocity to project from).
+    """
+
+    end_date = timezone.now().date()
+    start_date = end_date - timedelta(days=days - 1)
+
+    sold_rows = (
+        SaleItem.objects.filter(
+            sale__is_active=True,
+            sale__sale_date__gte=start_date,
+            sale__sale_date__lte=end_date,
+            product_variant__product__is_active=True,
+        )
+        .exclude(
+            sale__status__in=[
+                SaleStatus.CANCELLED,
+                SaleStatus.RETURNED,
+            ],
+        )
+        .order_by()
+        .values(
+            'product_variant__product_id',
+            'product_variant__product__name',
+            'product_variant__product__slug',
+        )
+        .annotate(sold_units=Sum('quantity'))
+    )
+
+    sold_rows = list(sold_rows)
+    product_ids = [
+        row['product_variant__product_id']
+        for row in sold_rows
+    ]
+
+    stock_rows = (
+        ProductVariant.objects.filter(
+            product_id__in=product_ids,
+            is_active=True,
+        )
+        .order_by()
+        .values('product_id')
+        .annotate(
+            current_stock=Coalesce(
+                Sum('movements__quantity'),
+                Value(0),
+                output_field=IntegerField(),
+            )
+        )
+    )
+    stock_map = {
+        row['product_id']: row['current_stock']
+        for row in stock_rows
+    }
+
+    at_risk = []
+    for row in sold_rows:
+        sold_units = row['sold_units'] or 0
+        if sold_units <= 0:
+            continue
+
+        product_id = row['product_variant__product_id']
+        current_stock = stock_map.get(product_id, 0)
+        daily_velocity = sold_units / days
+        days_of_cover = current_stock / daily_velocity
+
+        if days_of_cover >= cover_days:
+            continue
+
+        at_risk.append({
+            'product_name': row['product_variant__product__name'],
+            'slug': row['product_variant__product__slug'],
+            'sold_units': sold_units,
+            'current_stock': current_stock,
+            'days_of_cover': round(days_of_cover, 1),
+        })
+
+    at_risk.sort(key=lambda item: item['days_of_cover'])
+
+    return {
+        'period': {
+            'days': days,
+            'start_date': start_date,
+            'end_date': end_date,
+        },
+        'cover_days': cover_days,
+        'products': at_risk[:10],
     }

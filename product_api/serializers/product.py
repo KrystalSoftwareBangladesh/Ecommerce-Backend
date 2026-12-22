@@ -414,6 +414,46 @@ class TopSellingProductsReportSerializer(serializers.Serializer):
     data = TopSellingProductsDataSerializer()
 
 
+class RestockInsightQuerySerializer(serializers.Serializer):
+    days = serializers.IntegerField(
+        required=False,
+        default=90,
+        min_value=1,
+        max_value=365,
+    )
+    cover_days = serializers.IntegerField(
+        required=False,
+        default=7,
+        min_value=1,
+        max_value=90,
+    )
+
+
+class RestockInsightProductSerializer(serializers.Serializer):
+    product_name = serializers.CharField()
+    slug = serializers.SlugField()
+    sold_units = serializers.IntegerField()
+    current_stock = serializers.IntegerField()
+    days_of_cover = serializers.FloatField()
+
+
+class RestockInsightPeriodSerializer(serializers.Serializer):
+    days = serializers.IntegerField()
+    start_date = serializers.DateField()
+    end_date = serializers.DateField()
+
+
+class RestockInsightDataSerializer(serializers.Serializer):
+    period = RestockInsightPeriodSerializer()
+    cover_days = serializers.IntegerField()
+    products = RestockInsightProductSerializer(many=True)
+
+
+class RestockInsightReportSerializer(serializers.Serializer):
+    success = serializers.BooleanField()
+    data = RestockInsightDataSerializer()
+
+
 class ProductCategoriesQuerySerializer(serializers.Serializer):
     product_ids = serializers.ListField(
         child=serializers.IntegerField(min_value=1),
