@@ -1,6 +1,5 @@
 import os
 import tempfile
-from datetime import date
 from decimal import Decimal
 from io import BytesIO, StringIO
 from unittest.mock import patch

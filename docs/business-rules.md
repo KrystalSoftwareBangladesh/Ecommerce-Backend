@@ -399,6 +399,10 @@ Inventory should only change through:
 
 Never silently modify stock.
 
+Stock on hand counts only active movements (`is_active=True`), the same rule
+the reservation logic uses; the restock insight report (issue #874) follows it,
+so a deactivated movement never changes the stock it shows.
+
 ### Manual out-of-stock override
 
 `Product.is_out_of_stock` (issue #801) is a manual staff override,
