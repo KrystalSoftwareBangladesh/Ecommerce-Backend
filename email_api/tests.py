@@ -109,6 +109,26 @@ class SendTaskTest(EmailTestBase):
         self.assertIn("TemplateSyntaxError", email_log.error_message)
 
 
+class EmailFooterTest(EmailTestBase):
+    def _html(self):
+        from django.core import mail
+
+        email_log = self._log()
+        context = {"customer_name": "Karim", "invoice_number": "INV-1"}
+        EmailService.send(email_log, context)
+        return mail.outbox[-1].alternatives[0][0]
+
+    def test_footer_defaults_to_current_company_name(self):
+        self.assertIn("Best Technology BD. All rights reserved.", self._html())
+
+    def test_footer_uses_the_company_name_setting(self):
+        with self.settings(EMAIL_FOOTER_COMPANY_NAME="Zayrah Life"):
+            html = self._html()
+
+        self.assertIn("Zayrah Life. All rights reserved.", html)
+        self.assertNotIn("Best Technology BD", html)
+
+
 class RecoverStaleEmailLogsTest(EmailTestBase):
     stale = timedelta(hours=1)
 
