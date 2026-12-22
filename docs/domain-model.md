@@ -34,6 +34,7 @@ repository. Business rules that govern these entities are in
 | `cms_api` | Wagtail CMS: pages and global sections with draft/publish lifecycle, revisions and rollback (issue #463) | `CmsPage`, `CmsPageSection`, `CmsSection` |
 | `system_builder_api` | PC/CC system builder configuration: named builders, their ordered steps, and each step's mapping onto existing `category_api` categories (issue #604) | `Builder`, `BuilderStepGroup`, `BuilderStep`, `BuilderStepCategory` |
 | `price_watch_api` | Competitor price tracking: competitor product pages linked to our products, background price fetching with rate limits and a per-domain circuit breaker, and the immutable fetch history (issue #808) | `Competitor`, `CompetitorProductLink`, `CompetitorPriceSnapshot` |
+| `analytics_api` | Admin Analytics page support: anonymous visitor presence (for a live-visitor count) and a Google Analytics 4 traffic/conversion/geography report read live from GA4, not stored (issue #832) | `VisitorHeartbeat` |
 
 There is **no `Order` model** — a completed customer purchase is a `Sale`.
 There is **no standalone SEO model**: blog SEO fields live on `BlogPost`

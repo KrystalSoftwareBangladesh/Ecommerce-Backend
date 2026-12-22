@@ -113,6 +113,7 @@ LOCAL_APPS = [
     'product_question_api',
     'sms_api',
     'price_watch_api',
+    'analytics_api',
 ]
 INSTALLED_APPS = BUILD_IN_APPS + THIRD_PARTY_APPS + LOCAL_APPS
 
@@ -595,6 +596,13 @@ SONGBIRD_SMS_API_KEY = getattr(env, "SONGBIRD_SMS_API_KEY_SETTINGS", "")
 SONGBIRD_SMS_SECRET_KEY = getattr(
     env, "SONGBIRD_SMS_SECRET_KEY_SETTINGS", ""
 )
+
+# Google Analytics 4 Data API (analytics_api traffic report). Optional:
+# the report returns `configured: false` until both are set for a
+# deployment. GA4_CREDENTIALS_PATH must point to a service-account JSON
+# key file stored outside the repo, never committed.
+GA4_PROPERTY_ID = getattr(env, "GA4_PROPERTY_ID_SETTINGS", "")
+GA4_CREDENTIALS_PATH = getattr(env, "GA4_CREDENTIALS_PATH_SETTINGS", "")
 SONGBIRD_SMS_CALLER_ID = getattr(
     env, "SONGBIRD_SMS_CALLER_ID_SETTINGS", ""
 )
