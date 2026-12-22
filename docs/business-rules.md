@@ -2399,6 +2399,10 @@ Customer profile (`customer_api.CustomerProfile`):
 - `convert_customer_to_staff` - required by `POST /api/v1/customers/{id}/convert-to-staff/`
 - `change_customer_phone` - required (with `view_customerprofile`) by `PATCH /api/v1/customers/{id}/phone/`
 
+Product (`product_api.Product`):
+
+- `view_product` - required by `GET /api/v1/products/reports/restock-insight/` (issue #873). The report shows stock on hand and units sold, and used to need only a signed-in user, so a self-registered customer could read it.
+
 Category (`category_api.Category`):
 
 - `mark_category_as_menu` - required by `POST /api/v1/categories/{id}/mark-as-menu/`
