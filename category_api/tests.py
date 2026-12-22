@@ -7,7 +7,7 @@ from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 from rest_framework.test import APITestCase
 
-from blog_api.models import BlogPost
+from blog_api.models import BlogPost, BlogPostStatus
 from category_api.models import Category
 from product_api.models import Product
 from supplier_api.models import Supplier
@@ -1456,6 +1456,8 @@ class CategoryListFilterTests(APITestCase):
             title='Filter Post',
             slug='filter-post',
             content='body',
+            status=BlogPostStatus.PUBLISHED,
+            published_at=timezone.now(),
             author=self.user,
         )
         post.categories.add(self.linked)
@@ -1506,6 +1508,43 @@ class CategoryListFilterTests(APITestCase):
             '/api/v1/categories/', {'no_blog_post': 'false'}
         )
         self.assertEqual(self._names(response), ['Linked'])
+
+    def _draft_only_category(self):
+        draft_only = Category.objects.create(name='Draft', slug='draft')
+        draft = BlogPost.objects.create(
+            title='Draft Post',
+            slug='draft-post',
+            content='body',
+            author=self.user,
+        )
+        draft.categories.add(draft_only)
+
+    def test_no_blog_post_filter_ignores_draft_posts_for_the_public(self):
+        self._draft_only_category()
+
+        response = self.client.get(
+            '/api/v1/categories/', {'no_blog_post': 'false'}
+        )
+        self.assertEqual(self._names(response), ['Linked'])
+
+        response = self.client.get(
+            '/api/v1/categories/', {'no_blog_post': 'true'}
+        )
+        self.assertIn('Draft', self._names(response))
+
+    def test_no_blog_post_filter_counts_drafts_for_post_viewers(self):
+        self._draft_only_category()
+        self.user.user_permissions.add(
+            Permission.objects.get(codename='view_blogpost')
+        )
+        self.client.force_authenticate(
+            user=User.objects.get(pk=self.user.pk)
+        )
+
+        response = self.client.get(
+            '/api/v1/categories/', {'no_blog_post': 'false'}
+        )
+        self.assertEqual(self._names(response), ['Draft', 'Linked'])
 
     def test_no_supplier_filter(self):
         response = self.client.get(
