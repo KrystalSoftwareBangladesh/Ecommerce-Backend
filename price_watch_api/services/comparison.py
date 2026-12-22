@@ -67,7 +67,9 @@ def _link_row(link, product):
         'status': latest.status if latest else None,
         'price': latest.price if latest else None,
         'regular_price': latest.regular_price if latest else None,
-        'currency': latest.currency if latest else 'BDT',
+        'currency': (
+            latest.currency if latest else settings.STORE_CURRENCY
+        ),
         'http_status': latest.http_status if latest else None,
         'fetched_at': fetched_at,
         'is_stale': is_stale,

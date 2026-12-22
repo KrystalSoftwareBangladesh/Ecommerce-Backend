@@ -33,6 +33,11 @@ from . import env
 
 PROJECT_NAME = getattr(env, "PROJECT_NAME_SETTINGS", "E-commerce")
 
+# ISO currency code the store sells in. Printed in order emails and
+# used as the fallback currency of competitor price comparisons.
+# Configured per deployment in env.py via STORE_CURRENCY_SETTINGS.
+STORE_CURRENCY = getattr(env, "STORE_CURRENCY_SETTINGS", "BDT")
+
 # Prefix for generated sale invoice numbers
 # (e.g. SALE-20261129-000001). Configured per deployment in
 # env.py via INVOICE_NUMBER_PREFIX_SETTINGS.
