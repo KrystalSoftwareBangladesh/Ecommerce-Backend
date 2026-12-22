@@ -7,6 +7,7 @@ from django.db.models import (
 )
 from django.db.models.functions import Coalesce
 from django.utils import timezone
+from rest_framework.exceptions import NotFound
 from datetime import timedelta
 
 from EcommerceBackend.core.choices import ModerationStatus, CartStatus
@@ -245,6 +246,44 @@ def reorder_product_images(
             )
 
         return images
+
+
+def get_product_categories(*, product_ids=None, slugs=None):
+    """
+    Categories assigned to each requested active product.
+
+    Look products up by ``product_ids`` or by ``slugs`` (the caller
+    gives exactly one). The result keeps request order, one entry per
+    key: ``{product_id, product_slug, categories}`` with ``categories``
+    a queryset-backed iterable that is empty for an uncategorised
+    product. Raises ``NotFound`` if any requested product is unknown or
+    inactive.
+    """
+    if product_ids is not None:
+        keys = product_ids
+        lookup = {'pk__in': keys}
+        key_attr = 'pk'
+    else:
+        keys = slugs
+        lookup = {'slug__in': keys}
+        key_attr = 'slug'
+
+    products = Product.objects.filter(
+        is_active=True, **lookup
+    ).prefetch_related('categories')
+
+    found = {getattr(product, key_attr): product for product in products}
+    if len(found) != len(keys):
+        raise NotFound('Product not found.')
+
+    return [
+        {
+            'product_id': found[key].pk,
+            'product_slug': found[key].slug,
+            'categories': found[key].categories.all(),
+        }
+        for key in keys
+    ]
 
 
 def increment_product_view_count(*, product: Product) -> None:
