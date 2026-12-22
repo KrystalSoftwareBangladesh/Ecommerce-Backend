@@ -1,8 +1,11 @@
 # analytics_api/tests.py
 from datetime import timedelta
-from unittest.mock import patch
+import sys
+from types import ModuleType
+from unittest.mock import MagicMock, patch
 
 from django.contrib.auth import get_user_model
+from django.contrib.auth.models import Permission
 from django.test import TestCase, override_settings
 from django.utils import timezone
 from rest_framework import status
@@ -10,6 +13,7 @@ from rest_framework.test import APIClient
 
 from analytics_api.models import VisitorHeartbeat
 from analytics_api.services import get_live_visitor_count, record_heartbeat
+from analytics_api.services.ga4 import _fetch_report
 
 User = get_user_model()
 
@@ -45,10 +49,39 @@ class AnalyticsApiTests(TestCase):
     def setUp(self):
         self.user = User.objects.create_user(
             email='staff@example.com',
+            username='staff',
             password='pass1234',
             is_staff=True,
         )
+        self.user.user_permissions.add(
+            Permission.objects.get(codename='view_analytics_report')
+        )
+        self.customer = User.objects.create_user(
+            email='customer@example.com',
+            username='customer',
+            password='pass1234',
+        )
         self.client = APIClient()
+
+    def test_reports_refuse_a_customer_account(self):
+        self.client.force_authenticate(user=self.customer)
+        for url in (
+            '/api/v1/analytics/live-visitors/',
+            '/api/v1/analytics/traffic/',
+        ):
+            resp = self.client.get(url)
+            self.assertEqual(resp.status_code, status.HTTP_403_FORBIDDEN)
+
+    def test_reports_refuse_staff_without_the_permission(self):
+        other = User.objects.create_user(
+            email='nopermission@example.com',
+            username='nopermission',
+            password='pass1234',
+            is_staff=True,
+        )
+        self.client.force_authenticate(user=other)
+        resp = self.client.get('/api/v1/analytics/live-visitors/')
+        self.assertEqual(resp.status_code, status.HTTP_403_FORBIDDEN)
 
     def test_heartbeat_is_public_and_upserts(self):
         resp = self.client.post(
@@ -116,3 +149,51 @@ class AnalyticsApiTests(TestCase):
         self.assertTrue(resp.data['data']['configured'])
         self.assertEqual(resp.data['data']['total_sessions'], 42)
         mock_fetch.assert_called_once()
+
+
+@override_settings(
+    GA4_PROPERTY_ID='123456789',
+    GA4_CREDENTIALS_PATH='/etc/ga4/configured-key.json',
+)
+class Ga4CredentialsTests(TestCase):
+    """The configured key path wins over GOOGLE_APPLICATION_CREDENTIALS."""
+
+    def test_client_gets_credentials_from_the_configured_path(self):
+        client_class = MagicMock()
+        client_class.return_value.run_report.return_value.rows = []
+        from_file = MagicMock(return_value='configured-credentials')
+
+        data_v1beta = ModuleType('google.analytics.data_v1beta')
+        data_v1beta.BetaAnalyticsDataClient = client_class
+        types_module = ModuleType('google.analytics.data_v1beta.types')
+        for name in ('DateRange', 'Dimension', 'Metric', 'RunReportRequest'):
+            setattr(types_module, name, MagicMock())
+        data_v1beta.types = types_module
+        oauth2 = ModuleType('google.oauth2')
+        service_account = ModuleType('google.oauth2.service_account')
+        service_account.Credentials = MagicMock(
+            from_service_account_file=from_file
+        )
+        oauth2.service_account = service_account
+
+        fake_modules = {
+            'google': ModuleType('google'),
+            'google.analytics': ModuleType('google.analytics'),
+            'google.analytics.data_v1beta': data_v1beta,
+            'google.analytics.data_v1beta.types': types_module,
+            'google.oauth2': oauth2,
+            'google.oauth2.service_account': service_account,
+        }
+        today = timezone.now().date()
+        with patch.dict(sys.modules, fake_modules), patch.dict(
+            'os.environ',
+            {'GOOGLE_APPLICATION_CREDENTIALS': '/other/exported-key.json'},
+        ):
+            _fetch_report(30, today, today)
+
+        self.assertEqual(
+            from_file.call_args.args[0], '/etc/ga4/configured-key.json'
+        )
+        client_class.assert_called_once_with(
+            credentials='configured-credentials'
+        )

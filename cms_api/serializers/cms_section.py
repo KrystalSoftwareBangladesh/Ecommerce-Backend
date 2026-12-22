@@ -125,7 +125,8 @@ def _expand_page_links(html):
     project and would embed draft (unpublished) slugs. The public API's
     own ``path`` — ``published_url_path``, built from live-revision
     slugs — is the canonical published URL. A link whose page no longer
-    exists becomes a bare ``<a>`` (Wagtail's own fallback).
+    exists, is not live, or is archived becomes a bare ``<a>`` (Wagtail's
+    own fallback), so no unpublished path is ever exposed.
     """
     found = [
         (match, extract_attrs(match.group(1)))
@@ -138,9 +139,11 @@ def _expand_page_links(html):
     ]
     pages = {
         str(page.pk): page
-        for page in Page.objects.filter(pk__in=ids).select_related(
-            "live_revision",
-        )
+        for page in Page.objects.filter(
+            pk__in=ids, live=True,
+        ).exclude(
+            cmspage__archived_at__isnull=False,
+        ).select_related("live_revision")
     }
 
     def replace(match):

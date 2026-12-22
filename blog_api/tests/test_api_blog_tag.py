@@ -4,7 +4,7 @@ from django.test.utils import CaptureQueriesContext
 
 from rest_framework.test import APITestCase
 
-from blog_api.models import BlogTag
+from blog_api.models import BlogPost, BlogTag
 from blog_api.tests import factories
 
 
@@ -275,7 +275,7 @@ class BlogTagFilterTests(BlogTagApiTestCase):
     def test_no_blog_post_true_returns_only_unused_tags(self):
         factories.tag('Unused')
         used = factories.tag('Used')
-        factories.post(tags=[used])
+        factories.post(tags=[used], published=True)
 
         response = self.client.get(
             TAGS_URL,
@@ -291,7 +291,7 @@ class BlogTagFilterTests(BlogTagApiTestCase):
     def test_no_blog_post_false_returns_only_used_tags(self):
         factories.tag('Unused')
         used = factories.tag('Used')
-        factories.post(tags=[used])
+        factories.post(tags=[used], published=True)
 
         response = self.client.get(
             TAGS_URL,
@@ -304,20 +304,50 @@ class BlogTagFilterTests(BlogTagApiTestCase):
             ['Used'],
         )
 
-    def test_a_draft_post_still_counts_as_a_blog_post(self):
+    def test_a_draft_post_does_not_count_for_the_public(self):
         tag = factories.tag('Routine')
         factories.post(tags=[tag])
 
-        response = self.client.get(
-            TAGS_URL,
-            {'no_blog_post': 'true'},
+        unused = self.client.get(TAGS_URL, {'no_blog_post': 'true'})
+        used = self.client.get(TAGS_URL, {'no_blog_post': 'false'})
+
+        self.assertEqual(
+            [item['name'] for item in unused.data['results']],
+            ['Routine'],
         )
+        self.assertEqual(used.data['count'], 0)
+
+    def test_a_draft_post_does_not_count_for_a_caller_without_view(self):
+        tag = factories.tag('Routine')
+        factories.post(tags=[tag])
+        self.authenticate(self.outsider)
+
+        response = self.client.get(TAGS_URL, {'no_blog_post': 'false'})
 
         self.assertEqual(response.data['count'], 0)
 
+    def test_a_draft_post_counts_for_a_caller_who_can_view_posts(self):
+        tag = factories.tag('Routine')
+        factories.post(tags=[tag])
+        editor = factories.grant(
+            factories.user('tag-editor'),
+            BlogPost,
+            'view_blogpost',
+        )
+        self.authenticate(editor)
+
+        unused = self.client.get(TAGS_URL, {'no_blog_post': 'true'})
+        used = self.client.get(TAGS_URL, {'no_blog_post': 'false'})
+
+        self.assertEqual(unused.data['count'], 0)
+        self.assertEqual(
+            [item['name'] for item in used.data['results']],
+            ['Routine'],
+        )
+
     def test_an_inactive_post_does_not_count(self):
         tag = factories.tag('Routine')
-        post = factories.post(tags=[tag])
+        post = factories.post(tags=[tag], published=True)
         post.is_active = False
         post.save()
 
@@ -333,7 +363,7 @@ class BlogTagFilterTests(BlogTagApiTestCase):
 
     def test_a_soft_deleted_post_does_not_count(self):
         tag = factories.tag('Routine')
-        post = factories.post(tags=[tag])
+        post = factories.post(tags=[tag], published=True)
         post.soft_delete()
 
         response = self.client.get(
