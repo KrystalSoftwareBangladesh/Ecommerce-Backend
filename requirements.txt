@@ -21,3 +21,4 @@ requests
 wagtail==7.4.4
 django-modelcluster==6.5
 django-taggit==6.1.0
+google-analytics-data
