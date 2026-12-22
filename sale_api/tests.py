@@ -19,7 +19,11 @@ from customer_api.models import CustomerProfile
 from product_api.models import Brand, Product, ProductVariant
 from inventory_api.models import InventoryMovement, MovementType, ReferenceType
 from sale_api.models import PaymentMethod, PaymentStatus, Sale, SaleItem, SaleStatus
-from sale_api.services import create_sale, update_sale_status
+from sale_api.services import (
+    create_sale,
+    get_recent_orders,
+    update_sale_status,
+)
 from transaction_api.models import TransactionStatus, TransactionType
 from user_api.models import User
 
@@ -2731,6 +2735,54 @@ class RecentOrdersApiTests(APITestCase):
         response = self.client.get('/api/v1/sales/recent/')
 
         self.assertEqual(response.data['data'], [])
+
+
+    def test_service_returns_the_payload_without_the_envelope(self):
+        sale = self._create_sale(
+            date(2026, 11, 1), total_amount=Decimal('250.00')
+        )
+
+        orders = get_recent_orders()
+
+        self.assertEqual(orders, [{
+            'invoice_number': sale.invoice_number,
+            'customer_name': 'Jane Doe',
+            'items': [{
+                'id': self.product.id,
+                'slug': self.product.slug,
+                'name': self.product.name,
+            }],
+            'status': SaleStatus.PENDING,
+            'total': Decimal('250.00'),
+        }])
+
+    def test_service_honours_the_limit_and_skips_inactive_sales(self):
+        today = date(2026, 11, 1)
+        for day_offset in range(4):
+            self._create_sale(today - timedelta(days=day_offset))
+        self._create_sale(
+            today + timedelta(days=1), is_active=False
+        )
+
+        orders = get_recent_orders(limit=2)
+
+        self.assertEqual(
+            [order['invoice_number'] for order in orders],
+            [
+                f'INV-{(today - timedelta(days=offset)).isoformat()}-100.00'
+                for offset in range(2)
+            ],
+        )
+
+    def test_service_loads_orders_in_a_fixed_number_of_queries(self):
+        for day_offset in range(5):
+            self._create_sale(date(2026, 11, 1) - timedelta(days=day_offset))
+
+        with CaptureQueriesContext(connection) as queries:
+            get_recent_orders()
+
+        # sales (+ customer, user), items, variants, products
+        self.assertEqual(len(queries), 4)
 
 
 class ImportOrdersCommandTests(TestCase):
