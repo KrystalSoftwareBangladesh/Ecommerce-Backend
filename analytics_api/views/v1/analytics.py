@@ -5,6 +5,9 @@ from rest_framework.decorators import action
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 
+from EcommerceBackend.core.permission import CustomPermissionAccessMixin
+from analytics_api.models import VisitorHeartbeat
+
 from analytics_api.serializers import (
     VisitorHeartbeatSerializer,
     LiveVisitorsSerializer,
@@ -18,10 +21,17 @@ from analytics_api.services import (
 )
 
 
-class AnalyticsViewSet(viewsets.GenericViewSet):
+class AnalyticsViewSet(CustomPermissionAccessMixin, viewsets.GenericViewSet):
     """Reporting-only endpoints with no single CRUD resource behind them."""
 
     permission_classes = [IsAuthenticated]
+    queryset = VisitorHeartbeat.objects.all()
+    # Both reports are back-office data: a signed-in customer must not
+    # read them (issue #872). The heartbeat stays public.
+    custom_permissions = {
+        'live_visitors': 'view_analytics_report',
+        'traffic': 'view_analytics_report',
+    }
 
     @extend_schema(
         tags=["Analytics"],

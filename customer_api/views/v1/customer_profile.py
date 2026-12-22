@@ -1,8 +1,3 @@
-from datetime import timedelta
-
-from django.db.models import Count
-from django.db.models.functions import TruncDate
-from django.utils import timezone
 
 from rest_framework import viewsets, filters
 from rest_framework.decorators import action
@@ -24,6 +19,7 @@ from customer_api.services import (
     get_customer_overview,
     get_customer_summary,
     get_customer_verification,
+    get_signup_report,
     list_customer_wishlist,
 )
 from customer_api.serializers import (
@@ -299,40 +295,11 @@ class CustomerViewSet(viewsets.ModelViewSet):
         query_serializer.is_valid(raise_exception=True)
         days = query_serializer.validated_data["days"]
 
-        end_date = timezone.now().date()
-        start_date = end_date - timedelta(days=days - 1)
-
-        daily_rows = (
-            CustomerProfile.objects.filter(
-                is_active=True,
-                user__date_joined__date__gte=start_date,
-                user__date_joined__date__lte=end_date,
-            )
-            .annotate(day=TruncDate("user__date_joined"))
-            .order_by()
-            .values("day")
-            .annotate(count=Count("id"))
-        )
-        daily_map = {row["day"]: row["count"] for row in daily_rows}
-        daily_trend = []
-        cursor = start_date
-        while cursor <= end_date:
-            daily_trend.append({
-                "date": cursor,
-                "count": daily_map.get(cursor, 0),
-            })
-            cursor += timedelta(days=1)
+        report = get_signup_report(days)
 
         serializer = CustomerSignupReportSerializer({
             "success": True,
-            "data": {
-                "period": {
-                    "days": days,
-                    "start_date": start_date,
-                    "end_date": end_date,
-                },
-                "daily_trend": daily_trend,
-            },
+            "data": report,
         })
         return Response(serializer.data)
 

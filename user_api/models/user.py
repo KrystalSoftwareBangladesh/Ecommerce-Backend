@@ -4,6 +4,8 @@ from django.utils.translation import gettext_lazy as _
 from django.db.models.functions import Lower
 from django.contrib.auth.models import AbstractUser, BaseUserManager  # noqa
 
+from user_api.validators import validate_user_phone
+
 
 class UserManager(BaseUserManager):
     def create_user(self, email, password=None, **extra_fields):
@@ -58,6 +60,7 @@ class User(AbstractUser):
         unique=True,
         null=True,
         blank=True,
+        validators=[validate_user_phone],
         error_messages={"unique": "A user with this phone number exists."},
     )
     username = models.CharField(

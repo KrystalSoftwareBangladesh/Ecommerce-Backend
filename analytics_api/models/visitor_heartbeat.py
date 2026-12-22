@@ -21,3 +21,6 @@ class VisitorHeartbeat(TimeStampedModel):
         ordering = ['-updated_at']
         verbose_name = 'Visitor Heartbeat'
         verbose_name_plural = 'Visitor Heartbeats'
+        permissions = [
+            ('view_analytics_report', 'Can view analytics reports'),
+        ]

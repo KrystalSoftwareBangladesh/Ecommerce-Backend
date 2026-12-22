@@ -9,6 +9,12 @@ from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 
 import requests
+from http.client import RemoteDisconnected
+from urllib3.exceptions import (
+    MaxRetryError,
+    NewConnectionError,
+    ProtocolError,
+)
 
 from rest_framework import status
 from rest_framework.test import APIClient
@@ -28,6 +34,18 @@ from sms_api.tasks import send_sms_task
 
 DELAY = "sms_api.tasks.send_sms_task.delay"
 POST = "sms_api.providers.songbird.requests.post"
+
+
+def _connect_refused():
+    """What `requests` raises when the connection is refused (not sent)."""
+    return requests.ConnectionError(MaxRetryError(
+        None, "/sendtext", NewConnectionError(None, "Connection refused")))
+
+
+def _connection_dropped():
+    """What `requests` raises when the peer hangs up mid-request."""
+    return requests.ConnectionError(
+        ProtocolError("Connection aborted.", RemoteDisconnected()))
 
 SONGBIRD = dict(
     SONGBIRD_SMS_BASE_URL="http://gateway.test:8746/",
@@ -149,11 +167,24 @@ class SongbirdProviderTest(TestCase):
             result = self.provider.send(to="01521000000", message="hi")
         self.assertTrue(result.retryable)
 
-    def test_connection_error_is_retryable(self):
-        with mock.patch(POST, side_effect=requests.ConnectionError()):
+    def test_refused_connection_is_retryable(self):
+        with mock.patch(POST, side_effect=_connect_refused()):
             with self.assertRaises(SmsDeliveryError) as ctx:
                 self.provider.send(to="01521000000", message="hi")
         self.assertTrue(ctx.exception.retryable)
+
+    def test_connect_timeout_is_retryable(self):
+        with mock.patch(POST, side_effect=requests.ConnectTimeout()):
+            with self.assertRaises(SmsDeliveryError) as ctx:
+                self.provider.send(to="01521000000", message="hi")
+        self.assertTrue(ctx.exception.retryable)
+
+    def test_connection_dropped_after_sending_is_never_retried(self):
+        for error in (_connection_dropped(), requests.ConnectionError()):
+            with mock.patch(POST, side_effect=error):
+                with self.assertRaises(SmsDeliveryError) as ctx:
+                    self.provider.send(to="01521000000", message="hi")
+            self.assertFalse(ctx.exception.retryable)
 
     def test_read_timeout_is_never_retried(self):
         with mock.patch(POST, side_effect=requests.ReadTimeout()):
@@ -250,7 +281,7 @@ class SendTaskTest(TestCase):
     @override_settings(**SONGBIRD)
     def test_retryable_error_goes_back_to_pending_for_a_retry(self):
         log = _log(provider="songbird")
-        with mock.patch(POST, side_effect=requests.ConnectionError()), \
+        with mock.patch(POST, side_effect=_connect_refused()), \
                 mock.patch.object(
                     send_sms_task, "retry", side_effect=RuntimeError("retry")
                 ) as retry:
@@ -433,7 +464,7 @@ class SmsLogAPITest(TestCase):
         self._grant("check_sms_delivery")
         log = _log(status=SmsStatus.SENT, provider="songbird",
                    provider_message_id="1373129")
-        with mock.patch(POST, side_effect=requests.ConnectionError()):
+        with mock.patch(POST, side_effect=_connect_refused()):
             response = self.client.post(
                 f"{self.url}{log.id}/check-status/")
         self.assertEqual(response.status_code, status.HTTP_502_BAD_GATEWAY)
@@ -1032,6 +1063,16 @@ class WelcomeSmsTest(TestCase):
         self.assertFalse(SmsLog.objects.filter(
             sms_type=SmsType.WELCOME).exists())
 
+    def test_a_broker_error_on_dispatch_never_fails_the_signup(self):
+        with mock.patch(DELAY, side_effect=RuntimeError("broker down")):
+            with self.captureOnCommitCallbacks(execute=True):
+                resp = APIClient().post(
+                    self.URL, self._payload(), format="json")
+        self.assertEqual(resp.status_code, 201)
+        log = SmsLog.objects.get(sms_type=SmsType.WELCOME)
+        self.assertEqual(log.status, SmsStatus.PENDING)
+        self.assertIn("Dispatch failed", log.error_message)
+
     def test_an_invalid_signup_sends_nothing(self):
         resp = APIClient().post(
             self.URL, self._payload(phone="12"), format="json")
@@ -1453,6 +1494,50 @@ class SmsCampaignServiceTest(TestCase):
                 now=t0 + timedelta(seconds=500))
         self.assertEqual(result["dispatched"], 0)
         self.assertEqual(SmsLog.objects.count(), 2)
+
+    def test_a_completed_campaign_can_be_cancelled_while_messages_are_pending(
+            self):
+        from sms_api.constants import CampaignStatus, RecipientStatus
+        from sms_api.services import campaign as svc
+        for n in range(1, 3):
+            make_customer(n, f"+880171100000{n}")
+        campaign = self.campaign()
+        t0 = timezone.now()
+        svc.start_campaign(campaign.pk, self.staff, now=t0)
+        with self.captureOnCommitCallbacks(execute=True):
+            svc.run_campaign_dispatch(now=t0)
+        campaign.refresh_from_db()
+        # One batch covered everyone, so the campaign is already done
+        # although the messages have not been picked up yet.
+        self.assertEqual(campaign.status, CampaignStatus.COMPLETED)
+        self.assertEqual(
+            SmsLog.objects.filter(status=SmsStatus.PENDING).count(), 2)
+
+        svc.cancel_campaign(campaign.pk, self.staff)
+
+        campaign.refresh_from_db()
+        self.assertEqual(campaign.status, CampaignStatus.CANCELLED)
+        self.assertEqual(
+            SmsLog.objects.filter(status=SmsStatus.FAILED).count(), 2)
+        self.assertEqual(campaign.recipients.filter(
+            status=RecipientStatus.CANCELLED).count(), 2)
+
+    def test_a_completed_campaign_with_nothing_pending_cannot_be_cancelled(
+            self):
+        from rest_framework.exceptions import ValidationError
+        from sms_api.constants import CampaignStatus
+        from sms_api.services import campaign as svc
+        make_customer(1, "+8801711000001")
+        campaign = self.campaign()
+        t0 = timezone.now()
+        svc.start_campaign(campaign.pk, self.staff, now=t0)
+        with self.captureOnCommitCallbacks(execute=True):
+            svc.run_campaign_dispatch(now=t0)
+        SmsLog.objects.update(status=SmsStatus.SENT)
+        with self.assertRaises(ValidationError):
+            svc.cancel_campaign(campaign.pk, self.staff)
+        campaign.refresh_from_db()
+        self.assertEqual(campaign.status, CampaignStatus.COMPLETED)
 
     def test_start_rules(self):
         from rest_framework.exceptions import ValidationError

@@ -159,6 +159,12 @@ storefront: no attribute or value is seeded.
 - Admin endpoints (`/attributes/`, `/attribute-values/`) are guarded by
   Django model permissions (`view_`/`add_`/`change_`/`delete_attribute` and
   `..._attributevalue`).
+- **The Django admin cannot delete attributes** (issue #862): `Attribute`,
+  `AttributeValue` and `ProductAttributeValue` have no admin delete, bulk
+  delete or inline delete box, because the default delete cascades through
+  the product links and erases specifications of active products, which
+  `delete_attribute`/`delete_attribute_value` refuse to do. Deletion goes
+  through the API.
 
 #### Filtering and facets
 
@@ -228,6 +234,8 @@ products after every priced product, in both directions, ordered by id
 only (never by their price). A user who can see the price gets the plain
 price sort. One helper, `product_api.utils.price_visibility.
 can_see_upcoming_prices`, holds the rule for the serializers and the sort.
+
+The `is_zero` filter must not leak it either (issue #871): for a consumer who cannot see the price, `is_zero` only ever matches non-upcoming products (`is_zero=true` never returns an upcoming product, `is_zero=false` never excludes one), so `?is_upcoming=true&is_zero=true` reveals nothing. A user holding `change_product` keeps the true filter.
 
 Enforced at two points (mirroring
 [Manual out-of-stock override](#manual-out-of-stock-override)):
@@ -398,6 +406,10 @@ Inventory should only change through:
 - Adjustment
 
 Never silently modify stock.
+
+Stock on hand counts only active movements (`is_active=True`), the same rule
+the reservation logic uses; the restock insight report (issue #874) follows it,
+so a deactivated movement never changes the stock it shows.
 
 ### Manual out-of-stock override
 
@@ -594,6 +606,11 @@ which is done for order emails but not for emails carrying tokens. An email
 stuck in PROCESSING is marked FAILED and never resent automatically, since
 it may already have been delivered.
 
+The company name in the footer of transactional emails is the deployment
+setting `EMAIL_FOOTER_COMPANY_NAME` (`EMAIL_FOOTER_COMPANY_NAME_SETTINGS`
+in `env.py`, default `Best Technology BD` so existing deployments do not
+change); it is passed to the templates as `footer_company_name`.
+
 ### Order notifications
 
 Internal recipients (`OrderNotificationRecipient`, managed at
@@ -611,6 +628,16 @@ total, admin link) — not a copy of the order; it carries no line items,
 address or phone. Each active, non-deleted recipient gets its own email,
 idempotent per sale, event and recipient. Like customer order emails it is
 queued after commit and never affects the order.
+
+A recipient's email is stored lowercase by `save()` (API, admin, shell) and
+is unique case-insensitively among non-deleted recipients (`Lower("email")`
+constraint), so `Warehouse@example.com` and `warehouse@example.com` are one
+recipient. Collecting active recipients also drops case-variant duplicates.
+
+The currency shown in these emails and in the order confirmation email is
+the deployment setting `STORE_CURRENCY` (`STORE_CURRENCY_SETTINGS` in
+`env.py`, default `BDT`); it is also the fallback currency of competitor
+price comparisons that have no snapshot yet.
 
 ---
 
@@ -685,6 +712,11 @@ replace `CustomerProfile.phone` and later serve as a login credential.
   removed first, so `+88 01712-345678` is accepted and stored as
   `+8801712345678`. A deployment in another country sets its own pattern;
   no code changes.
+- **Model validation (issue #865).** The field carries a validator for the
+  same pattern, so `full_clean()` and the Django admin form refuse a value
+  outside the stored form (e.g. `call me`); the admin form does not strip
+  separators, it expects the stored form. `save()` itself still does not
+  validate and existing rows are not migrated.
 - **Where.** Writable through staff user create/update
   (`/api/v1/users/`), the profile serializer and signup; returned by the
   user list, detail and profile responses. Signup requires it in this form
@@ -710,10 +742,12 @@ replace `CustomerProfile.phone` and later serve as a login credential.
   means no filtering.
 - **Valid or invalid phone (issue #723).**
   `GET /api/v1/customers/?phone_valid=true|false` checks the phone the list
-  shows (`User.phone`, else `CustomerProfile.phone`) with the shared rule
+  shows (`User.phone` only, never `CustomerProfile.phone`, since issue #726)
+  with the shared rule
   (separators ignored, optional leading `+`, 7 to 15 digits): `true` keeps
   the valid ones, `false` the customers that have a phone which is not
-  valid. A customer with no phone is in neither; use `has_phone` for them.
+  valid. A customer without a `User.phone` (including one whose phone exists
+  only on `CustomerProfile.phone`) is in neither; use `has_phone` for them.
 - **Repeat and reachable customers (issue #750).**
   `GET /api/v1/customers/?repeat_customer=true|false` and
   `?reachable=true|false` back the overview cards: `true` returns the
@@ -769,7 +803,10 @@ replace `CustomerProfile.phone` and later serve as a login credential.
   older valid phone is used when the newest is unusable. It only fills an
   empty phone, never overwrites, is safe to run again, and changes neither
   the addresses nor `CustomerProfile.phone`. Rows it cannot fill are skipped
-  and listed by `--report file.csv`: no usable shipping phone (`invalid`), a
+  and listed by `--report file.csv`: no active shipping address with a phone at
+  all (`no_shipping_phone`: no address, billing or inactive only, blank
+  phone; address columns empty), a phone that cannot be converted
+  (`invalid`), a
   number another user already has (`taken_by_other_user`) and a number
   several customers would claim (`claimed_by_several_customers`). The report
   also gives `candidates`, the number of distinct usable phones across the
@@ -939,8 +976,11 @@ many customers, batch by batch (`sms_api.SmsCampaign`).
 - **Cancel:** a `DRAFT`, `SCHEDULED` or `SENDING` campaign can be cancelled.
   Recipients not yet dispatched are cancelled, and a message created but not
   yet picked up by the send task is failed. A message already handed to the
-  gateway cannot be recalled. A cancelled campaign stays as a record; there
-  is no delete and no restore.
+  gateway cannot be recalled. A `COMPLETED` campaign (every batch created)
+  can still be cancelled while some of its messages are `PENDING`: those are
+  failed, so a one-batch campaign can be stopped before the send task picks
+  the messages up; once none is `PENDING` it is refused. A cancelled
+  campaign stays as a record; there is no delete and no restore.
 - **Preview** (`GET .../preview/`, draft or scheduled): recipients, skipped
   by reason, total SMS parts, up to three rendered samples and warnings: a
   Unicode message costs more parts, and a send time outside 9:00-21:00
@@ -1988,6 +2028,11 @@ navigation/configuration layer, not a new product or order system:
   delete a category that is still mapped to an active builder step, so a
   category in active use by a builder cannot be silently pulled out from
   under it through the unrelated category API.
+- **The Django admin cannot delete these models** (issue #861): the
+  default admin delete cascades past the guards above, so `Builder`,
+  `BuilderStep`, `BuilderStepCategory` and `BuilderStepGroup` have no admin
+  delete button, bulk delete action or inline delete box. Deletion goes
+  through the API.
 - **A step's eligible-product list is never a superset of what checkout
   can actually sell.** `GET
   /api/v1/system-builder/builders/{slug}/steps/{step}/products/` reuses
@@ -2024,10 +2069,12 @@ and a staff test send; login codes and order messages will use the same
   polled automatically yet, because the provider has not documented their
   format.
 - Retries (3, a minute apart) happen only when a resend cannot deliver
-  the message twice: the request never reached the gateway, an HTTP 5xx,
+  the message twice: the request provably never reached the gateway (a
+  connect timeout or a refused/unresolvable connection), an HTTP 5xx,
   or the Songbird statuses `101` (internal error) and `137` (TPS limit). A
-  read timeout is **never** retried, because the gateway may already have
-  accepted the message. Every other refusal fails the log with the
+  read timeout, or a connection that dropped or was reset after connecting,
+  is **never** retried, because the gateway may already have accepted the
+  message (issue #864). Every other refusal fails the log with the
   gateway's status, text and, when Songbird gives one, its
   `StatusDescription` reason, e.g.
   `Gateway refused the message: -59 REJECTD (IP Not Allowed)` (issue #661).
@@ -2403,6 +2450,10 @@ Customer profile (`customer_api.CustomerProfile`):
 
 - `convert_customer_to_staff` - required by `POST /api/v1/customers/{id}/convert-to-staff/`
 - `change_customer_phone` - required (with `view_customerprofile`) by `PATCH /api/v1/customers/{id}/phone/`
+
+Analytics (`analytics_api.VisitorHeartbeat`):
+
+- `view_analytics_report` - required by `GET /api/v1/analytics/live-visitors/` and `GET /api/v1/analytics/traffic/` (issue #872). Both used to need only a signed-in user, so a self-registered customer could read them. The visitor `heartbeat` stays public.
 
 Category (`category_api.Category`):
 
