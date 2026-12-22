@@ -4,6 +4,7 @@ from datetime import timedelta
 from decimal import Decimal
 
 from django.db.models import Count
+from django.db.models.functions import TruncDate
 from django.utils import timezone
 
 from customer_api.models import CustomerProfile
@@ -87,4 +88,47 @@ def get_customer_overview(now=None):
         "valid_email_rate": _rate(valid_email, total),
         "reachable_customers": reachable,
         "reachable_rate": _rate(reachable, total),
+    }
+
+
+def get_signup_report(days, today=None):
+    """
+    New active customers per day over the last ``days`` days.
+
+    A customer registers on ``User.date_joined``. The window ends today
+    (``today`` defaults to the current date) and every day in it is
+    present, with a count of 0 where nobody signed up.
+    """
+    end_date = today or timezone.now().date()
+    start_date = end_date - timedelta(days=days - 1)
+
+    daily_rows = (
+        CustomerProfile.objects.filter(
+            is_active=True,
+            user__date_joined__date__gte=start_date,
+            user__date_joined__date__lte=end_date,
+        )
+        .annotate(day=TruncDate("user__date_joined"))
+        .order_by()
+        .values("day")
+        .annotate(count=Count("id"))
+    )
+    daily_map = {row["day"]: row["count"] for row in daily_rows}
+
+    daily_trend = []
+    cursor = start_date
+    while cursor <= end_date:
+        daily_trend.append({
+            "date": cursor,
+            "count": daily_map.get(cursor, 0),
+        })
+        cursor += timedelta(days=1)
+
+    return {
+        "period": {
+            "days": days,
+            "start_date": start_date,
+            "end_date": end_date,
+        },
+        "daily_trend": daily_trend,
     }

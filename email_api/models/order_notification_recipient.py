@@ -1,6 +1,7 @@
 # email_api/models/order_notification_recipient.py
 from django.db import models
 from django.db.models import Q
+from django.db.models.functions import Lower
 
 from EcommerceBackend.core.models import (
     SoftDeleteModel,
@@ -37,11 +38,17 @@ class OrderNotificationRecipient(
         ordering = ['email', 'id']
         constraints = [
             models.UniqueConstraint(
-                fields=['email'],
+                Lower('email'),
                 condition=Q(deleted_at__isnull=True),
                 name='order_notify_recipient_email_uniq',
             ),
         ]
+
+    def save(self, *args, **kwargs):
+        # One stored form for every path (API, admin, shell): the
+        # unique constraint is case-insensitive as well.
+        self.email = (self.email or '').strip().lower()
+        super().save(*args, **kwargs)
 
     def __str__(self):
         return self.email
