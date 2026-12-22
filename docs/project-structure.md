@@ -1,6 +1,6 @@
 # Project Structure
 
-Mirrors the actual repository. Last verified 2026-12-03.
+Mirrors the actual repository. Last verified 2026-12-22.
 
 ```text
 Ecommerce-Backend/
@@ -346,6 +346,19 @@ Ecommerce-Backend/
 │   ├── tasks.py                      # Beat refresh + queued link refresh
 │   ├── admin.py
 │   └── tests/
+│
+├── analytics_api/                    # admin Analytics page support (issue#832)
+│   ├── models/visitor_heartbeat.py   # VisitorHeartbeat: anonymous session
+│   │                                 # presence, no store-specific logic
+│   ├── serializers/{visitor_heartbeat.py,traffic.py}
+│   ├── services/{presence.py,ga4.py} # presence.py: heartbeat upsert + count;
+│   │                                 # ga4.py: Google Analytics Data API read,
+│   │                                 # Redis-cached, "not configured" by default
+│   ├── views/v1/analytics.py         # /api/v1/analytics/heartbeat/ (public),
+│   │                                 # /live-visitors/, /traffic/
+│   ├── urls/{__init__.py,v1.py}
+│   ├── admin.py                      # read-only, matching request_log_api
+│   └── tests.py
 │
 ├── review_api/
 │   ├── models/review.py
