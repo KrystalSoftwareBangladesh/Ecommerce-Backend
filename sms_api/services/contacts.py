@@ -14,6 +14,7 @@ import re
 
 from django.conf import settings
 from django.db import transaction
+from django.utils import timezone
 
 from rest_framework.exceptions import ValidationError
 
@@ -299,10 +300,16 @@ def _require_consent(consent_confirmed):
         raise ValidationError({"consent_confirmed": [CONSENT_MESSAGE]})
 
 
-def _insert(contact_list, new):
+def _insert(contact_list, new, user, source):
+    """Add numbers, each recording who confirmed consent, when, and from
+    which source (this import's, not necessarily the list's)."""
+    now = timezone.now()
     for start in range(0, len(new), BULK_CHUNK):
         SmsContact.objects.bulk_create(
-            [SmsContact(contact_list=contact_list, phone=p, name=n)
+            [SmsContact(
+                contact_list=contact_list, phone=p, name=n,
+                consent_source=source, consent_confirmed_by=user,
+                consent_confirmed_at=now)
              for p, n in new[start:start + BULK_CHUNK]],
             ignore_conflicts=True)
 
@@ -320,14 +327,18 @@ def create_contact_list(name, source, consent_confirmed, text, user,
     contact_list = SmsContactList.objects.create(
         name=name, source=source, consent_confirmed=True,
         created_by=user, updated_by=user)
-    _insert(contact_list, new)
+    _insert(contact_list, new, user, source)
     return contact_list, report
 
 
 @transaction.atomic
 def append_contacts(contact_list, consent_confirmed, text, user,
-                    add_leading_zero=False):
-    """Add an import to a list. Returns the report."""
+                    add_leading_zero=False, source=""):
+    """
+    Add an import to a list. Returns the report. The consent confirmation
+    is recorded on each added contact with ``source`` (the list's own
+    source when none is given); the list itself keeps its original one.
+    """
     _require_consent(consent_confirmed)
     locked = SmsContactList.objects.select_for_update().get(
         pk=contact_list.pk, is_active=True)
@@ -336,7 +347,8 @@ def append_contacts(contact_list, consent_confirmed, text, user,
     if not new:
         raise ValidationError(
             {"file": ["No new valid phone numbers to add."]})
-    _insert(locked, new)
+    _insert(
+        locked, new, user, (source or "").strip() or locked.source)
     locked.updated_by = user
     locked.save(update_fields=["updated_by", "updated_at"])
     return report

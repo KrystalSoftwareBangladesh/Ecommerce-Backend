@@ -10,10 +10,12 @@ from django.core.management import call_command
 from django.db import connection
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import TestCase
+from django.urls import reverse
 from django.utils import timezone
 from django.test.utils import CaptureQueriesContext
 from PIL import Image as PilImage
 from rest_framework import status
+from rest_framework.exceptions import NotFound
 from rest_framework.test import APIClient
 
 from category_api.models import Category
@@ -30,6 +32,7 @@ from product_api.models import (
 )
 from sale_api.models import Sale, SaleItem, SaleStatus
 from product_api.services import (
+    get_product_categories,
     get_product_image_optimize_run,
     get_product_image_recalc_run,
     record_product_image_recalc_batch,
@@ -309,6 +312,68 @@ class ProductIsOutOfStockFilterTests(TestCase):
 
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.assertEqual(response.data['count'], 2)
+
+
+class ProductIsZeroUpcomingPriceTests(TestCase):
+    """The is_zero filter must not reveal a hidden upcoming price."""
+
+    def setUp(self):
+        User = get_user_model()
+        self.client = APIClient()
+        self.customer = User.objects.create_user(
+            email='zero-customer@example.com', username='zero-customer',
+            password='secret123',
+        )
+        self.staff = User.objects.create_user(
+            email='zero-staff@example.com', username='zero-staff',
+            password='secret123', is_staff=True,
+        )
+        self.staff.user_permissions.add(
+            Permission.objects.get(codename='change_product')
+        )
+        self.upcoming_zero = Product.objects.create(
+            name='Upcoming Zero', current_selling_price='0.00',
+            slug='upcoming-zero', is_upcoming=True,
+        )
+        self.upcoming_paid = Product.objects.create(
+            name='Upcoming Paid', current_selling_price='9.00',
+            slug='upcoming-paid', is_upcoming=True,
+        )
+        self.released_zero = Product.objects.create(
+            name='Released Zero', current_selling_price='0.00',
+            slug='released-zero',
+        )
+
+    def _slugs(self, query):
+        response = self.client.get(f'/api/v1/products/?{query}')
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        return {row['slug'] for row in response.data['results']}
+
+    def test_customer_cannot_probe_upcoming_price_with_is_zero(self):
+        self.client.force_authenticate(user=self.customer)
+        self.assertEqual(
+            self._slugs('is_upcoming=true&is_zero=true'), set()
+        )
+        # Both upcoming products stay listed whatever the price.
+        self.assertEqual(
+            self._slugs('is_upcoming=true&is_zero=false'),
+            {'upcoming-zero', 'upcoming-paid'},
+        )
+        self.assertEqual(
+            self._slugs('is_zero=true'), {'released-zero'}
+        )
+
+    def test_anonymous_cannot_probe_upcoming_price_with_is_zero(self):
+        self.assertEqual(
+            self._slugs('is_upcoming=true&is_zero=true'), set()
+        )
+
+    def test_staff_who_can_set_prices_keep_the_true_filter(self):
+        self.client.force_authenticate(user=self.staff)
+        self.assertEqual(
+            self._slugs('is_upcoming=true&is_zero=true'),
+            {'upcoming-zero'},
+        )
 
 
 class ProductIsUpcomingFilterTests(TestCase):
@@ -1908,6 +1973,55 @@ def _grant_perms(user, *codenames):
     return get_user_model().objects.get(pk=user.pk)
 
 
+class GetProductCategoriesServiceTests(TestCase):
+    def setUp(self):
+        self.gadget = Category.objects.create(name='Gadget', slug='gadget')
+        self.product = Product.objects.create(
+            name='Reader', slug='reader', current_selling_price=10,
+        )
+        self.product.categories.add(self.gadget)
+        self.bare = Product.objects.create(
+            name='Bare', slug='bare', current_selling_price=10,
+        )
+
+    def test_looks_up_by_ids_in_request_order(self):
+        result = get_product_categories(
+            product_ids=[self.bare.pk, self.product.pk],
+        )
+
+        self.assertEqual(
+            [entry['product_id'] for entry in result],
+            [self.bare.pk, self.product.pk],
+        )
+        self.assertEqual(list(result[0]['categories']), [])
+        self.assertEqual(list(result[1]['categories']), [self.gadget])
+
+    def test_looks_up_by_slugs(self):
+        result = get_product_categories(slugs=['reader'])
+
+        self.assertEqual(result[0]['product_slug'], 'reader')
+        self.assertEqual(result[0]['product_id'], self.product.pk)
+
+    def test_an_unknown_product_raises_not_found(self):
+        with self.assertRaises(NotFound):
+            get_product_categories(product_ids=[self.product.pk, 999999])
+
+    def test_an_inactive_product_raises_not_found(self):
+        Product.objects.filter(pk=self.bare.pk).update(is_active=False)
+
+        with self.assertRaises(NotFound):
+            get_product_categories(slugs=['bare'])
+
+    def test_categories_are_prefetched(self):
+        with CaptureQueriesContext(connection) as queries:
+            result = get_product_categories(
+                product_ids=[self.bare.pk, self.product.pk],
+            )
+            [list(entry['categories']) for entry in result]
+
+        self.assertEqual(len(queries), 2)
+
+
 class AttributeValueServiceTests(TestCase):
     def setUp(self):
         self.capacity = Attribute.objects.create(name='Capacity')
@@ -2609,6 +2723,76 @@ class ProductPriceSortHidesUpcomingPriceTests(TestCase):
         )
 
 
+class AttributeAdminDeleteGuardTests(TestCase):
+    """The Django admin must not hard-delete attributes (issue #862)."""
+
+    def setUp(self):
+        self.admin_user = get_user_model().objects.create_superuser(
+            email='attr-admin@example.com', username='attr-admin',
+            password='secret123',
+        )
+        self.client.force_login(self.admin_user)
+        self.attribute = Attribute.objects.create(name='Socket')
+        self.value, _ = get_or_create_attribute_value(
+            attribute=self.attribute, value='AM5',
+        )
+        self.product = Product.objects.create(
+            name='Board', current_selling_price='10.00', slug='board',
+        )
+        self.link = ProductAttributeValue.objects.create(
+            product=self.product, value=self.value,
+        )
+
+    def _post_delete(self, name, obj):
+        url = reverse(
+            f'admin:product_api_{name}_delete', args=[obj.pk]
+        )
+        return self.client.post(url, {'post': 'yes'})
+
+    def test_attribute_delete_is_refused(self):
+        self.assertEqual(
+            self._post_delete('attribute', self.attribute).status_code, 403
+        )
+        self.assertTrue(
+            Attribute.objects.filter(pk=self.attribute.pk).exists()
+        )
+        self.assertTrue(
+            ProductAttributeValue.objects.filter(pk=self.link.pk).exists()
+        )
+
+    def test_attribute_value_delete_is_refused(self):
+        self.assertEqual(
+            self._post_delete('attributevalue', self.value).status_code, 403
+        )
+        self.assertTrue(
+            ProductAttributeValue.objects.filter(pk=self.link.pk).exists()
+        )
+
+    def test_product_attribute_link_delete_is_refused(self):
+        self.assertEqual(
+            self._post_delete(
+                'productattributevalue', self.link
+            ).status_code,
+            403,
+        )
+        self.assertTrue(
+            ProductAttributeValue.objects.filter(pk=self.link.pk).exists()
+        )
+
+    def test_bulk_delete_action_is_not_offered(self):
+        self.client.post(
+            reverse('admin:product_api_attribute_changelist'),
+            {
+                'action': 'delete_selected',
+                '_selected_action': [self.attribute.pk],
+                'post': 'yes',
+            },
+        )
+        self.assertTrue(
+            Attribute.objects.filter(pk=self.attribute.pk).exists()
+        )
+
+
 class RestockInsightApiTests(TestCase):
     # cover_days=90 flags a product with 1 unit left against 10 sold.
     URL = '/api/v1/products/reports/restock-insight/?cover_days=90'
@@ -2682,3 +2866,13 @@ class RestockInsightApiTests(TestCase):
         resp = self.client.get(self.URL)
         self.assertEqual(resp.status_code, status.HTTP_200_OK)
         self.assertEqual(len(resp.data['data']['products']), 1)
+
+    def test_stock_ignores_inactive_movements(self):
+        self._movement(1)
+        self._movement(1000, is_active=False)
+        self.client.force_authenticate(user=self.staff)
+        resp = self.client.get(self.URL)
+        self.assertEqual(resp.status_code, status.HTTP_200_OK)
+        products = resp.data['data']['products']
+        self.assertEqual(len(products), 1)
+        self.assertEqual(products[0]['current_stock'], 1)
