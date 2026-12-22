@@ -2077,6 +2077,14 @@ class SaleTrackingApiTests(APITestCase):
         }
         self.assertEqual(set(response.data.keys()), allowed)
 
+    def test_track_finds_invoice_number_with_periods(self):
+        self._create_tracked_sale('INV.2026.001')
+
+        response = self.client.get('/api/v1/sales/track/INV.2026.001/')
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data['invoice_number'], 'INV.2026.001')
+
     def test_track_returns_404_for_unknown_invoice(self):
         response = self.client.get(
             '/api/v1/sales/track/SALE-DOES-NOT-EXIST/'
