@@ -33,6 +33,13 @@ from . import env
 
 PROJECT_NAME = getattr(env, "PROJECT_NAME_SETTINGS", "E-commerce")
 
+# Company name printed in the footer of transactional emails
+# ("(c) <year> <name>. All rights reserved."). Configured per deployment
+# in env.py via EMAIL_FOOTER_COMPANY_NAME_SETTINGS.
+EMAIL_FOOTER_COMPANY_NAME = getattr(
+    env, "EMAIL_FOOTER_COMPANY_NAME_SETTINGS", "Best Technology BD"
+)
+
 # Prefix for generated sale invoice numbers
 # (e.g. SALE-20261129-000001). Configured per deployment in
 # env.py via INVOICE_NUMBER_PREFIX_SETTINGS.
