@@ -478,7 +478,10 @@ def get_restock_insight(days, cover_days=7):
         .values('product_id')
         .annotate(
             current_stock=Coalesce(
-                Sum('movements__quantity'),
+                Sum(
+                    'movements__quantity',
+                    filter=Q(movements__is_active=True),
+                ),
                 Value(0),
                 output_field=IntegerField(),
             )
