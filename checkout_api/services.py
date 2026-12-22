@@ -100,7 +100,7 @@ def _queue_order_email_after_commit(
                 ),
                 "invoice_number": invoice_number,
                 "total_amount": sale.total_amount,
-                "currency": "BDT",
+                "currency": settings.STORE_CURRENCY,
                 "orders_url": getattr(
                     settings, "FRONTEND_BASE_URL", ""
                 ),
