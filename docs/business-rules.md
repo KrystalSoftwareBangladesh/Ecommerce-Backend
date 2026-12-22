@@ -685,6 +685,11 @@ replace `CustomerProfile.phone` and later serve as a login credential.
   removed first, so `+88 01712-345678` is accepted and stored as
   `+8801712345678`. A deployment in another country sets its own pattern;
   no code changes.
+- **Model validation (issue #865).** The field carries a validator for the
+  same pattern, so `full_clean()` and the Django admin form refuse a value
+  outside the stored form (e.g. `call me`); the admin form does not strip
+  separators, it expects the stored form. `save()` itself still does not
+  validate and existing rows are not migrated.
 - **Where.** Writable through staff user create/update
   (`/api/v1/users/`), the profile serializer and signup; returned by the
   user list, detail and profile responses. Signup requires it in this form
