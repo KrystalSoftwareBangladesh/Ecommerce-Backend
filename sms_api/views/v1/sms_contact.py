@@ -12,9 +12,9 @@ from EcommerceBackend.core.permission import ModelPermissionAccess
 
 from sms_api.models import SmsContact, SmsContactList, SmsDoNotMessage
 from sms_api.serializers import (
+    SmsContactAppendSerializer,
     SmsContactImportPreviewSerializer,
     SmsContactImportReportSerializer,
-    SmsContactImportSerializer,
     SmsContactListCreateSerializer,
     SmsContactListSerializer,
     SmsContactListSummarySerializer,
@@ -112,23 +112,24 @@ class SmsContactListViewSet(
             data["text"], contact_list, data["add_leading_zero"]))
 
     @extend_schema(
-        request=SmsContactImportSerializer,
+        request=SmsContactAppendSerializer,
         responses={200: SmsContactImportReportSerializer},
         description=(
             "Add numbers to this list from a file or pasted text. Needs "
-            "`consent_confirmed: true`."
+            "`consent_confirmed: true`, which is recorded on each added "
+            "contact with who, when and the optional `source`."
         ),
     )
     @action(detail=True, methods=["post"], url_path="import",
             filter_backends=[], pagination_class=None)
     def append(self, request, pk=None):
         contact_list = self.get_object()
-        serializer = SmsContactImportSerializer(data=request.data)
+        serializer = SmsContactAppendSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         data = serializer.validated_data
         report = contact_service.append_contacts(
             contact_list, data["consent_confirmed"], data["text"],
-            request.user, data["add_leading_zero"])
+            request.user, data["add_leading_zero"], data["source"])
         return Response(report)
 
     @extend_schema(

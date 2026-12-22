@@ -2179,6 +2179,40 @@ class SmsContactApiTest(TestCase):
         self.assertEqual(
             self.client.get(f"{self.URL}{pk}/").data["contact_count"], 3)
 
+    def test_each_import_records_who_when_and_which_source(self):
+        from sms_api.models import SmsContact, SmsContactList
+        pk = self._create().data["id"]
+        other = self._user("ctc-other", ["view", "add", "change"])
+        first = SmsContact.objects.get(phone="+8801711000001")
+        self.assertEqual(first.consent_source, "sheet")
+        self.assertEqual(first.consent_confirmed_by, self.staff)
+        self.assertIsNotNone(first.consent_confirmed_at)
+
+        self.client.force_authenticate(user=other)
+        done = self.client.post(
+            f"{self.URL}{pk}/import/",
+            {"text": "01711000003,Lia\n", "consent_confirmed": True,
+             "source": "stall sign-up"}, format="json")
+        self.assertEqual(done.status_code, 200, done.data)
+        added = SmsContact.objects.get(phone="+8801711000003")
+        self.assertEqual(added.consent_source, "stall sign-up")
+        self.assertEqual(added.consent_confirmed_by, other)
+        self.assertIsNotNone(added.consent_confirmed_at)
+        # Earlier contacts keep their own record; the list its source.
+        first.refresh_from_db()
+        self.assertEqual(first.consent_source, "sheet")
+        self.assertEqual(first.consent_confirmed_by, self.staff)
+        self.assertEqual(SmsContactList.objects.get(pk=pk).source, "sheet")
+
+        # No source given: the list's own source is recorded.
+        self.client.post(
+            f"{self.URL}{pk}/import/",
+            {"text": "01711000004\n", "consent_confirmed": True},
+            format="json")
+        self.assertEqual(
+            SmsContact.objects.get(phone="+8801711000004").consent_source,
+            "sheet")
+
     def test_delete_is_refused_while_a_campaign_uses_it(self):
         from sms_api.models import SmsCampaign, SmsContact, SmsContactList
         pk = self._create().data["id"]

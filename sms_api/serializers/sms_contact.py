@@ -20,7 +20,10 @@ class SmsContactListSerializer(serializers.ModelSerializer):
 class SmsContactSerializer(serializers.ModelSerializer):
     class Meta:
         model = SmsContact
-        fields = ["id", "phone", "name"]
+        fields = [
+            "id", "phone", "name", "consent_source",
+            "consent_confirmed_by", "consent_confirmed_at",
+        ]
         read_only_fields = fields
 
 
@@ -57,6 +60,14 @@ class SmsContactImportPreviewSerializer(_ImportSourceMixin):
 
 class SmsContactImportSerializer(_ImportSourceMixin):
     consent_confirmed = serializers.BooleanField()
+
+
+class SmsContactAppendSerializer(SmsContactImportSerializer):
+    source = serializers.CharField(
+        max_length=200, required=False, allow_blank=True, default="",
+        help_text=(
+            "Where these numbers came from; recorded as the consent source "
+            "of the added contacts. Defaults to the list's own source."))
 
 
 class SmsContactListCreateSerializer(SmsContactImportSerializer):
