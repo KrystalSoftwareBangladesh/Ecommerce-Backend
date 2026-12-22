@@ -118,7 +118,20 @@ class ProductImageAdmin(admin.ModelAdmin):
 #     readonly_fields = ['created_at', 'created_by']
 
 
-class AttributeValueInline(admin.TabularInline):
+class NoAdminDeleteMixin:
+    """
+    No hard delete from the Django admin for attributes: the default
+    delete cascades through ``ProductAttributeValue`` and silently
+    erases the specifications of active products, which the API
+    (`delete_attribute`, `delete_attribute_value`) refuses to do
+    (issue #862).
+    """
+
+    def has_delete_permission(self, request, obj=None):
+        return False
+
+
+class AttributeValueInline(NoAdminDeleteMixin, admin.TabularInline):
     model = AttributeValue
     fields = ('value', 'slug', 'display_order', 'is_active')
     readonly_fields = ('slug',)
@@ -126,7 +139,7 @@ class AttributeValueInline(admin.TabularInline):
 
 
 @admin.register(Attribute)
-class AttributeAdmin(admin.ModelAdmin):
+class AttributeAdmin(NoAdminDeleteMixin, admin.ModelAdmin):
     list_display = (
         'name', 'slug', 'group', 'unit', 'is_filterable', 'display_order',
         'is_active',
@@ -141,7 +154,7 @@ class AttributeAdmin(admin.ModelAdmin):
 
 
 @admin.register(AttributeValue)
-class AttributeValueAdmin(admin.ModelAdmin):
+class AttributeValueAdmin(NoAdminDeleteMixin, admin.ModelAdmin):
     list_display = (
         'value', 'attribute', 'slug', 'numeric_value', 'display_order',
         'is_active',
@@ -156,7 +169,7 @@ class AttributeValueAdmin(admin.ModelAdmin):
 
 
 @admin.register(ProductAttributeValue)
-class ProductAttributeValueAdmin(admin.ModelAdmin):
+class ProductAttributeValueAdmin(NoAdminDeleteMixin, admin.ModelAdmin):
     list_display = ('product', 'value', 'created_at')
     search_fields = ('product__name', 'value__value', 'value__attribute__name')
     autocomplete_fields = ('product', 'value')
