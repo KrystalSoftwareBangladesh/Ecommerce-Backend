@@ -110,6 +110,12 @@ class ProductFilter(django_filters.FilterSet):
 
         zero_price = Q(current_selling_price=0)
 
+        # An upcoming product's price is hidden from this user, so it
+        # must not be probed through this filter either (issue #871):
+        # the filter only ever matches non-upcoming products.
+        if not can_see_upcoming_prices(self.request.user):
+            zero_price &= Q(is_upcoming=False)
+
         if value:
             return queryset.filter(zero_price)
 

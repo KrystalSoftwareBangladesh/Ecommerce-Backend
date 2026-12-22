@@ -313,6 +313,68 @@ class ProductIsOutOfStockFilterTests(TestCase):
         self.assertEqual(response.data['count'], 2)
 
 
+class ProductIsZeroUpcomingPriceTests(TestCase):
+    """The is_zero filter must not reveal a hidden upcoming price."""
+
+    def setUp(self):
+        User = get_user_model()
+        self.client = APIClient()
+        self.customer = User.objects.create_user(
+            email='zero-customer@example.com', username='zero-customer',
+            password='secret123',
+        )
+        self.staff = User.objects.create_user(
+            email='zero-staff@example.com', username='zero-staff',
+            password='secret123', is_staff=True,
+        )
+        self.staff.user_permissions.add(
+            Permission.objects.get(codename='change_product')
+        )
+        self.upcoming_zero = Product.objects.create(
+            name='Upcoming Zero', current_selling_price='0.00',
+            slug='upcoming-zero', is_upcoming=True,
+        )
+        self.upcoming_paid = Product.objects.create(
+            name='Upcoming Paid', current_selling_price='9.00',
+            slug='upcoming-paid', is_upcoming=True,
+        )
+        self.released_zero = Product.objects.create(
+            name='Released Zero', current_selling_price='0.00',
+            slug='released-zero',
+        )
+
+    def _slugs(self, query):
+        response = self.client.get(f'/api/v1/products/?{query}')
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        return {row['slug'] for row in response.data['results']}
+
+    def test_customer_cannot_probe_upcoming_price_with_is_zero(self):
+        self.client.force_authenticate(user=self.customer)
+        self.assertEqual(
+            self._slugs('is_upcoming=true&is_zero=true'), set()
+        )
+        # Both upcoming products stay listed whatever the price.
+        self.assertEqual(
+            self._slugs('is_upcoming=true&is_zero=false'),
+            {'upcoming-zero', 'upcoming-paid'},
+        )
+        self.assertEqual(
+            self._slugs('is_zero=true'), {'released-zero'}
+        )
+
+    def test_anonymous_cannot_probe_upcoming_price_with_is_zero(self):
+        self.assertEqual(
+            self._slugs('is_upcoming=true&is_zero=true'), set()
+        )
+
+    def test_staff_who_can_set_prices_keep_the_true_filter(self):
+        self.client.force_authenticate(user=self.staff)
+        self.assertEqual(
+            self._slugs('is_upcoming=true&is_zero=true'),
+            {'upcoming-zero'},
+        )
+
+
 class ProductIsUpcomingFilterTests(TestCase):
     def setUp(self):
         self.client = APIClient()
