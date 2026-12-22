@@ -203,6 +203,7 @@ class ProductViewSet(
         "update": "change_product",
         "partial_update": "change_product",
         "destroy": "delete_product",
+        "restock_insight": "view_product",
     }
     filter_backends = [
         DjangoFilterBackend,
