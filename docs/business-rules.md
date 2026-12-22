@@ -2402,12 +2402,27 @@ Category (`category_api.Category`):
 - `mark_category_as_menu` - required by `POST /api/v1/categories/{id}/mark-as-menu/`
 - `remove_category_from_menu` - required by `POST /api/v1/categories/{id}/remove-from-menu/`
 
-Menu visibility of a single category can only be changed by a user holding
-the matching permission. Holding one of the two permissions does not grant
-the other. Superusers hold every permission implicitly.
+Menu visibility of a category can only be changed by a user holding the
+matching permission, whichever endpoint it comes through: the single
+`mark-as-menu`/`remove-from-menu` actions, `POST /api/v1/categories/bulk-menu-update/`
+(`show_in_menu: true` needs `mark_category_as_menu`, `false` needs
+`remove_category_from_menu`), and a `show_in_menu` value that changes the
+stored one on create or update. Holding one of the two permissions does not
+grant the other. Superusers hold every permission implicitly.
 
-The remaining category endpoints, including `bulk-menu-update`, keep
-requiring authentication only.
+Category writes require the standard model permissions (issue #835), the
+same as the endpoints fixed in #626; before, any signed-in user, including a
+self-registered CUSTOMER, could create, edit, delete and reorder categories:
+
+- `POST /api/v1/categories/` - `add_category`
+- `PUT`/`PATCH /api/v1/categories/{id}/` - `change_category`
+- `DELETE /api/v1/categories/{id}/` - `delete_category`
+- `reorder`, `featured/reorder`, and the featured-icon upload and delete -
+  `change_category`
+
+Reads (list, retrieve, roots, children, path, price-range, featured) are
+unchanged, and so are the featured actions with their own permissions
+(`mark_category_as_featured`, `remove_category_from_featured`).
 
 Content Security (`content_security_api`):
 
