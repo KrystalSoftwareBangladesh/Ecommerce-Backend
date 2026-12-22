@@ -14,7 +14,6 @@ from wagtail.models import Page, Site
 from cms_api.models import CmsPage, CmsPageSection
 
 
-HOME_LEGACY_ID = 5289
 DEFAULT_SITE_HOSTNAME = "localhost"
 
 
@@ -296,10 +295,21 @@ class Command(BaseCommand):
             help="Wagtail Site hostname whose root page will be replaced.",
         )
 
+        parser.add_argument(
+            "--home-id",
+            type=int,
+            required=True,
+            help=(
+                "legacy_id of the exported page that becomes the "
+                "site's home page (it must be published)."
+            ),
+        )
+
     @transaction.atomic
     def handle(self, *args, **options):
         json_file = Path(options["json_file"])
         hostname = options["site_hostname"]
+        home_legacy_id = options["home_id"]
 
         if not json_file.exists():
             raise CommandError(
@@ -346,20 +356,21 @@ class Command(BaseCommand):
 
         home_items = [
             item for item in pages
-            if item.get("legacy_id") == HOME_LEGACY_ID
+            if item.get("legacy_id") == home_legacy_id
         ]
 
         if len(home_items) != 1:
             raise CommandError(
                 f"Expected exactly one Home page with legacy_id "
-                f"{HOME_LEGACY_ID}; found {len(home_items)}."
+                f"{home_legacy_id} (--home-id); found "
+                f"{len(home_items)}."
             )
 
         home_item = home_items[0]
 
         if home_item.get("post_status") != "publish":
             raise CommandError(
-                "The WordPress Home page must be published "
+                "The Home page must be published "
                 "before it can become the Wagtail site root."
             )
 
@@ -404,18 +415,18 @@ class Command(BaseCommand):
 
         self.stdout.write(
             self.style.NOTICE(
-                f"Importing Home (legacy_id={HOME_LEGACY_ID})..."
+                f"Importing Home (legacy_id={home_legacy_id})..."
             )
         )
 
         home_page = CmsPage.objects.filter(
-            legacy_id=HOME_LEGACY_ID
+            legacy_id=home_legacy_id
         ).first()
 
         home_slug = unique_slug(
             root_page,
             clean_text(home_item.get("post_name")),
-            HOME_LEGACY_ID,
+            home_legacy_id,
             current_page=home_page,
         )
 
@@ -426,13 +437,13 @@ class Command(BaseCommand):
             updated_count += 1
         else:
             # home_page = CmsPage(
-            #     legacy_id=HOME_LEGACY_ID,
+            #     legacy_id=home_legacy_id,
             #     live=False,
             # )
             # root_page.add_child(instance=home_page)
             # created_count += 1
             home_page = CmsPage(
-                legacy_id=HOME_LEGACY_ID,
+                legacy_id=home_legacy_id,
                 title=clean_text(home_item.get("post_title")) or "Home",
                 slug=home_slug,
                 template_key="blank",
@@ -448,7 +459,7 @@ class Command(BaseCommand):
             home_item,
         )
 
-        content_sources[HOME_LEGACY_ID] = (
+        content_sources[home_legacy_id] = (
             home_result["source_type"]
         )
         unsupported_widget_count += (
@@ -472,7 +483,7 @@ class Command(BaseCommand):
 
         remaining_pages = [
             item for item in pages
-            if item["legacy_id"] != HOME_LEGACY_ID
+            if item["legacy_id"] != home_legacy_id
         ]
 
         remaining_pages.sort(
