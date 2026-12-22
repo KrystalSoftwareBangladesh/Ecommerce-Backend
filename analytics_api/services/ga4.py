@@ -13,7 +13,6 @@ rather than raising, so every environment without them (including this
 one) degrades cleanly instead of crashing the admin page.
 """
 import logging
-import os
 from datetime import timedelta
 
 from django.conf import settings
@@ -24,6 +23,7 @@ logger = logging.getLogger(__name__)
 
 CACHE_TIMEOUT_SECONDS = 15 * 60
 TOP_N = 5
+GA4_SCOPES = ['https://www.googleapis.com/auth/analytics.readonly']
 
 
 def _is_configured():
@@ -76,18 +76,20 @@ def get_traffic_report(days):
 
 
 def _fetch_report(days, start_date, end_date):
-    # The client library reads credentials from this environment
-    # variable; there is no constructor argument for a key file path.
-    os.environ.setdefault(
-        'GOOGLE_APPLICATION_CREDENTIALS', settings.GA4_CREDENTIALS_PATH
-    )
-
     from google.analytics.data_v1beta import BetaAnalyticsDataClient
     from google.analytics.data_v1beta.types import (
         DateRange, Dimension, Metric, RunReportRequest,
     )
+    from google.oauth2 import service_account
 
-    client = BetaAnalyticsDataClient()
+    # Load the key from the configured path and hand it to the client, so
+    # an unrelated GOOGLE_APPLICATION_CREDENTIALS already exported on the
+    # server can never win over this deployment's setting (issue #875).
+    credentials = service_account.Credentials.from_service_account_file(
+        settings.GA4_CREDENTIALS_PATH,
+        scopes=GA4_SCOPES,
+    )
+    client = BetaAnalyticsDataClient(credentials=credentials)
     property_path = f'properties/{settings.GA4_PROPERTY_ID}'
     date_range = DateRange(
         start_date=str(start_date), end_date=str(end_date)
