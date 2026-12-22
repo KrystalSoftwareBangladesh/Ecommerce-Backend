@@ -1,6 +1,7 @@
 # sms_api/serializers/__init__.py
 from .phone_verification import PhoneVerificationSerializer
 from .sms_contact import (
+    SmsContactAppendSerializer,
     SmsContactImportPreviewSerializer,
     SmsContactImportReportSerializer,
     SmsContactImportSerializer,
@@ -42,6 +43,7 @@ __all__ = [
     "SmsCampaignTestSendSerializer",
     "SmsContactImportPreviewSerializer",
     "SmsContactImportReportSerializer",
+    "SmsContactAppendSerializer",
     "SmsContactImportSerializer",
     "SmsContactListCreateSerializer",
     "SmsContactListSerializer",
