@@ -105,11 +105,13 @@ a separate, narrow endpoint and is never merged into `/categories/`,
 caller fetches counts lazily, only for the categories it is currently
 showing.
 
-- `product_count` is active, non-deleted products linked to the category
-  (same definition as `price_range` and the `no_product` filter). Because
-  `Product.categories` is many-to-many, it is computed with a correlated
-  `Subquery`/`Count(distinct=True)`, not a join-based `annotate(Count(...))`,
-  which would multiply rows for a product that is also joined elsewhere.
+- `product_count` is active, non-deleted products directly linked to the
+  category (same definition as the `no_product` filter — exact, not
+  descendant-inclusive; see "Category product listing" below for how that
+  differs from `price_range`). Because `Product.categories` is
+  many-to-many, it is computed with a correlated `Subquery`/
+  `Count(distinct=True)`, not a join-based `annotate(Count(...))`, which
+  would multiply rows for a product that is also joined elsewhere.
 - `subcategory_count` is direct children that are not soft-deleted —
   matching `has_children`'s existing semantics (an inactive-but-not-deleted
   child still counts), not the stricter "active" definition the
@@ -118,6 +120,35 @@ showing.
   category with neither products nor subcategories still appears, with
   both counts at `0`. Authenticated only; not in `public_actions`, since
   nothing on the storefront calls it yet.
+
+### Category product listing (descendant-inclusive)
+
+Data migrated from the old WordPress store tagged a product with its
+whole category chain (leaf and every ancestor), so browsing any category
+in the chain always surfaced the product. The new system tags a product
+with only the category/categories chosen at create time, so the product
+list filter instead expands the *query* to match: `GET
+/api/v1/products/?categories=<id>` (and the `attribute-facets` action,
+which shares the same filterset) matches products in that category *or
+any of its descendants*, via `ProductFilter.filter_categories` (issue
+#905), reusing `get_category_descendant_ids` — the same helper
+`price_range` and the brand-by-category lookup already used. Several ids
+can be given at once (`?categories=1,2,3`); a product tagged into more
+than one of the expanded branches still appears once. An id that does not
+resolve to a non-deleted category contributes nothing (not every
+product). Matching is done through a `Product.categories.through`
+subquery, not a `categories__id__in` join, so it cannot fan out the same
+queryset's `reviews`-based `average_rating`/`total_reviews` annotations.
+
+This is deliberately narrower than it sounds: `GET
+/api/v1/categories/counts/` (`product_count`) and the `no_product`
+category filter stay exact/direct-only (see "Category counts" above) —
+they answer "does this exact category have its own products", a
+different question from "what shows when a customer browses here". A
+parent category can therefore show `product_count: 0` while its product
+list (filtered the same way the storefront page uses) returns products
+from a subcategory — that is expected, not a bug, until/unless a future
+task asks for the two to agree.
 
 ### Brand
 

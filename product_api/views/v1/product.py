@@ -23,6 +23,8 @@ from EcommerceBackend.core.permission import (
     PublicReadPermissionMixin,
 )
 from EcommerceBackend.core.choices import ModerationStatus
+from category_api.models import Category
+from category_api.services import get_category_descendant_ids
 from product_api.models import (
     Product, ProductVariant, ProductImage,
 )
@@ -88,6 +90,7 @@ class ProductFilter(django_filters.FilterSet):
     categories = django_filters.BaseInFilter(
         field_name='categories__id',
         lookup_expr='in',
+        method='filter_categories',
     )
     brands = django_filters.BaseInFilter(
         field_name='brand__id',
@@ -103,6 +106,35 @@ class ProductFilter(django_filters.FilterSet):
             'categories', 'brands', 'is_zero', 'is_out_of_stock',
             'is_upcoming',
         ]
+
+    def filter_categories(self, queryset, name, value):
+        """
+        A category's products are its own plus every descendant
+        category's (issue #905): data migrated from the old WordPress
+        store tagged a product with its whole category chain, so this
+        mirrors that by expanding the requested id(s) instead, matching
+        the descendant-inclusive pattern already used by
+        ``get_category_price_range`` and the brand-by-category lookup.
+
+        Expanding via a to-table subquery, not a ``categories__id__in``
+        join, keeps this filter from fanning out the queryset's own
+        ``reviews``-based ``average_rating``/``total_reviews``
+        annotations the way an extra many-to-many join would.
+        """
+        if not value:
+            return queryset
+
+        category_ids = set()
+        for category in Category.objects.filter(
+            id__in=value, deleted_at__isnull=True,
+        ):
+            category_ids |= get_category_descendant_ids(category)
+
+        product_ids = Product.categories.through.objects.filter(
+            category_id__in=category_ids,
+        ).values('product_id')
+
+        return queryset.filter(pk__in=product_ids)
 
     def filter_is_zero(self, queryset, name, value):
         if value is None:

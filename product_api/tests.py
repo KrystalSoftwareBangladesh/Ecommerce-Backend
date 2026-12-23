@@ -18,6 +18,7 @@ from rest_framework import status
 from rest_framework.exceptions import NotFound
 from rest_framework.test import APIClient
 
+from EcommerceBackend.core.choices import ModerationStatus
 from category_api.models import Category
 from customer_api.models import CustomerProfile
 from inventory_api.models import InventoryMovement, MovementType
@@ -30,6 +31,7 @@ from product_api.models import (
     ProductPriceHistory,
     ProductVariant,
 )
+from review_api.models import Review
 from sale_api.models import Sale, SaleItem, SaleStatus
 from product_api.services import (
     get_product_categories,
@@ -312,6 +314,137 @@ class ProductIsOutOfStockFilterTests(TestCase):
 
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.assertEqual(response.data['count'], 2)
+
+
+class ProductCategoryDescendantFilterTests(TestCase):
+    """
+    A category's products are its own plus every descendant category's
+    (issue #905), so a product tagged only to a subcategory still shows
+    up when browsing any of its ancestors.
+    """
+
+    def setUp(self):
+        self.client = APIClient()
+        self.user = get_user_model().objects.create_user(
+            email='category-filter-tester@example.com',
+            username='category-filter-tester',
+            password='secret123',
+        )
+        self.client.force_authenticate(user=self.user)
+
+        self.root = Category.objects.create(name='Components', slug='components')
+        self.parent = Category.objects.create(
+            name='Processors', slug='processors', parent=self.root,
+        )
+        self.leaf = Category.objects.create(
+            name='AMD Processors', slug='amd-processors', parent=self.parent,
+        )
+        self.sibling = Category.objects.create(
+            name='Intel Processors', slug='intel-processors', parent=self.parent,
+        )
+
+        self.leaf_product = Product.objects.create(
+            name='Ryzen 7', slug='ryzen-7', current_selling_price='250.00',
+        )
+        self.leaf_product.categories.set([self.leaf])
+
+        self.chain_product = Product.objects.create(
+            name='Ryzen 9', slug='ryzen-9', current_selling_price='450.00',
+        )
+        self.chain_product.categories.set(
+            [self.leaf, self.parent, self.root]
+        )
+
+        self.sibling_product = Product.objects.create(
+            name='Core i7', slug='core-i7', current_selling_price='300.00',
+        )
+        self.sibling_product.categories.set([self.sibling])
+
+    def _names(self, response):
+        return {item['name'] for item in response.data['results']}
+
+    def test_leaf_tagged_product_shows_under_every_ancestor(self):
+        for category in (self.leaf, self.parent, self.root):
+            response = self.client.get(
+                f'/api/v1/products/?categories={category.id}'
+            )
+            self.assertIn(
+                'Ryzen 7', self._names(response),
+                f'Ryzen 7 missing under {category.name}',
+            )
+
+    def test_leaf_tagged_product_does_not_show_under_sibling(self):
+        response = self.client.get(
+            f'/api/v1/products/?categories={self.sibling.id}'
+        )
+
+        self.assertNotIn('Ryzen 7', self._names(response))
+        self.assertIn('Core i7', self._names(response))
+
+    def test_product_tagged_to_the_whole_chain_appears_once(self):
+        response = self.client.get(
+            f'/api/v1/products/?categories={self.root.id}'
+        )
+
+        names = [item['name'] for item in response.data['results']]
+        self.assertEqual(names.count('Ryzen 9'), 1)
+        # Every product in the tree: Ryzen 7, Ryzen 9 and Core i7.
+        self.assertEqual(response.data['count'], 3)
+
+    def test_overlapping_category_ids_return_no_duplicates(self):
+        response = self.client.get(
+            f'/api/v1/products/?categories={self.leaf.id},{self.parent.id},{self.root.id}'  # noqa: E501
+        )
+
+        names = [item['name'] for item in response.data['results']]
+        self.assertEqual(names.count('Ryzen 9'), 1)
+        self.assertEqual(response.data['count'], 3)
+
+    def test_review_aggregates_are_not_inflated_by_the_category_expansion(self):
+        reviewers = [
+            get_user_model().objects.create_user(
+                email=f'reviewer-{i}@example.com',
+                username=f'reviewer-{i}',
+                password='secret123',
+            )
+            for i in range(2)
+        ]
+        for reviewer, rating in zip(reviewers, (4, 5)):
+            Review.objects.create(
+                product=self.chain_product,
+                created_by=reviewer,
+                updated_by=reviewer,
+                rating=rating,
+                title='Title',
+                body='Body',
+                status=ModerationStatus.APPROVED,
+            )
+
+        response = self.client.get(
+            f'/api/v1/products/?categories={self.root.id}'
+        )
+
+        result = next(
+            item for item in response.data['results']
+            if item['name'] == 'Ryzen 9'
+        )
+        self.assertEqual(result['total_reviews'], 2)
+        self.assertEqual(result['average_rating'], 4.5)
+
+    def test_unknown_category_id_returns_no_products(self):
+        response = self.client.get('/api/v1/products/?categories=999999')
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data['count'], 0)
+
+    def test_soft_deleted_subcategory_is_not_expanded_into(self):
+        self.leaf.soft_delete()
+
+        response = self.client.get(
+            f'/api/v1/products/?categories={self.parent.id}'
+        )
+
+        self.assertNotIn('Ryzen 7', self._names(response))
 
 
 class ProductIsZeroUpcomingPriceTests(TestCase):
