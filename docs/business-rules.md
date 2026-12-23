@@ -1718,6 +1718,13 @@ type matches its immutable `section_type`. Architecture:
 - **Section-type schemas** are read from
   `GET /api/v1/cms/section-types/` (authenticated, no model permission);
   the type registry is code-owned, not admin-defined.
+- **`features` item fields `badge` and `url`** (issue #909) are both
+  optional, defaulting to `""`; existing `features` content saved before
+  they existed keeps validating unchanged. `url` is unused by every
+  feature tile today — nothing requires one.
+- **`announcement_marquee`** (issue #909) holds a single `messages`
+  field: an ordered, non-empty list of plain strings. There is no
+  per-message styling or link; it is a plain scrolling text bar.
 
 ## CMS (Phase 2 — pages)
 
