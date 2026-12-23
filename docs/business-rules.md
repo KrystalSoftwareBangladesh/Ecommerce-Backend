@@ -1754,6 +1754,15 @@ type matches its immutable `section_type`. Architecture:
   `GET /api/v1/cms/public/pages/?path=` serves published pages only:
   content comes from the published revision, and rows referencing
   unpublished or archived global sections are omitted.
+- **Public reads can resolve by slug too.** `?slug=about-us` (issue
+  #907) looks a page up by its own slug instead of its full tree path,
+  matched the same way against the cached list (published/live pages
+  only, 404 on no match); `path` wins if both are given. For a caller
+  with only a single URL segment to resolve, not the full path, which
+  includes the migrated site-root page's own slug segment (e.g.
+  `/home-2/about-us/`). Assumes every live page's slug is unique,
+  true today since every page is a flat, single-level child of the one
+  site-root page.
 
 ## CMS (Phase 3 — scheduling, redirects, preview, sitemap)
 
