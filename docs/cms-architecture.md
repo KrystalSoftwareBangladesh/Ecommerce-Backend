@@ -227,7 +227,17 @@ developers (spec 4.1). Initial set: HeroBanner, RichText, Heading,
 Paragraph, ImageWithText, ImageGallery, Video, ProductCollection,
 ProductSlider, CategoryCollection, BrandCollection, Testimonials, FAQ,
 Statistics, CallToAction, PromotionalBanner, Features,
-ContactInformation, Embed.
+AnnouncementMarquee, ContactInformation, Embed.
+
+- **Features item fields**: `icon`, `title`, `description`, and two
+  optional fields added for the storefront's admin-editable homepage
+  (issue #909) — `badge` (a short label, e.g. "New") and `url` (an
+  optional link; unset by default, since nothing requires a feature
+  tile to link anywhere). Both default to `""` so content saved before
+  these fields existed keeps validating unchanged.
+- **AnnouncementMarquee**: a single `messages` field, an ordered,
+  non-empty (`min_num=1`) list of plain strings — a scrolling
+  announcement bar, nothing more (issue #909).
 
 Rules:
 

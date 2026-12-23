@@ -310,6 +310,8 @@ class FeatureItemBlock(blocks.StructBlock):
     icon = blocks.CharBlock(required=False, default="")
     title = blocks.CharBlock()
     description = blocks.CharBlock(required=False, default="")
+    badge = blocks.CharBlock(required=False, default="")
+    url = blocks.CharBlock(required=False, default="")
 
 
 class FeaturesBlock(blocks.StructBlock):
@@ -318,6 +320,13 @@ class FeaturesBlock(blocks.StructBlock):
 
     class Meta:
         label = "Features"
+
+
+class AnnouncementMarqueeBlock(blocks.StructBlock):
+    messages = blocks.ListBlock(blocks.CharBlock(), min_num=1)
+
+    class Meta:
+        label = "Announcement marquee"
 
 
 class ContactInformationBlock(blocks.StructBlock):

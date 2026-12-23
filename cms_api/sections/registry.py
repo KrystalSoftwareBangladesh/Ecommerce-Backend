@@ -14,6 +14,7 @@ from wagtail.images.blocks import ImageChooserBlock
 from wagtail.snippets.blocks import SnippetChooserBlock
 
 from .blocks import (
+    AnnouncementMarqueeBlock,
     BrandCollectionBlock,
     CallToActionBlock,
     CategoryCollectionBlock,
@@ -54,6 +55,7 @@ SECTION_TYPES = OrderedDict([
     ("call_to_action", CallToActionBlock()),
     ("promotional_banner", PromotionalBannerBlock()),
     ("features", FeaturesBlock()),
+    ("announcement_marquee", AnnouncementMarqueeBlock()),
     ("contact_information", ContactInformationBlock()),
     ("embed", EmbedSectionBlock()),
 ])
