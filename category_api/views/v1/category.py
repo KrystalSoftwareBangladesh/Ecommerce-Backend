@@ -18,7 +18,9 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.decorators import action
 from rest_framework.response import Response
 from rest_framework.filters import SearchFilter, OrderingFilter
-from rest_framework.exceptions import ValidationError, NotFound
+from rest_framework.exceptions import (
+    ValidationError, NotFound, PermissionDenied,
+)
 from rest_framework.parsers import (
     FormParser,
     MultiPartParser,
@@ -35,6 +37,7 @@ from category_api.serializers import (
     CategoryDetailsSerializer, CategoryListSerializer,
     CategoryNavigationSerializer, CategoryStatisticsSerializer,
     CategoryBulkMenuUpdateSerializer, CategoryBulkMenuUpdateResponseSerializer,
+    CategoryBulkDeleteSerializer, CategoryBulkDeleteResponseSerializer,
     CategoryPathSerializer, CategoryPathResponseSerializer,
     CategoryPriceRangeSerializer, CategoryCountsSerializer,
     FeaturedIconUploadSerializer,
@@ -42,7 +45,8 @@ from category_api.serializers import (
 )
 from product_api.models import Product
 from category_api.services import (
-    get_category_price_range, delete_category, upload_featured_category_icon,
+    get_category_price_range, delete_category, bulk_delete_categories,
+    upload_featured_category_icon,
     mark_category_as_featured, remove_category_from_featured,
     reorder_featured_categories, remove_featured_category_icon,
     get_cached_category_navigation, set_cached_category_navigation,
@@ -78,7 +82,19 @@ class CategoryViewSet(
         "price_range",
         "featured",
     ]
+    # Every write needs Django model permissions (issue #835); without an
+    # entry here an action falls back to plain `IsAuthenticated`, which any
+    # self-registered customer satisfies. Reads stay as they are.
     custom_permissions = {
+        "create": "add_category",
+        "update": "change_category",
+        "partial_update": "change_category",
+        "destroy": "delete_category",
+        "bulk_delete": "delete_category",
+        "reorder": "change_category",
+        "reorder_featured": "change_category",
+        "featured_icon": "change_category",
+        "remove_featured_icon": "change_category",
         "mark_as_menu": "mark_category_as_menu",
         "remove_from_menu": "remove_category_from_menu",
         "mark_as_featured": "mark_category_as_featured",
@@ -161,11 +177,36 @@ class CategoryViewSet(
 
         return CategorySerializer
 
+    def _require_menu_permission(self, show_in_menu):
+        """
+        Changing the menu flag needs the same dedicated permission as the
+        single mark/remove actions, whichever endpoint it comes through
+        (create, update or bulk), so `add_category`/`change_category`
+        alone cannot be used to bypass it.
+        """
+        codename = (
+            "mark_category_as_menu" if show_in_menu
+            else "remove_category_from_menu"
+        )
+        if not self.request.user.has_perm(f"category_api.{codename}"):
+            raise PermissionDenied(
+                "You do not have permission to "
+                + ("add categories to" if show_in_menu else "remove "
+                   "categories from")
+                + " the menu."
+            )
+
     def perform_create(self, serializer):
+        if serializer.validated_data.get("show_in_menu"):
+            self._require_menu_permission(True)
         super().perform_create(serializer)
         invalidate_category_navigation_cache()
 
     def perform_update(self, serializer):
+        if "show_in_menu" in serializer.validated_data:
+            new_value = serializer.validated_data["show_in_menu"]
+            if bool(new_value) != bool(serializer.instance.show_in_menu):
+                self._require_menu_permission(bool(new_value))
         super().perform_update(serializer)
         invalidate_category_navigation_cache()
 
@@ -515,6 +556,52 @@ class CategoryViewSet(
 
     @extend_schema(
         tags=["Categories"],
+        request=CategoryBulkDeleteSerializer,
+        responses={200: CategoryBulkDeleteResponseSerializer},
+        description=(
+            "Delete several categories under the same rule as a single "
+            "delete: a category that is featured, or still has active "
+            "subcategories, products, blog posts, suppliers or System "
+            "Builder step mappings, is skipped and reported with every "
+            "reason; the rest are soft-deleted. Children are handled "
+            "before their parents, so a parent selected together with all "
+            "of its deletable children is deleted too. With "
+            "`dry_run: true` nothing is deleted and the response shows what "
+            "would happen. At most 100 ids per request."
+        ),
+    )
+    @action(
+        detail=False,
+        methods=["post"],
+        url_path="bulk-delete",
+        filter_backends=[],
+        pagination_class=None,
+    )
+    def bulk_delete(self, request):
+        serializer = CategoryBulkDeleteSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        dry_run = serializer.validated_data["dry_run"]
+
+        result = bulk_delete_categories(
+            ids=serializer.validated_data["ids"],
+            dry_run=dry_run,
+        )
+
+        if result["deleted"] and not dry_run:
+            invalidate_category_navigation_cache()
+
+        result.update(
+            dry_run=dry_run,
+            deleted_count=len(result["deleted"]),
+            skipped_count=len(result["skipped"]),
+        )
+        return Response(
+            CategoryBulkDeleteResponseSerializer(result).data,
+            status=status.HTTP_200_OK,
+        )
+
+    @extend_schema(
+        tags=["Categories"],
         request=CategoryBulkMenuUpdateSerializer,
         responses={
             200: CategoryBulkMenuUpdateResponseSerializer,
@@ -540,6 +627,7 @@ class CategoryViewSet(
         select_all = serializer.validated_data.get("select_all", False)
         filters = serializer.validated_data.get("filters", {})
         show_in_menu = serializer.validated_data["show_in_menu"]
+        self._require_menu_permission(show_in_menu)
 
         queryset = Category.objects.filter(
             deleted_at__isnull=True,
@@ -1068,11 +1156,11 @@ class CategoryViewSet(
             "The category must not currently be featured."
         ),
     )
-    @action(
-        detail=True,
-        methods=["delete"],
-        url_path="featured-icon",
-    )
+    # Same route as `featured_icon` (a router keeps one handler per route,
+    # so a second `@action` on this url_path left DELETE unrouted, 405).
+    # `self.action` is still `remove_featured_icon` for DELETE, which is
+    # the key `custom_permissions` uses.
+    @featured_icon.mapping.delete
     def remove_featured_icon(self, request, *args, **kwargs):
         category = self.get_object()
 

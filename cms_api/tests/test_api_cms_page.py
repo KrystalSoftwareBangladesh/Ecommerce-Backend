@@ -262,12 +262,20 @@ class CompositionTests(CmsPageTestCase):
 
 
 class PublicReadTests(CmsPageTestCase):
-    def test_detail_is_public_by_id_and_slug(self):
+    def test_detail_needs_authentication_by_id_and_slug(self):
+        # The management endpoint is no longer anonymous (it exposed
+        # drafts); the public site reads /cms/public/pages/ instead.
         page = factories.page(self.editor)
 
         self.client.force_authenticate(user=None)
         by_id = self.client.get(detail_url(page))
         by_slug = self.client.get(f'{PAGES_URL}{page.slug}/')
 
-        self.assertEqual(by_id.status_code, 200)
-        self.assertEqual(by_slug.status_code, 200)
+        self.assertEqual(by_id.status_code, 401)
+        self.assertEqual(by_slug.status_code, 401)
+
+        self.client.force_authenticate(user=self.editor)
+        self.assertEqual(self.client.get(detail_url(page)).status_code, 200)
+        self.assertEqual(
+            self.client.get(f'{PAGES_URL}{page.slug}/').status_code, 200
+        )

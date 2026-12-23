@@ -105,11 +105,13 @@ a separate, narrow endpoint and is never merged into `/categories/`,
 caller fetches counts lazily, only for the categories it is currently
 showing.
 
-- `product_count` is active, non-deleted products linked to the category
-  (same definition as `price_range` and the `no_product` filter). Because
-  `Product.categories` is many-to-many, it is computed with a correlated
-  `Subquery`/`Count(distinct=True)`, not a join-based `annotate(Count(...))`,
-  which would multiply rows for a product that is also joined elsewhere.
+- `product_count` is active, non-deleted products directly linked to the
+  category (same definition as the `no_product` filter — exact, not
+  descendant-inclusive; see "Category product listing" below for how that
+  differs from `price_range`). Because `Product.categories` is
+  many-to-many, it is computed with a correlated `Subquery`/
+  `Count(distinct=True)`, not a join-based `annotate(Count(...))`, which
+  would multiply rows for a product that is also joined elsewhere.
 - `subcategory_count` is direct children that are not soft-deleted —
   matching `has_children`'s existing semantics (an inactive-but-not-deleted
   child still counts), not the stricter "active" definition the
@@ -118,6 +120,35 @@ showing.
   category with neither products nor subcategories still appears, with
   both counts at `0`. Authenticated only; not in `public_actions`, since
   nothing on the storefront calls it yet.
+
+### Category product listing (descendant-inclusive)
+
+Data migrated from the old WordPress store tagged a product with its
+whole category chain (leaf and every ancestor), so browsing any category
+in the chain always surfaced the product. The new system tags a product
+with only the category/categories chosen at create time, so the product
+list filter instead expands the *query* to match: `GET
+/api/v1/products/?categories=<id>` (and the `attribute-facets` action,
+which shares the same filterset) matches products in that category *or
+any of its descendants*, via `ProductFilter.filter_categories` (issue
+#905), reusing `get_category_descendant_ids` — the same helper
+`price_range` and the brand-by-category lookup already used. Several ids
+can be given at once (`?categories=1,2,3`); a product tagged into more
+than one of the expanded branches still appears once. An id that does not
+resolve to a non-deleted category contributes nothing (not every
+product). Matching is done through a `Product.categories.through`
+subquery, not a `categories__id__in` join, so it cannot fan out the same
+queryset's `reviews`-based `average_rating`/`total_reviews` annotations.
+
+This is deliberately narrower than it sounds: `GET
+/api/v1/categories/counts/` (`product_count`) and the `no_product`
+category filter stay exact/direct-only (see "Category counts" above) —
+they answer "does this exact category have its own products", a
+different question from "what shows when a customer browses here". A
+parent category can therefore show `product_count: 0` while its product
+list (filtered the same way the storefront page uses) returns products
+from a subcategory — that is expected, not a bug, until/unless a future
+task asks for the two to agree.
 
 ### Brand
 
@@ -159,6 +190,12 @@ storefront: no attribute or value is seeded.
 - Admin endpoints (`/attributes/`, `/attribute-values/`) are guarded by
   Django model permissions (`view_`/`add_`/`change_`/`delete_attribute` and
   `..._attributevalue`).
+- **The Django admin cannot delete attributes** (issue #862): `Attribute`,
+  `AttributeValue` and `ProductAttributeValue` have no admin delete, bulk
+  delete or inline delete box, because the default delete cascades through
+  the product links and erases specifications of active products, which
+  `delete_attribute`/`delete_attribute_value` refuse to do. Deletion goes
+  through the API.
 
 #### Filtering and facets
 
@@ -228,6 +265,8 @@ products after every priced product, in both directions, ordered by id
 only (never by their price). A user who can see the price gets the plain
 price sort. One helper, `product_api.utils.price_visibility.
 can_see_upcoming_prices`, holds the rule for the serializers and the sort.
+
+The `is_zero` filter must not leak it either (issue #871): for a consumer who cannot see the price, `is_zero` only ever matches non-upcoming products (`is_zero=true` never returns an upcoming product, `is_zero=false` never excludes one), so `?is_upcoming=true&is_zero=true` reveals nothing. A user holding `change_product` keeps the true filter.
 
 Enforced at two points (mirroring
 [Manual out-of-stock override](#manual-out-of-stock-override)):
@@ -398,6 +437,10 @@ Inventory should only change through:
 - Adjustment
 
 Never silently modify stock.
+
+Stock on hand counts only active movements (`is_active=True`), the same rule
+the reservation logic uses; the restock insight report (issue #874) follows it,
+so a deactivated movement never changes the stock it shows.
 
 ### Manual out-of-stock override
 
@@ -594,6 +637,11 @@ which is done for order emails but not for emails carrying tokens. An email
 stuck in PROCESSING is marked FAILED and never resent automatically, since
 it may already have been delivered.
 
+The company name in the footer of transactional emails is the deployment
+setting `EMAIL_FOOTER_COMPANY_NAME` (`EMAIL_FOOTER_COMPANY_NAME_SETTINGS`
+in `env.py`, default `Best Technology BD` so existing deployments do not
+change); it is passed to the templates as `footer_company_name`.
+
 ### Order notifications
 
 Internal recipients (`OrderNotificationRecipient`, managed at
@@ -611,6 +659,16 @@ total, admin link) — not a copy of the order; it carries no line items,
 address or phone. Each active, non-deleted recipient gets its own email,
 idempotent per sale, event and recipient. Like customer order emails it is
 queued after commit and never affects the order.
+
+A recipient's email is stored lowercase by `save()` (API, admin, shell) and
+is unique case-insensitively among non-deleted recipients (`Lower("email")`
+constraint), so `Warehouse@example.com` and `warehouse@example.com` are one
+recipient. Collecting active recipients also drops case-variant duplicates.
+
+The currency shown in these emails and in the order confirmation email is
+the deployment setting `STORE_CURRENCY` (`STORE_CURRENCY_SETTINGS` in
+`env.py`, default `BDT`); it is also the fallback currency of competitor
+price comparisons that have no snapshot yet.
 
 ---
 
@@ -685,6 +743,11 @@ replace `CustomerProfile.phone` and later serve as a login credential.
   removed first, so `+88 01712-345678` is accepted and stored as
   `+8801712345678`. A deployment in another country sets its own pattern;
   no code changes.
+- **Model validation (issue #865).** The field carries a validator for the
+  same pattern, so `full_clean()` and the Django admin form refuse a value
+  outside the stored form (e.g. `call me`); the admin form does not strip
+  separators, it expects the stored form. `save()` itself still does not
+  validate and existing rows are not migrated.
 - **Where.** Writable through staff user create/update
   (`/api/v1/users/`), the profile serializer and signup; returned by the
   user list, detail and profile responses. Signup requires it in this form
@@ -710,10 +773,12 @@ replace `CustomerProfile.phone` and later serve as a login credential.
   means no filtering.
 - **Valid or invalid phone (issue #723).**
   `GET /api/v1/customers/?phone_valid=true|false` checks the phone the list
-  shows (`User.phone`, else `CustomerProfile.phone`) with the shared rule
+  shows (`User.phone` only, never `CustomerProfile.phone`, since issue #726)
+  with the shared rule
   (separators ignored, optional leading `+`, 7 to 15 digits): `true` keeps
   the valid ones, `false` the customers that have a phone which is not
-  valid. A customer with no phone is in neither; use `has_phone` for them.
+  valid. A customer without a `User.phone` (including one whose phone exists
+  only on `CustomerProfile.phone`) is in neither; use `has_phone` for them.
 - **Repeat and reachable customers (issue #750).**
   `GET /api/v1/customers/?repeat_customer=true|false` and
   `?reachable=true|false` back the overview cards: `true` returns the
@@ -769,7 +834,10 @@ replace `CustomerProfile.phone` and later serve as a login credential.
   older valid phone is used when the newest is unusable. It only fills an
   empty phone, never overwrites, is safe to run again, and changes neither
   the addresses nor `CustomerProfile.phone`. Rows it cannot fill are skipped
-  and listed by `--report file.csv`: no usable shipping phone (`invalid`), a
+  and listed by `--report file.csv`: no active shipping address with a phone at
+  all (`no_shipping_phone`: no address, billing or inactive only, blank
+  phone; address columns empty), a phone that cannot be converted
+  (`invalid`), a
   number another user already has (`taken_by_other_user`) and a number
   several customers would claim (`claimed_by_several_customers`). The report
   also gives `candidates`, the number of distinct usable phones across the
@@ -939,8 +1007,11 @@ many customers, batch by batch (`sms_api.SmsCampaign`).
 - **Cancel:** a `DRAFT`, `SCHEDULED` or `SENDING` campaign can be cancelled.
   Recipients not yet dispatched are cancelled, and a message created but not
   yet picked up by the send task is failed. A message already handed to the
-  gateway cannot be recalled. A cancelled campaign stays as a record; there
-  is no delete and no restore.
+  gateway cannot be recalled. A `COMPLETED` campaign (every batch created)
+  can still be cancelled while some of its messages are `PENDING`: those are
+  failed, so a one-batch campaign can be stopped before the send task picks
+  the messages up; once none is `PENDING` it is refused. A cancelled
+  campaign stays as a record; there is no delete and no restore.
 - **Preview** (`GET .../preview/`, draft or scheduled): recipients, skipped
   by reason, total SMS parts, up to three rendered samples and warnings: a
   Unicode message costs more parts, and a send time outside 9:00-21:00
@@ -966,6 +1037,13 @@ that are not (necessarily) customers.
   numbers (`SmsContact`: canonical phone, optional name, unique per list).
   The name is unique case-insensitively, deleted names stay taken. It records
   who imported it, when, a free-text `source` and `consent_confirmed`.
+  **Consent per import (issue #868):** every contact also records the
+  consent confirmation of the import that added it (`consent_source`,
+  `consent_confirmed_by`, `consent_confirmed_at`), because numbers appended
+  later may come from another source and another person than the list's
+  own. `POST .../{id}/import/` takes an optional `source` (default: the
+  list's source); the list keeps its original `source`. Contacts that
+  existed before are filled from their list's record by the migration.
 - **Import:** a CSV file (`file`, multipart, UTF-8 with or without a BOM, at
   most 5 MB), an Excel `.xlsx` workbook (same field and cap; recognised by
   its content, not its name; only the first sheet is read, at most 100,000
@@ -1453,6 +1531,12 @@ only**, on both list and detail. The restriction is applied to the queryset
 before filtering, so `?status=DRAFT` and every other filter search within
 the published set and can never surface a draft or a soft-deleted post.
 
+The tag and category lists' `no_blog_post` filter follows the same gate
+(`blog_posts_counted_for`): for a caller with `view_blogpost` every active,
+non-deleted post counts, drafts included, so an editor does not mistake a tag
+used only by a draft for an unused one; for everyone else only published
+posts count, so the lists never reveal what is attached to a draft.
+
 ### Content
 
 - `content` holds HTML and is stored verbatim; the blog owns no markup
@@ -1661,6 +1745,11 @@ type matches its immutable `section_type`. Architecture:
 - **Dependency-guarded delete** (`delete_cmspage`): a page with child
   pages is refused with 400 listing them; deleting the subtree requires
   `?acknowledge=true`.
+- **Management reads need a permission.** `GET /api/v1/cms/pages/` and
+  `/{id or slug}/` return drafts and current composition, so they
+  require authentication and `cms_api.view_cmspage` (issue #849); an
+  anonymous caller gets 401, a user without it 403. The only anonymous
+  page read is `/api/v1/cms/public/pages/`.
 - **Public reads are draft-isolated.**
   `GET /api/v1/cms/public/pages/?path=` serves published pages only:
   content comes from the published revision, and rows referencing
@@ -1981,6 +2070,11 @@ navigation/configuration layer, not a new product or order system:
   delete a category that is still mapped to an active builder step, so a
   category in active use by a builder cannot be silently pulled out from
   under it through the unrelated category API.
+- **The Django admin cannot delete these models** (issue #861): the
+  default admin delete cascades past the guards above, so `Builder`,
+  `BuilderStep`, `BuilderStepCategory` and `BuilderStepGroup` have no admin
+  delete button, bulk delete action or inline delete box. Deletion goes
+  through the API.
 - **A step's eligible-product list is never a superset of what checkout
   can actually sell.** `GET
   /api/v1/system-builder/builders/{slug}/steps/{step}/products/` reuses
@@ -2017,10 +2111,12 @@ and a staff test send; login codes and order messages will use the same
   polled automatically yet, because the provider has not documented their
   format.
 - Retries (3, a minute apart) happen only when a resend cannot deliver
-  the message twice: the request never reached the gateway, an HTTP 5xx,
+  the message twice: the request provably never reached the gateway (a
+  connect timeout or a refused/unresolvable connection), an HTTP 5xx,
   or the Songbird statuses `101` (internal error) and `137` (TPS limit). A
-  read timeout is **never** retried, because the gateway may already have
-  accepted the message. Every other refusal fails the log with the
+  read timeout, or a connection that dropped or was reset after connecting,
+  is **never** retried, because the gateway may already have accepted the
+  message (issue #864). Every other refusal fails the log with the
   gateway's status, text and, when Songbird gives one, its
   `StatusDescription` reason, e.g.
   `Gateway refused the message: -59 REJECTD (IP Not Allowed)` (issue #661).
@@ -2397,17 +2493,63 @@ Customer profile (`customer_api.CustomerProfile`):
 - `convert_customer_to_staff` - required by `POST /api/v1/customers/{id}/convert-to-staff/`
 - `change_customer_phone` - required (with `view_customerprofile`) by `PATCH /api/v1/customers/{id}/phone/`
 
+Product (`product_api.Product`):
+
+- `view_product` - required by `GET /api/v1/products/reports/restock-insight/` (issue #873). The report shows stock on hand and units sold, and used to need only a signed-in user, so a self-registered customer could read it.
+
+Analytics (`analytics_api.VisitorHeartbeat`):
+
+- `view_analytics_report` - required by `GET /api/v1/analytics/live-visitors/` and `GET /api/v1/analytics/traffic/` (issue #872). Both used to need only a signed-in user, so a self-registered customer could read them. The visitor `heartbeat` stays public.
+
 Category (`category_api.Category`):
 
 - `mark_category_as_menu` - required by `POST /api/v1/categories/{id}/mark-as-menu/`
 - `remove_category_from_menu` - required by `POST /api/v1/categories/{id}/remove-from-menu/`
 
-Menu visibility of a single category can only be changed by a user holding
-the matching permission. Holding one of the two permissions does not grant
-the other. Superusers hold every permission implicitly.
+Menu visibility of a category can only be changed by a user holding the
+matching permission, whichever endpoint it comes through: the single
+`mark-as-menu`/`remove-from-menu` actions, `POST /api/v1/categories/bulk-menu-update/`
+(`show_in_menu: true` needs `mark_category_as_menu`, `false` needs
+`remove_category_from_menu`), and a `show_in_menu` value that changes the
+stored one on create or update. Holding one of the two permissions does not
+grant the other. Superusers hold every permission implicitly.
 
-The remaining category endpoints, including `bulk-menu-update`, keep
-requiring authentication only.
+Category writes require the standard model permissions (issue #835), the
+same as the endpoints fixed in #626; before, any signed-in user, including a
+self-registered CUSTOMER, could create, edit, delete and reorder categories:
+
+- `POST /api/v1/categories/` - `add_category`
+- `PUT`/`PATCH /api/v1/categories/{id}/` - `change_category`
+- `DELETE /api/v1/categories/{id}/` - `delete_category`
+- `reorder`, `featured/reorder`, and the featured-icon upload (`POST`) and
+  removal (`DELETE`, both on `/api/v1/categories/{id}/featured-icon/`) -
+  `change_category`. An icon cannot be removed while its category is
+  featured, or when it has none (issue #840).
+
+Reads (list, retrieve, roots, children, path, price-range, featured) are
+unchanged, and so are the featured actions with their own permissions
+(`mark_category_as_featured`, `remove_category_from_featured`).
+
+#### Deleting categories in bulk
+
+`POST /api/v1/categories/bulk-delete/` (`delete_category`, issue #837) takes
+`{"ids": [...], "dry_run": false}` with 1-100 ids. It applies the single
+delete rule to each category on its own, through the same function
+(`get_category_delete_blockers`), so a category cannot be deleted while it is
+featured, or while it has an active subcategory, product, blog post,
+supplier or System Builder step mapping. Inactive or soft-deleted
+dependencies do not block.
+
+- One blocked category never blocks the others; the response lists
+  `deleted`, `skipped` (with every reason per category, in the single-delete
+  messages) and `not_found` (unknown or already deleted ids), plus counts.
+- Children are processed before their parents, so a parent selected together
+  with all of its deletable children is deleted as well. A parent with an
+  unselected, or blocked, active child stays blocked (`subcategories`).
+- Each category is locked and re-checked inside its own transaction, then
+  soft-deleted like the single delete.
+- `dry_run: true` returns the same report and deletes nothing, so the admin
+  can preview the result.
 
 Content Security (`content_security_api`):
 

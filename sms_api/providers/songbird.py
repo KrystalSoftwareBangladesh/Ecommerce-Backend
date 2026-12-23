@@ -18,6 +18,7 @@ registered as a mask, so it delivers it from its own number (issues #753,
 from django.conf import settings
 
 import requests
+from urllib3.exceptions import ConnectTimeoutError, MaxRetryError
 
 from EcommerceBackend.core.phone import normalize_phone
 
@@ -39,6 +40,24 @@ def to_songbird_number(phone):
     if digits.startswith("0"):
         digits = "88" + digits
     return digits
+
+
+def _never_reached_gateway(exc):
+    """
+    True only when the failure proves the request was not sent: a connect
+    timeout, or a refused/unresolvable connection (urllib3 raises
+    ``NewConnectionError``, a ``ConnectTimeoutError``, while still
+    connecting). Any other ``ConnectionError`` (a dropped or reset
+    connection, a remote that hung up) can happen after the gateway
+    already received the message, so it is not safe to resend.
+    """
+    if isinstance(exc, requests.ConnectTimeout):
+        return True
+    cause = exc.args[0] if exc.args else None
+    return (
+        isinstance(cause, MaxRetryError)
+        and isinstance(cause.reason, ConnectTimeoutError)
+    )
 
 
 class SongbirdSmsProvider(SmsProvider):
@@ -72,10 +91,18 @@ class SongbirdSmsProvider(SmsProvider):
                 timeout=self.timeout,
             )
         except requests.ConnectionError as exc:
-            # Includes a connect timeout: the gateway never got it.
+            if _never_reached_gateway(exc):
+                raise SmsDeliveryError(
+                    "Could not reach the SMS gateway "
+                    f"({type(exc).__name__}).",
+                    retryable=True,
+                ) from exc
+            # Dropped after the request may have been sent: like a read
+            # timeout, a resend could deliver the message twice.
             raise SmsDeliveryError(
-                f"Could not reach the SMS gateway ({type(exc).__name__}).",
-                retryable=True,
+                "The connection to the SMS gateway failed "
+                f"({type(exc).__name__}). The message may have been sent, "
+                "so it was not retried.",
             ) from exc
         except requests.Timeout as exc:
             # A read timeout: the gateway may already have accepted

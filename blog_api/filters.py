@@ -3,7 +3,10 @@ import django_filters
 from django.db.models import Exists, OuterRef
 
 from blog_api.models import BlogPost, BlogTag
-from blog_api.services import is_blog_tag_name_appropriate
+from blog_api.services import (
+    blog_posts_counted_for,
+    is_blog_tag_name_appropriate,
+)
 
 
 class BlogPostFilter(django_filters.FilterSet):
@@ -68,8 +71,9 @@ class BlogTagFilter(django_filters.FilterSet):
     no_blog_post = django_filters.BooleanFilter(
         method='filter_no_blog_post',
         help_text=(
-            'If true, only tags with no active blog post; '
-            'if false, only tags with at least one.'
+            'If true, only tags with no visible blog post; '
+            'if false, only tags with at least one. Drafts count only '
+            'for callers who can view them.'
         ),
     )
     inappropriate = django_filters.BooleanFilter(
@@ -88,11 +92,9 @@ class BlogTagFilter(django_filters.FilterSet):
         fields = ['is_active']
 
     def filter_no_blog_post(self, queryset, name, value):
-        condition = BlogPost.objects.filter(
-            tags=OuterRef('pk'),
-            is_active=True,
-            deleted_at__isnull=True,
-        )
+        condition = blog_posts_counted_for(
+            getattr(self.request, 'user', None),
+        ).filter(tags=OuterRef('pk'))
         if value is True:
             return queryset.filter(~Exists(condition))
         elif value is False:

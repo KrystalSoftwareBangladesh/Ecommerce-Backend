@@ -4,7 +4,7 @@ from unittest import mock
 
 from django.conf import settings
 from django.template import TemplateSyntaxError
-from django.test import TestCase, override_settings
+from django.test import TestCase, TransactionTestCase, override_settings
 from django.utils import timezone
 
 from email_api.constants import EmailStatus, EmailType
@@ -107,6 +107,26 @@ class SendTaskTest(EmailTestBase):
         email_log.refresh_from_db()
         self.assertEqual(email_log.status, EmailStatus.FAILED)
         self.assertIn("TemplateSyntaxError", email_log.error_message)
+
+
+class EmailFooterTest(EmailTestBase):
+    def _html(self):
+        from django.core import mail
+
+        email_log = self._log()
+        context = {"customer_name": "Karim", "invoice_number": "INV-1"}
+        EmailService.send(email_log, context)
+        return mail.outbox[-1].alternatives[0][0]
+
+    def test_footer_defaults_to_current_company_name(self):
+        self.assertIn("Best Technology BD. All rights reserved.", self._html())
+
+    def test_footer_uses_the_company_name_setting(self):
+        with self.settings(EMAIL_FOOTER_COMPANY_NAME="Zayrah Life"):
+            html = self._html()
+
+        self.assertIn("Zayrah Life. All rights reserved.", html)
+        self.assertNotIn("Best Technology BD", html)
 
 
 class RecoverStaleEmailLogsTest(EmailTestBase):
@@ -300,6 +320,21 @@ class OrderPlacedNotificationTest(OrderNotificationTestBase):
             context["order_admin_url"],
             f"https://shop.example/admin/orders/{sale.id}/",
         )
+
+    def test_currency_comes_from_the_store_currency_setting(self):
+        self._recipient("ops@example.com")
+        self._create_sale()
+        self._create_sale()
+        with self.settings(STORE_CURRENCY="USD"):
+            self._create_sale()
+
+        currencies = [
+            log.metadata["context"]["currency"]
+            for log in self._notification_logs(
+                EmailType.ORDER_PLACED_NOTIFICATION
+            ).order_by("id")
+        ]
+        self.assertEqual(currencies, ["BDT", "BDT", "USD"])
 
     def test_no_recipients_queues_nothing(self):
         self._create_sale()
@@ -1970,3 +2005,111 @@ class EmailSendRetryTest(TestCase):
         self.assertEqual(log.status, EmailStatus.FAILED)
         self.assertIn("not resent", log.error_message)
         self.assertTrue(result.failed())
+
+
+class OrderNotificationRecipientEmailCaseTest(TestCase):
+    def _create(self, email, **kwargs):
+        from email_api.models import OrderNotificationRecipient
+
+        return OrderNotificationRecipient.objects.create(
+            email=email, **kwargs
+        )
+
+    def test_save_stores_the_email_lowercase(self):
+        recipient = self._create("  Warehouse@Example.com ")
+
+        recipient.refresh_from_db()
+        self.assertEqual(recipient.email, "warehouse@example.com")
+
+    def test_database_rejects_a_case_variant_of_a_live_recipient(self):
+        from django.core.exceptions import ValidationError
+        from django.db import IntegrityError, transaction
+        from email_api.models import OrderNotificationRecipient
+
+        self._create("warehouse@example.com")
+        duplicate = OrderNotificationRecipient(email="Warehouse@example.com")
+
+        with self.assertRaises(ValidationError):
+            duplicate.full_clean()
+        # A bulk insert skips save(), so the constraint itself must hold.
+        with self.assertRaises(IntegrityError), transaction.atomic():
+            OrderNotificationRecipient.objects.bulk_create([
+                OrderNotificationRecipient(email="WAREHOUSE@example.com")
+            ])
+
+    def test_a_deleted_recipient_does_not_block_the_address(self):
+        from django.utils import timezone as tz
+
+        self._create("warehouse@example.com", deleted_at=tz.now())
+
+        self._create("Warehouse@example.com")
+
+    def test_collecting_recipients_drops_case_variant_duplicates(self):
+        from email_api.services.order_notification import (
+            get_active_order_notification_emails,
+        )
+
+        # The constraint now blocks such rows, so feed the safety net the
+        # rows an older database could still hold.
+        rows = [(1, "Ops@Example.com"), (2, "ops@example.com"),
+                (3, "other@example.com")]
+        with mock.patch(
+            "email_api.services.order_notification"
+            ".OrderNotificationRecipient.objects"
+        ) as manager:
+            manager.filter.return_value.order_by.return_value \
+                .values_list.return_value = rows
+            result = get_active_order_notification_emails()
+
+        self.assertEqual(
+            result, [(1, "ops@example.com"), (3, "other@example.com")]
+        )
+
+
+class OrderNotificationRecipientMigrationTest(TransactionTestCase):
+    migrate_from = [("email_api", "0013_emailcampaign_emaillog_campaign_and_more")]
+    migrate_to = [("email_api", "0014_order_notification_recipient_email_ci")]
+
+    def _migrate(self, targets):
+        from django.db import connection
+        from django.db.migrations.executor import MigrationExecutor
+
+        executor = MigrationExecutor(connection)
+        executor.migrate(targets)
+        return executor.loader.project_state(targets).apps
+
+    def tearDown(self):
+        from django.core.management import call_command
+
+        call_command("migrate", verbosity=0)
+
+    def test_case_variants_are_merged_and_emails_lowercased(self):
+        old_apps = self._migrate(self.migrate_from)
+        Recipient = old_apps.get_model(
+            "email_api", "OrderNotificationRecipient"
+        )
+        paused = Recipient.objects.create(
+            email="Ops@example.com", is_active=False
+        )
+        active = Recipient.objects.create(email="ops@example.com")
+        later = Recipient.objects.create(email="OPS@example.com")
+        mixed = Recipient.objects.create(email="Mixed@Example.com")
+
+        with mock.patch("builtins.print"):
+            new_apps = self._migrate(self.migrate_to)
+        Recipient = new_apps.get_model(
+            "email_api", "OrderNotificationRecipient"
+        )
+
+        live = Recipient.objects.filter(deleted_at__isnull=True)
+        self.assertEqual(
+            sorted(live.values_list("pk", "email")),
+            sorted([(active.pk, "ops@example.com"),
+                    (mixed.pk, "mixed@example.com")]),
+        )
+        self.assertTrue(
+            Recipient.objects.get(pk=paused.pk).deleted_at is not None
+        )
+        self.assertTrue(
+            Recipient.objects.get(pk=later.pk).deleted_at is not None
+        )

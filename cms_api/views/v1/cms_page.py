@@ -20,10 +20,7 @@ from rest_framework.decorators import action
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 
-from EcommerceBackend.core.permission import (
-    ModelPermissionAccess,
-    PublicReadPermissionMixin,
-)
+from EcommerceBackend.core.permission import ModelPermissionAccess
 
 from cms_api.models import CmsPage
 from cms_api.serializers.cms_page import (
@@ -72,8 +69,14 @@ def _base_revision_id(request):
 
 
 @extend_schema(tags=["CMS Pages"])
-class CmsPageViewSet(PublicReadPermissionMixin, viewsets.ModelViewSet):
-    """Page CRUD, lifecycle, revisions and composition writes."""
+class CmsPageViewSet(viewsets.ModelViewSet):
+    """Page CRUD, lifecycle, revisions and composition writes.
+
+    Every action, reads included, needs authentication and a model
+    permission (``view_cmspage`` for ``list``/``retrieve``): this
+    viewset returns drafts and current composition. The anonymous
+    read path is ``CmsPagePublicViewSet`` (``/cms/public/pages/``).
+    """
 
     permission_classes = [IsAuthenticated, ModelPermissionAccess]
     custom_permissions = {

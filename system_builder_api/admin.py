@@ -9,13 +9,26 @@ from system_builder_api.models import (
 )
 
 
-class BuilderStepCategoryInline(admin.TabularInline):
+class NoAdminDeleteMixin:
+    """
+    Removes every hard-delete path from the Django admin (the delete
+    button, the bulk action and inline delete boxes). Deleting goes
+    through the guarded API services (`delete_builder` and friends); the
+    default admin delete would cascade past their dependency checks
+    (issue #861).
+    """
+
+    def has_delete_permission(self, request, obj=None):
+        return False
+
+
+class BuilderStepCategoryInline(NoAdminDeleteMixin, admin.TabularInline):
     model = BuilderStepCategory
     extra = 1
     fields = ("category", "include_descendants", "display_order", "is_active")
 
 
-class BuilderStepInline(admin.TabularInline):
+class BuilderStepInline(NoAdminDeleteMixin, admin.TabularInline):
     model = BuilderStep
     extra = 0
     fields = (
@@ -25,14 +38,14 @@ class BuilderStepInline(admin.TabularInline):
     show_change_link = True
 
 
-class BuilderStepGroupInline(admin.TabularInline):
+class BuilderStepGroupInline(NoAdminDeleteMixin, admin.TabularInline):
     model = BuilderStepGroup
     extra = 0
     fields = ("name", "display_order", "is_active")
 
 
 @admin.register(Builder)
-class BuilderAdmin(admin.ModelAdmin):
+class BuilderAdmin(NoAdminDeleteMixin, admin.ModelAdmin):
     list_display = ("name", "slug", "is_active", "created_at")
     list_filter = ("is_active",)
     search_fields = ("name", "slug")
@@ -51,7 +64,7 @@ class BuilderAdmin(admin.ModelAdmin):
 
 
 @admin.register(BuilderStep)
-class BuilderStepAdmin(admin.ModelAdmin):
+class BuilderStepAdmin(NoAdminDeleteMixin, admin.ModelAdmin):
     list_display = (
         "name", "builder", "group", "display_order", "is_required",
         "minimum_quantity", "maximum_quantity", "is_active",
@@ -73,7 +86,7 @@ class BuilderStepAdmin(admin.ModelAdmin):
 
 
 @admin.register(BuilderStepCategory)
-class BuilderStepCategoryAdmin(admin.ModelAdmin):
+class BuilderStepCategoryAdmin(NoAdminDeleteMixin, admin.ModelAdmin):
     list_display = (
         "builder_step", "category", "include_descendants",
         "display_order", "is_active",
@@ -87,7 +100,7 @@ class BuilderStepCategoryAdmin(admin.ModelAdmin):
 
 
 @admin.register(BuilderStepGroup)
-class BuilderStepGroupAdmin(admin.ModelAdmin):
+class BuilderStepGroupAdmin(NoAdminDeleteMixin, admin.ModelAdmin):
     list_display = ("name", "builder", "display_order", "is_active")
     list_filter = ("builder", "is_active")
     search_fields = ("name",)

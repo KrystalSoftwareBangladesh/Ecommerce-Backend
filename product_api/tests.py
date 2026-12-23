@@ -1,18 +1,27 @@
 import os
 import tempfile
+from decimal import Decimal
 from io import BytesIO, StringIO
 from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Permission
 from django.core.management import call_command
+from django.db import connection
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import TestCase
+from django.urls import reverse
+from django.utils import timezone
+from django.test.utils import CaptureQueriesContext
 from PIL import Image as PilImage
 from rest_framework import status
+from rest_framework.exceptions import NotFound
 from rest_framework.test import APIClient
 
+from EcommerceBackend.core.choices import ModerationStatus
 from category_api.models import Category
+from customer_api.models import CustomerProfile
+from inventory_api.models import InventoryMovement, MovementType
 from product_api.models import (
     Attribute,
     AttributeValue,
@@ -22,7 +31,10 @@ from product_api.models import (
     ProductPriceHistory,
     ProductVariant,
 )
+from review_api.models import Review
+from sale_api.models import Sale, SaleItem, SaleStatus
 from product_api.services import (
+    get_product_categories,
     get_product_image_optimize_run,
     get_product_image_recalc_run,
     record_product_image_recalc_batch,
@@ -302,6 +314,199 @@ class ProductIsOutOfStockFilterTests(TestCase):
 
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.assertEqual(response.data['count'], 2)
+
+
+class ProductCategoryDescendantFilterTests(TestCase):
+    """
+    A category's products are its own plus every descendant category's
+    (issue #905), so a product tagged only to a subcategory still shows
+    up when browsing any of its ancestors.
+    """
+
+    def setUp(self):
+        self.client = APIClient()
+        self.user = get_user_model().objects.create_user(
+            email='category-filter-tester@example.com',
+            username='category-filter-tester',
+            password='secret123',
+        )
+        self.client.force_authenticate(user=self.user)
+
+        self.root = Category.objects.create(name='Components', slug='components')
+        self.parent = Category.objects.create(
+            name='Processors', slug='processors', parent=self.root,
+        )
+        self.leaf = Category.objects.create(
+            name='AMD Processors', slug='amd-processors', parent=self.parent,
+        )
+        self.sibling = Category.objects.create(
+            name='Intel Processors', slug='intel-processors', parent=self.parent,
+        )
+
+        self.leaf_product = Product.objects.create(
+            name='Ryzen 7', slug='ryzen-7', current_selling_price='250.00',
+        )
+        self.leaf_product.categories.set([self.leaf])
+
+        self.chain_product = Product.objects.create(
+            name='Ryzen 9', slug='ryzen-9', current_selling_price='450.00',
+        )
+        self.chain_product.categories.set(
+            [self.leaf, self.parent, self.root]
+        )
+
+        self.sibling_product = Product.objects.create(
+            name='Core i7', slug='core-i7', current_selling_price='300.00',
+        )
+        self.sibling_product.categories.set([self.sibling])
+
+    def _names(self, response):
+        return {item['name'] for item in response.data['results']}
+
+    def test_leaf_tagged_product_shows_under_every_ancestor(self):
+        for category in (self.leaf, self.parent, self.root):
+            response = self.client.get(
+                f'/api/v1/products/?categories={category.id}'
+            )
+            self.assertIn(
+                'Ryzen 7', self._names(response),
+                f'Ryzen 7 missing under {category.name}',
+            )
+
+    def test_leaf_tagged_product_does_not_show_under_sibling(self):
+        response = self.client.get(
+            f'/api/v1/products/?categories={self.sibling.id}'
+        )
+
+        self.assertNotIn('Ryzen 7', self._names(response))
+        self.assertIn('Core i7', self._names(response))
+
+    def test_product_tagged_to_the_whole_chain_appears_once(self):
+        response = self.client.get(
+            f'/api/v1/products/?categories={self.root.id}'
+        )
+
+        names = [item['name'] for item in response.data['results']]
+        self.assertEqual(names.count('Ryzen 9'), 1)
+        # Every product in the tree: Ryzen 7, Ryzen 9 and Core i7.
+        self.assertEqual(response.data['count'], 3)
+
+    def test_overlapping_category_ids_return_no_duplicates(self):
+        response = self.client.get(
+            f'/api/v1/products/?categories={self.leaf.id},{self.parent.id},{self.root.id}'  # noqa: E501
+        )
+
+        names = [item['name'] for item in response.data['results']]
+        self.assertEqual(names.count('Ryzen 9'), 1)
+        self.assertEqual(response.data['count'], 3)
+
+    def test_review_aggregates_are_not_inflated_by_the_category_expansion(self):
+        reviewers = [
+            get_user_model().objects.create_user(
+                email=f'reviewer-{i}@example.com',
+                username=f'reviewer-{i}',
+                password='secret123',
+            )
+            for i in range(2)
+        ]
+        for reviewer, rating in zip(reviewers, (4, 5)):
+            Review.objects.create(
+                product=self.chain_product,
+                created_by=reviewer,
+                updated_by=reviewer,
+                rating=rating,
+                title='Title',
+                body='Body',
+                status=ModerationStatus.APPROVED,
+            )
+
+        response = self.client.get(
+            f'/api/v1/products/?categories={self.root.id}'
+        )
+
+        result = next(
+            item for item in response.data['results']
+            if item['name'] == 'Ryzen 9'
+        )
+        self.assertEqual(result['total_reviews'], 2)
+        self.assertEqual(result['average_rating'], 4.5)
+
+    def test_unknown_category_id_returns_no_products(self):
+        response = self.client.get('/api/v1/products/?categories=999999')
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data['count'], 0)
+
+    def test_soft_deleted_subcategory_is_not_expanded_into(self):
+        self.leaf.soft_delete()
+
+        response = self.client.get(
+            f'/api/v1/products/?categories={self.parent.id}'
+        )
+
+        self.assertNotIn('Ryzen 7', self._names(response))
+
+
+class ProductIsZeroUpcomingPriceTests(TestCase):
+    """The is_zero filter must not reveal a hidden upcoming price."""
+
+    def setUp(self):
+        User = get_user_model()
+        self.client = APIClient()
+        self.customer = User.objects.create_user(
+            email='zero-customer@example.com', username='zero-customer',
+            password='secret123',
+        )
+        self.staff = User.objects.create_user(
+            email='zero-staff@example.com', username='zero-staff',
+            password='secret123', is_staff=True,
+        )
+        self.staff.user_permissions.add(
+            Permission.objects.get(codename='change_product')
+        )
+        self.upcoming_zero = Product.objects.create(
+            name='Upcoming Zero', current_selling_price='0.00',
+            slug='upcoming-zero', is_upcoming=True,
+        )
+        self.upcoming_paid = Product.objects.create(
+            name='Upcoming Paid', current_selling_price='9.00',
+            slug='upcoming-paid', is_upcoming=True,
+        )
+        self.released_zero = Product.objects.create(
+            name='Released Zero', current_selling_price='0.00',
+            slug='released-zero',
+        )
+
+    def _slugs(self, query):
+        response = self.client.get(f'/api/v1/products/?{query}')
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        return {row['slug'] for row in response.data['results']}
+
+    def test_customer_cannot_probe_upcoming_price_with_is_zero(self):
+        self.client.force_authenticate(user=self.customer)
+        self.assertEqual(
+            self._slugs('is_upcoming=true&is_zero=true'), set()
+        )
+        # Both upcoming products stay listed whatever the price.
+        self.assertEqual(
+            self._slugs('is_upcoming=true&is_zero=false'),
+            {'upcoming-zero', 'upcoming-paid'},
+        )
+        self.assertEqual(
+            self._slugs('is_zero=true'), {'released-zero'}
+        )
+
+    def test_anonymous_cannot_probe_upcoming_price_with_is_zero(self):
+        self.assertEqual(
+            self._slugs('is_upcoming=true&is_zero=true'), set()
+        )
+
+    def test_staff_who_can_set_prices_keep_the_true_filter(self):
+        self.client.force_authenticate(user=self.staff)
+        self.assertEqual(
+            self._slugs('is_upcoming=true&is_zero=true'),
+            {'upcoming-zero'},
+        )
 
 
 class ProductIsUpcomingFilterTests(TestCase):
@@ -1045,6 +1250,76 @@ class ProductImageApiTests(TestCase):
             ProductImage.objects.filter(is_active=True).count(),
             0,
         )
+
+
+class ProductImageQueryCountTests(TestCase):
+    """Image list and reorder responses must not query per image."""
+
+    def setUp(self):
+        self.client = APIClient()
+        self.user = get_user_model().objects.create_superuser(
+            email='image_queries@example.com',
+            username='image_queries',
+            password='secret123',
+        )
+        self.client.force_authenticate(user=self.user)
+        self.product = Product.objects.create(
+            name='Image Product',
+            current_selling_price='10.00',
+            slug='image-query-product',
+        )
+
+    def _create_test_image(self, filename='test.png'):
+        buffer = BytesIO()
+        PilImage.new('RGB', (100, 100), color=(255, 0, 0)).save(
+            buffer, format='PNG',
+        )
+        return SimpleUploadedFile(
+            filename, buffer.getvalue(), content_type='image/png',
+        )
+
+    def _create_images(self, count):
+        return [
+            ProductImage.objects.create(
+                product=self.product,
+                image=self._create_test_image(f'image-{index}.png'),
+                alt_text=f'Image {index}',
+                display_order=index,
+            )
+            for index in range(1, count + 1)
+        ]
+
+    def _count_queries(self, call):
+        with CaptureQueriesContext(connection) as queries:
+            response = call()
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        return len([
+            query for query in queries.captured_queries
+            if query['sql'].lstrip().upper().startswith('SELECT')
+        ])
+
+    def test_product_images_action_query_count_does_not_grow(self):
+        self._create_images(2)
+        url = f'/api/v1/products/{self.product.id}/product-images/'
+        small = self._count_queries(lambda: self.client.get(url))
+        self._create_images(4)
+        large = self._count_queries(lambda: self.client.get(url))
+        self.assertEqual(small, large)
+
+    def test_reorder_query_count_does_not_grow(self):
+        images = self._create_images(2)
+        url = f'/api/v1/product-images/{images[0].id}/reorder/'
+        small = self._count_queries(
+            lambda: self.client.post(url, {'display_order': 1}, format='json')
+        )
+        images += self._create_images(4)
+        large = self._count_queries(
+            lambda: self.client.post(url, {'display_order': 1}, format='json')
+        )
+        # Only SELECTs are counted: reorder writes each image once by
+        # design, but reading must not cost a query per image.
+        self.assertEqual(small, large)
+
 
 
 class ProductImageBusinessRuleTests(TestCase):
@@ -1831,6 +2106,55 @@ def _grant_perms(user, *codenames):
     return get_user_model().objects.get(pk=user.pk)
 
 
+class GetProductCategoriesServiceTests(TestCase):
+    def setUp(self):
+        self.gadget = Category.objects.create(name='Gadget', slug='gadget')
+        self.product = Product.objects.create(
+            name='Reader', slug='reader', current_selling_price=10,
+        )
+        self.product.categories.add(self.gadget)
+        self.bare = Product.objects.create(
+            name='Bare', slug='bare', current_selling_price=10,
+        )
+
+    def test_looks_up_by_ids_in_request_order(self):
+        result = get_product_categories(
+            product_ids=[self.bare.pk, self.product.pk],
+        )
+
+        self.assertEqual(
+            [entry['product_id'] for entry in result],
+            [self.bare.pk, self.product.pk],
+        )
+        self.assertEqual(list(result[0]['categories']), [])
+        self.assertEqual(list(result[1]['categories']), [self.gadget])
+
+    def test_looks_up_by_slugs(self):
+        result = get_product_categories(slugs=['reader'])
+
+        self.assertEqual(result[0]['product_slug'], 'reader')
+        self.assertEqual(result[0]['product_id'], self.product.pk)
+
+    def test_an_unknown_product_raises_not_found(self):
+        with self.assertRaises(NotFound):
+            get_product_categories(product_ids=[self.product.pk, 999999])
+
+    def test_an_inactive_product_raises_not_found(self):
+        Product.objects.filter(pk=self.bare.pk).update(is_active=False)
+
+        with self.assertRaises(NotFound):
+            get_product_categories(slugs=['bare'])
+
+    def test_categories_are_prefetched(self):
+        with CaptureQueriesContext(connection) as queries:
+            result = get_product_categories(
+                product_ids=[self.bare.pk, self.product.pk],
+            )
+            [list(entry['categories']) for entry in result]
+
+        self.assertEqual(len(queries), 2)
+
+
 class AttributeValueServiceTests(TestCase):
     def setUp(self):
         self.capacity = Attribute.objects.create(name='Capacity')
@@ -2530,3 +2854,158 @@ class ProductPriceSortHidesUpcomingPriceTests(TestCase):
             ['Upcoming Top', 'Pricey', 'Upcoming Mid',
              'Cheap', 'Upcoming Low'],
         )
+
+
+class AttributeAdminDeleteGuardTests(TestCase):
+    """The Django admin must not hard-delete attributes (issue #862)."""
+
+    def setUp(self):
+        self.admin_user = get_user_model().objects.create_superuser(
+            email='attr-admin@example.com', username='attr-admin',
+            password='secret123',
+        )
+        self.client.force_login(self.admin_user)
+        self.attribute = Attribute.objects.create(name='Socket')
+        self.value, _ = get_or_create_attribute_value(
+            attribute=self.attribute, value='AM5',
+        )
+        self.product = Product.objects.create(
+            name='Board', current_selling_price='10.00', slug='board',
+        )
+        self.link = ProductAttributeValue.objects.create(
+            product=self.product, value=self.value,
+        )
+
+    def _post_delete(self, name, obj):
+        url = reverse(
+            f'admin:product_api_{name}_delete', args=[obj.pk]
+        )
+        return self.client.post(url, {'post': 'yes'})
+
+    def test_attribute_delete_is_refused(self):
+        self.assertEqual(
+            self._post_delete('attribute', self.attribute).status_code, 403
+        )
+        self.assertTrue(
+            Attribute.objects.filter(pk=self.attribute.pk).exists()
+        )
+        self.assertTrue(
+            ProductAttributeValue.objects.filter(pk=self.link.pk).exists()
+        )
+
+    def test_attribute_value_delete_is_refused(self):
+        self.assertEqual(
+            self._post_delete('attributevalue', self.value).status_code, 403
+        )
+        self.assertTrue(
+            ProductAttributeValue.objects.filter(pk=self.link.pk).exists()
+        )
+
+    def test_product_attribute_link_delete_is_refused(self):
+        self.assertEqual(
+            self._post_delete(
+                'productattributevalue', self.link
+            ).status_code,
+            403,
+        )
+        self.assertTrue(
+            ProductAttributeValue.objects.filter(pk=self.link.pk).exists()
+        )
+
+    def test_bulk_delete_action_is_not_offered(self):
+        self.client.post(
+            reverse('admin:product_api_attribute_changelist'),
+            {
+                'action': 'delete_selected',
+                '_selected_action': [self.attribute.pk],
+                'post': 'yes',
+            },
+        )
+        self.assertTrue(
+            Attribute.objects.filter(pk=self.attribute.pk).exists()
+        )
+
+
+class RestockInsightApiTests(TestCase):
+    # cover_days=90 flags a product with 1 unit left against 10 sold.
+    URL = '/api/v1/products/reports/restock-insight/?cover_days=90'
+
+    def setUp(self):
+        User = get_user_model()
+        self.client = APIClient()
+        self.customer_user = User.objects.create_user(
+            email='shopper@example.com', username='shopper',
+            password='secret123', role='CUSTOMER',
+        )
+        self.customer = CustomerProfile.objects.create(
+            user=self.customer_user
+        )
+        self.staff = User.objects.create_user(
+            email='restock-staff@example.com', username='restockstaff',
+            password='secret123', is_staff=True,
+        )
+        self.staff.user_permissions.add(
+            Permission.objects.get(codename='view_product')
+        )
+        self.product = Product.objects.create(
+            name='Restock Product', current_selling_price='10.00',
+            slug='restock-product',
+        )
+        self.variant = ProductVariant.objects.create(
+            product=self.product, sku='RESTOCK-1',
+        )
+        sale = Sale.objects.create(
+            customer=self.customer,
+            sale_date=timezone.now().date(),
+            status=SaleStatus.PENDING,
+            channel=Sale.SaleChannel.WEBSITE,
+            subtotal_amount=Decimal('100.00'),
+            shipping_amount=Decimal('0.00'),
+            total_amount=Decimal('100.00'),
+        )
+        SaleItem.objects.create(
+            sale=sale, product_variant=self.variant, quantity=10,
+            unit_price=Decimal('10.00'), line_total=Decimal('100.00'),
+        )
+
+    def _movement(self, quantity, **extra):
+        return InventoryMovement.objects.create(
+            product_variant=self.variant, quantity=quantity,
+            movement_type=MovementType.OPENING, **extra
+        )
+
+    def test_it_refuses_an_anonymous_request(self):
+        resp = self.client.get(self.URL)
+        self.assertEqual(resp.status_code, status.HTTP_401_UNAUTHORIZED)
+
+    def test_it_refuses_a_customer_account(self):
+        self._movement(1)
+        self.client.force_authenticate(user=self.customer_user)
+        resp = self.client.get(self.URL)
+        self.assertEqual(resp.status_code, status.HTTP_403_FORBIDDEN)
+
+    def test_it_refuses_staff_without_view_product(self):
+        other = get_user_model().objects.create_user(
+            email='nopermission@example.com', username='nopermission',
+            password='secret123', is_staff=True,
+        )
+        self.client.force_authenticate(user=other)
+        resp = self.client.get(self.URL)
+        self.assertEqual(resp.status_code, status.HTTP_403_FORBIDDEN)
+
+    def test_it_serves_staff_holding_view_product(self):
+        self._movement(1)
+        self.client.force_authenticate(user=self.staff)
+        resp = self.client.get(self.URL)
+        self.assertEqual(resp.status_code, status.HTTP_200_OK)
+        self.assertEqual(len(resp.data['data']['products']), 1)
+
+    def test_stock_ignores_inactive_movements(self):
+        self._movement(1)
+        self._movement(1000, is_active=False)
+        self.client.force_authenticate(user=self.staff)
+        resp = self.client.get(self.URL)
+        self.assertEqual(resp.status_code, status.HTTP_200_OK)
+        products = resp.data['data']['products']
+        self.assertEqual(len(products), 1)
+        self.assertEqual(products[0]['current_stock'], 1)
