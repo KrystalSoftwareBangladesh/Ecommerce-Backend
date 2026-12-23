@@ -28,6 +28,9 @@ class CmsPagePublicTestCase(APITestCase):
     def get_page(self, path):
         return self.client.get(PUBLIC_URL, {'path': path})
 
+    def get_page_by_slug(self, slug):
+        return self.client.get(PUBLIC_URL, {'slug': slug})
+
 
 class PublicDetailTests(CmsPagePublicTestCase):
     def test_published_page_resolves_its_path(self):
@@ -96,6 +99,64 @@ class PublicDetailTests(CmsPagePublicTestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.data['slug'], 'about')
         self.assertEqual(response.data['path'], '/about/')
+
+
+class PublicSlugLookupTests(CmsPagePublicTestCase):
+    """``?slug=`` (issue #907): a caller with only one URL segment."""
+
+    def test_published_page_resolves_by_its_own_slug(self):
+        page = self.published_page(slug='about-us', title='About us')
+
+        response = self.get_page_by_slug('about-us')
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data['title'], 'About us')
+        self.assertEqual(response.data['path'], page.url_path)
+
+    def test_unpublished_page_is_not_served_by_slug(self):
+        factories.page(self.owner, slug='draft')
+
+        response = self.get_page_by_slug('draft')
+
+        self.assertEqual(response.status_code, 404)
+
+    def test_archived_page_is_not_served_by_slug(self):
+        page = self.published_page(slug='old')
+        archive_page(page=page, user=self.owner)
+
+        response = self.get_page_by_slug('old')
+
+        self.assertEqual(response.status_code, 404)
+
+    def test_unknown_slug_is_not_found(self):
+        response = self.get_page_by_slug('missing')
+
+        self.assertEqual(response.status_code, 404)
+
+    def test_slug_resolves_the_published_slug_after_a_draft_slug_change(self):
+        page = self.published_page(slug='about', title='About us')
+        page.refresh_from_db()
+        page.slug = 'about-v2'
+        page.save()
+        page.save_revision(user=self.owner)
+
+        published = self.get_page_by_slug('about')
+        draft = self.get_page_by_slug('about-v2')
+
+        self.assertEqual(published.status_code, 200)
+        self.assertEqual(published.data['slug'], 'about')
+        self.assertEqual(draft.status_code, 404)
+
+    def test_path_wins_when_both_are_given(self):
+        about = self.published_page(slug='about', title='About us')
+        self.published_page(slug='contact', title='Contact us')
+
+        response = self.client.get(
+            PUBLIC_URL, {'path': about.url_path, 'slug': 'contact'},
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data['title'], 'About us')
 
 
 class PublicListTests(CmsPagePublicTestCase):
