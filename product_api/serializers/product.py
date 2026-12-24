@@ -99,6 +99,7 @@ class ProductListSerializer(
             'id', 'name', 'slug', 'current_selling_price', 'default_image',
             'origin', "average_rating", "total_reviews", "wishlist", "in_cart",
             'short_description', 'is_out_of_stock', 'is_upcoming',
+            'warranty',
         ]
 
     @extend_schema_field(ProductDefaultImageSerializer)
@@ -189,7 +190,7 @@ class ProductWriteSerializer(serializers.ModelSerializer):
             'id', 'name', 'description', 'short_description',
             'specifications', 'categories', 'origin',
             'current_selling_price', 'brand', 'attribute_value_ids',
-            'is_out_of_stock', 'is_upcoming',
+            'is_out_of_stock', 'is_upcoming', 'warranty',
         ]
         extra_kwargs = {
             'id': {'read_only': True}

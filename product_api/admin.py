@@ -60,7 +60,7 @@ class ProductAdmin(admin.ModelAdmin):
                     'current_selling_price', 'is_active']
     list_display_links = ['name',]
     list_filter = ['is_active',]
-    search_fields = ['name']
+    search_fields = ['name', 'warranty']
 
     def get_categories(self, obj):
         return ", ".join(c.name for c in obj.categories.all())
