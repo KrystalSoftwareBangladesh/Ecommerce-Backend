@@ -256,6 +256,16 @@ attributes (service `product_api/services/attribute_import.py`).
   `--category <id>`, `--limit <n>`, `--min-products <n>` (skip keys used by
   fewer than N products; default 1, every key).
 
+### Products overview
+
+`GET /api/v1/products/reports/overview/` (issue #914) gives the admin products page and the admin dashboard their catalog figures. It requires `product_api.view_product` and always covers the whole catalog (active, non-deleted products); it does not follow list filters. No figure uses stock, because stock is not tracked in real time.
+
+- `total`, and `new_last_30_days` by `created_at`.
+- `available`: not manually out of stock and not upcoming. `out_of_stock` counts the manual `is_out_of_stock` flag only; `upcoming` counts `is_upcoming`. A product can be in more than one of these, so they do not add up to `total`.
+- `zero_price`: price 0, upcoming products excluded, the same rule as the `is_zero` list filter, so a hidden upcoming price is never probed.
+- `needs_attention`: products missing an active image, a non-deleted category or a brand, with the three counts that make it up (`no_image`, `no_category`, `no_brand`); a product missing several counts once in `needs_attention`.
+- Figures from other apps are `null` unless the caller also holds that app's view permission: `pending_reviews` (`review_api.view_review`, active reviews awaiting moderation), `unanswered_questions` (`product_question_api.view_productquestion`, `PENDING` questions) and `best_seller_30d` (`sale_api.view_sale`, the top product by units sold in 30 days, cancelled and returned orders excluded, `null` when nothing sold).
+
 ### Upcoming products (price hidden)
 
 `Product.is_upcoming` (issue #803) marks an upcoming product: it is
