@@ -3281,3 +3281,68 @@ class ProductOverviewReportTests(TestCase):
             unit_price=Decimal('10.00'),
             line_total=Decimal(quantity * 10))
         return sale
+
+
+class ProductHasImageCategoryFilterTests(TestCase):
+    """?has_image= and ?has_category= on the product list (issue #916)."""
+
+    def setUp(self):
+        self.client = APIClient()
+        self.category = Category.objects.create(
+            name='Filter Cat', slug='filter-cat')
+        self.complete = self._product('complete')
+        self.complete.categories.add(self.category)
+        ProductImage.objects.create(
+            product=self.complete,
+            image=SimpleUploadedFile('c.png', b'x'),
+            is_default=True,
+        )
+        self.bare = self._product('bare')
+
+    def _product(self, slug):
+        return Product.objects.create(
+            name=slug, slug=slug, current_selling_price='10.00')
+
+    def _slugs(self, query):
+        response = self.client.get(f'/api/v1/products/?{query}')
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        return sorted(item['slug'] for item in response.data['results'])
+
+    def test_has_image_false_lists_products_without_an_active_image(self):
+        self.assertEqual(self._slugs('has_image=false'), ['bare'])
+
+    def test_has_image_true_lists_products_with_an_image(self):
+        self.assertEqual(self._slugs('has_image=true'), ['complete'])
+
+    def test_an_inactive_image_does_not_count(self):
+        ProductImage.objects.filter(product=self.complete).update(
+            is_active=False)
+
+        self.assertEqual(
+            self._slugs('has_image=false'), ['bare', 'complete'])
+
+    def test_has_category_false_lists_products_without_a_category(self):
+        self.assertEqual(self._slugs('has_category=false'), ['bare'])
+        self.assertEqual(self._slugs('has_category=true'), ['complete'])
+
+    def test_a_deleted_category_does_not_count(self):
+        self.category.soft_delete()
+
+        self.assertEqual(
+            self._slugs('has_category=false'), ['bare', 'complete'])
+
+    def test_filters_agree_with_the_overview_counts(self):
+        user = get_user_model().objects.create_user(
+            email='f916@example.com', username='f916', password='secret123')
+        user.user_permissions.add(
+            Permission.objects.get(codename='view_product'))
+        self.client.force_authenticate(user=user)
+        overview = self.client.get('/api/v1/products/reports/overview/').data
+
+        self.assertEqual(
+            overview['no_image'], len(self._slugs('has_image=false')))
+        self.assertEqual(
+            overview['no_category'], len(self._slugs('has_category=false')))
+
+    def test_absent_filters_return_everything(self):
+        self.assertEqual(self._slugs(''), ['bare', 'complete'])

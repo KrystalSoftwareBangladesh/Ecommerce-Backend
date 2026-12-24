@@ -35,6 +35,8 @@ from product_api.services import (
     get_top_selling_products,
     get_restock_insight,
     get_product_overview,
+    product_has_category,
+    product_has_image,
     get_product_categories,
     get_storefront_product_queryset,
     get_attribute_facets,
@@ -102,12 +104,18 @@ class ProductFilter(django_filters.FilterSet):
     is_zero = django_filters.BooleanFilter(
         method='filter_is_zero',
     )
+    has_image = django_filters.BooleanFilter(
+        method='filter_has_image',
+    )
+    has_category = django_filters.BooleanFilter(
+        method='filter_has_category',
+    )
 
     class Meta:
         model = Product
         fields = [
             'categories', 'brands', 'is_zero', 'is_out_of_stock',
-            'is_upcoming',
+            'is_upcoming', 'has_image', 'has_category',
         ]
 
     def filter_categories(self, queryset, name, value):
@@ -161,6 +169,20 @@ class ProductFilter(django_filters.FilterSet):
             condition |= Q(brand__isnull=True)
 
         return queryset.filter(condition)
+
+    def filter_has_image(self, queryset, name, value):
+        """``has_image=false`` lists products with no active image (#916)."""
+        if value is None:
+            return queryset
+        return queryset.filter(
+            product_has_image() if value else ~product_has_image())
+
+    def filter_has_category(self, queryset, name, value):
+        """``has_category=false`` lists products with no category (#916)."""
+        if value is None:
+            return queryset
+        return queryset.filter(
+            product_has_category() if value else ~product_has_category())
 
     def filter_is_zero(self, queryset, name, value):
         if value is None:

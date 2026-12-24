@@ -13,6 +13,21 @@ from .product import get_top_selling_products
 BEST_SELLER_DAYS = 30
 
 
+def product_has_image():
+    """An active, non-deleted image exists (the rule behind ``no_image``)."""
+    return Exists(ProductImage.objects.filter(
+        product=OuterRef('pk'), is_active=True, deleted_at__isnull=True,
+    ))
+
+
+def product_has_category():
+    """A non-deleted category exists (the rule behind ``no_category``)."""
+    return Exists(Product.categories.through.objects.filter(
+        product_id=OuterRef('pk'),
+        category__in=Category.objects.filter(deleted_at__isnull=True),
+    ))
+
+
 def get_product_overview(
     *, include_reviews=False, include_questions=False,
     include_best_seller=False, now=None,
@@ -35,13 +50,8 @@ def get_product_overview(
     now = now or timezone.now()
     products = Product.objects.filter(is_active=True)
 
-    has_image = Exists(ProductImage.objects.filter(
-        product=OuterRef('pk'), is_active=True, deleted_at__isnull=True,
-    ))
-    has_category = Exists(Product.categories.through.objects.filter(
-        product_id=OuterRef('pk'),
-        category__in=Category.objects.filter(deleted_at__isnull=True),
-    ))
+    has_image = product_has_image()
+    has_category = product_has_category()
     annotated = products.annotate(
         _has_image=has_image, _has_category=has_category,
     )

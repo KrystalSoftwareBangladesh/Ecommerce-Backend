@@ -266,6 +266,8 @@ attributes (service `product_api/services/attribute_import.py`).
 - `needs_attention`: products missing an active image, a non-deleted category or a brand, with the three counts that make it up (`no_image`, `no_category`, `no_brand`); a product missing several counts once in `needs_attention`.
 - Figures from other apps are `null` unless the caller also holds that app's view permission: `pending_reviews` (`review_api.view_review`, active reviews awaiting moderation), `unanswered_questions` (`product_question_api.view_productquestion`, `PENDING` questions) and `best_seller_30d` (`sale_api.view_sale`, the top product by units sold in 30 days, cancelled and returned orders excluded, `null` when nothing sold).
 
+The product list has matching filters (issue #916) so the admin can open exactly those products: `?has_image=false` (no active, non-deleted image) and `?has_category=false` (no non-deleted category); `true` gives the opposite and an absent parameter leaves the list alone. A missing brand is the existing `?brands=0`. The overview and the filters share one definition (`product_has_image`, `product_has_category`), so a card count equals its filtered list.
+
 ### Upcoming products (price hidden)
 
 `Product.is_upcoming` (issue #803) marks an upcoming product: it is
