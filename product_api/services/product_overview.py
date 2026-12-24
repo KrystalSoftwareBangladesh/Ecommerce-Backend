@@ -44,6 +44,10 @@ def get_product_overview(
       the ``is_zero`` list filter, so no hidden upcoming price is probed);
     - ``needs_attention``: products with no active image, no category or
       no brand, with the three counts that make it up;
+    - ``no_warranty``: an empty warranty, the rule behind the
+      ``has_warranty=false`` list filter. Reported on its own and not part
+      of ``needs_attention`` (almost every product has none yet, so it
+      would hide the other problems);
     - ``pending_reviews`` / ``unanswered_questions`` / ``best_seller_30d``
       are only computed when the caller may see them, else ``None``.
     """
@@ -79,6 +83,7 @@ def get_product_overview(
         'no_image': annotated.filter(no_image).count(),
         'no_category': annotated.filter(no_category).count(),
         'no_brand': products.filter(no_brand).count(),
+        'no_warranty': products.filter(warranty='').count(),
         'pending_reviews': None,
         'unanswered_questions': None,
         'best_seller_30d': None,
