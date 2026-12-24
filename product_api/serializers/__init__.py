@@ -20,6 +20,8 @@ from .product import (
     RestockInsightReportSerializer,
     ProductOverviewSerializer,
     ProductOverviewBestSellerSerializer,
+    ProductBulkBrandUpdateSerializer,
+    ProductBulkBrandUpdateResultSerializer,
     ProductCategoriesQuerySerializer,
     ProductCategoriesDataSerializer,
     ProductCategoriesReportSerializer,
@@ -111,4 +113,6 @@ __all__ = [
     "AttributeFacetSerializer",
     "ProductOverviewSerializer",
     "ProductOverviewBestSellerSerializer",
+    "ProductBulkBrandUpdateSerializer",
+    "ProductBulkBrandUpdateResultSerializer",
 ]
