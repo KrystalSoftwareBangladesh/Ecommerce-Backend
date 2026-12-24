@@ -1,4 +1,5 @@
 # product_api/views/v1/brand.py
+from django.db.models import Count, Q
 from rest_framework import viewsets
 from rest_framework.filters import SearchFilter, OrderingFilter
 from rest_framework.parsers import MultiPartParser, FormParser
@@ -41,7 +42,6 @@ BRAND_LOOKUP_PARAMETER = OpenApiParameter(
     )
 )
 class BrandViewSet(PublicReadPermissionMixin, viewsets.ModelViewSet):
-    queryset = Brand.objects.filter(is_active=True, deleted_at__isnull=True)
     public_actions = PublicReadPermissionMixin.public_actions + [
         "category_brands",
     ]
@@ -71,6 +71,25 @@ class BrandViewSet(PublicReadPermissionMixin, viewsets.ModelViewSet):
     lookup_field = "id"
     lookup_url_kwarg = "id"
     lookup_value_regex = r"[^/]+"
+
+    def get_queryset(self):
+        queryset = Brand.objects.filter(
+            is_active=True, deleted_at__isnull=True,
+        )
+
+        if self.action == 'list':
+            # Total active products per brand (issue #911), the same
+            # unscoped-count precedent as AttributeValueViewSet's
+            # product_count annotation: not filtered by whatever the
+            # admin product list currently has applied.
+            queryset = queryset.annotate(
+                product_count=Count(
+                    'products',
+                    filter=Q(products__is_active=True),
+                ),
+            )
+
+        return queryset
 
     def get_object(self):
         lookup_value = self.kwargs[
