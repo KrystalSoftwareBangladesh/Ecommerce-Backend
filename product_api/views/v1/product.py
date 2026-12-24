@@ -113,12 +113,16 @@ class ProductFilter(django_filters.FilterSet):
     has_category = django_filters.BooleanFilter(
         method='filter_has_category',
     )
+    has_warranty = django_filters.BooleanFilter(
+        method='filter_has_warranty',
+    )
 
     class Meta:
         model = Product
         fields = [
             'categories', 'brands', 'is_zero', 'is_out_of_stock',
             'is_upcoming', 'has_image', 'has_category',
+            'has_warranty',
         ]
 
     def filter_categories(self, queryset, name, value):
@@ -186,6 +190,13 @@ class ProductFilter(django_filters.FilterSet):
             return queryset
         return queryset.filter(
             product_has_category() if value else ~product_has_category())
+
+    def filter_has_warranty(self, queryset, name, value):
+        """``has_warranty=false`` lists products with no warranty text."""
+        if value is None:
+            return queryset
+        return queryset.filter(warranty="") if not value \
+            else queryset.exclude(warranty="")
 
     def filter_is_zero(self, queryset, name, value):
         if value is None:

@@ -32,6 +32,12 @@ class Product(TimeStampedModel, UserStampedModel, SoftDeleteModel):
     description = models.TextField(blank=True)
     short_description = models.TextField(blank=True)
     specifications = models.TextField(blank=True)
+    warranty = models.CharField(
+        max_length=100,
+        blank=True,
+        default="",
+        help_text="Short free text such as '1 Year'. Empty means none.",
+    )
     origin = models.ForeignKey(
         "origin_api.Origin",
         on_delete=models.SET_NULL,
