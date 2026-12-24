@@ -95,6 +95,7 @@ class ProductFilter(django_filters.FilterSet):
     brands = django_filters.BaseInFilter(
         field_name='brand__id',
         lookup_expr='in',
+        method='filter_brands',
     )
     is_zero = django_filters.BooleanFilter(
         method='filter_is_zero',
@@ -135,6 +136,29 @@ class ProductFilter(django_filters.FilterSet):
         ).values('product_id')
 
         return queryset.filter(pk__in=product_ids)
+
+    def filter_brands(self, queryset, name, value):
+        """
+        ``brands`` accepts real brand ids plus the sentinel ``0`` for
+        "no brand assigned" (issue #911): ``Product.brand`` is a
+        nullable FK, so a sentinel distinct from any real id is
+        needed to make unassigned products selectable from the same
+        multi-select filter as real brand ids, e.g.
+        ``?brands=0,3,7``.
+        """
+        if not value:
+            return queryset
+
+        sentinel = '0'
+        brand_ids = [v for v in value if v != sentinel]
+
+        condition = Q(pk__in=[])
+        if brand_ids:
+            condition |= Q(brand_id__in=brand_ids)
+        if sentinel in value:
+            condition |= Q(brand__isnull=True)
+
+        return queryset.filter(condition)
 
     def filter_is_zero(self, queryset, name, value):
         if value is None:

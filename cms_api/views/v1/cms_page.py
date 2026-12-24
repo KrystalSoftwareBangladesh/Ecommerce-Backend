@@ -14,7 +14,7 @@ their published content.
 """
 from django.shortcuts import get_object_or_404
 
-from drf_spectacular.utils import extend_schema
+from drf_spectacular.utils import extend_schema, OpenApiParameter
 from rest_framework import filters, status, viewsets
 from rest_framework.decorators import action
 from rest_framework.permissions import AllowAny, IsAuthenticated
@@ -374,8 +374,12 @@ class CmsPagePublicViewSet(viewsets.GenericViewSet):
 
     ``GET /cms/public/pages/`` returns the published list;
     ``GET /cms/public/pages/?path=/about-us/`` returns the published
-    page with its resolved composition. Unpublished or archived
-    pages return 404.
+    page with its resolved composition. ``?slug=about-us`` does the
+    same lookup by the page's own slug instead of its full tree path,
+    for a caller with only a single URL segment to resolve (issue
+    #907) — every live page's slug is unique today, since every page
+    is a flat, single-level child of the one site-root page. Given
+    both, ``path`` wins. Unpublished or archived pages return 404.
     """
 
     permission_classes = [AllowAny]
@@ -401,7 +405,26 @@ class CmsPagePublicViewSet(viewsets.GenericViewSet):
         return data
 
     @extend_schema(
-        parameters=[],
+        parameters=[
+            OpenApiParameter(
+                name="path",
+                type=str,
+                required=False,
+                description=(
+                    "Full tree path of the page, e.g. /about-us/. "
+                    "Wins over slug when both are given."
+                ),
+            ),
+            OpenApiParameter(
+                name="slug",
+                type=str,
+                required=False,
+                description=(
+                    "The page's own slug, e.g. about-us, for a caller "
+                    "that only has a single URL segment to resolve."
+                ),
+            ),
+        ],
         responses={
             200: CmsPagePublicDetailSerializer,
             404: None,
@@ -409,12 +432,19 @@ class CmsPagePublicViewSet(viewsets.GenericViewSet):
     )
     def list(self, request):
         path = request.query_params.get("path")
-        if path is None:
+        slug = request.query_params.get("slug")
+        if path is None and slug is None:
             return Response(self._cached_list())
-        row = next(
-            (row for row in self._cached_list() if row["path"] == path),
-            None,
-        )
+        if path is not None:
+            row = next(
+                (row for row in self._cached_list() if row["path"] == path),
+                None,
+            )
+        else:
+            row = next(
+                (row for row in self._cached_list() if row["slug"] == slug),
+                None,
+            )
         if row is None:
             return Response(
                 {"detail": "Not found."},

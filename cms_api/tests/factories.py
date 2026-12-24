@@ -83,6 +83,38 @@ def rich_text_content(body):
     return [{'type': 'rich_text', 'value': {'body': body}}]
 
 
+def features_content(items=None):
+    return [{
+        'type': 'features',
+        'value': {
+            'heading': '',
+            'items': items if items is not None else [{
+                'icon': 'wrench',
+                'title': 'Repair Hub',
+                'description': 'Hardware repair & diagnostics',
+                'badge': '',
+                'url': '',
+            }],
+        },
+    }]
+
+
+def marquee_content(messages=None):
+    return [{
+        'type': 'announcement_marquee',
+        'value': {
+            'messages': (
+                messages
+                if messages is not None
+                else [
+                    'Free delivery over 2000 Tk',
+                    'EMI available on all orders',
+                ]
+            ),
+        },
+    }]
+
+
 def section(name='Home hero', section_type='hero_banner',
             content=None, user=None, **kwargs):
     instance = CmsSection.objects.create(

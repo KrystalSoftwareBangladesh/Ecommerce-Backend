@@ -159,6 +159,20 @@ Brand represents a product manufacturer or brand name.
 - Brand can be soft-deleted (is_active flag)
 - Search available by name and description
 - Publicly readable, authenticated create/update/delete
+- `GET /api/v1/brands/` (list action only) annotates each brand with
+  `product_count` — active, non-deleted products currently linked to
+  it (issue #911). This is a plain unscoped total, the same precedent
+  as `AttributeValueViewSet`'s `product_count` annotation, not a
+  disjunctive facet count like `/products/attribute-facets/`: it does
+  not change when the admin product list's other filters change.
+  `retrieve`/`create`/`update`/`destroy` do not carry the annotation,
+  since `BrandDetailSerializer` and
+  `BrandCreateUpdateSerializer` never serialize it.
+- `GET /api/v1/products/?brands=<id>,<id>,...` additionally accepts
+  the sentinel `0` meaning "no brand assigned" (`Product.brand` is a
+  nullable FK), combinable with real ids in the same comma-separated
+  value, e.g. `?brands=0,3,7` matches unbranded products plus brands 3
+  and 7. See `ProductFilter.filter_brands`.
 
 ### Product attributes
 
@@ -1718,6 +1732,13 @@ type matches its immutable `section_type`. Architecture:
 - **Section-type schemas** are read from
   `GET /api/v1/cms/section-types/` (authenticated, no model permission);
   the type registry is code-owned, not admin-defined.
+- **`features` item fields `badge` and `url`** (issue #909) are both
+  optional, defaulting to `""`; existing `features` content saved before
+  they existed keeps validating unchanged. `url` is unused by every
+  feature tile today — nothing requires one.
+- **`announcement_marquee`** (issue #909) holds a single `messages`
+  field: an ordered, non-empty list of plain strings. There is no
+  per-message styling or link; it is a plain scrolling text bar.
 
 ## CMS (Phase 2 — pages)
 
@@ -1754,6 +1775,15 @@ type matches its immutable `section_type`. Architecture:
   `GET /api/v1/cms/public/pages/?path=` serves published pages only:
   content comes from the published revision, and rows referencing
   unpublished or archived global sections are omitted.
+- **Public reads can resolve by slug too.** `?slug=about-us` (issue
+  #907) looks a page up by its own slug instead of its full tree path,
+  matched the same way against the cached list (published/live pages
+  only, 404 on no match); `path` wins if both are given. For a caller
+  with only a single URL segment to resolve, not the full path, which
+  includes the migrated site-root page's own slug segment (e.g.
+  `/home-2/about-us/`). Assumes every live page's slug is unique,
+  true today since every page is a flat, single-level child of the one
+  site-root page.
 
 ## CMS (Phase 3 — scheduling, redirects, preview, sitemap)
 
