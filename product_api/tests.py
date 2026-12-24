@@ -3118,3 +3118,590 @@ class RestockInsightApiTests(TestCase):
         products = resp.data['data']['products']
         self.assertEqual(len(products), 1)
         self.assertEqual(products[0]['current_stock'], 1)
+
+
+class ProductOverviewReportTests(TestCase):
+    """GET /api/v1/products/reports/overview/ (issue #914)."""
+
+    URL = '/api/v1/products/reports/overview/'
+
+    def setUp(self):
+        self.client = APIClient()
+        User = get_user_model()
+        self.staff = User.objects.create_user(
+            email='overview@example.com', username='overview',
+            password='secret123')
+        self.staff.user_permissions.add(
+            Permission.objects.get(codename='view_product'))
+        self.customer = User.objects.create_user(
+            email='cust-overview@example.com', username='cust-overview',
+            password='secret123')
+
+        self.category = Category.objects.create(
+            name='Overview Cat', slug='overview-cat')
+        self.brand = Brand.objects.create(name='Overview Brand')
+
+        # Complete product: image, category and brand.
+        self.complete = self._product('complete', brand=self.brand)
+        self.complete.categories.add(self.category)
+        ProductImage.objects.create(
+            product=self.complete,
+            image=SimpleUploadedFile('c.png', b'x'),
+            is_default=True,
+        )
+        # No image, no category, no brand.
+        self.bare = self._product('bare')
+        # Flags.
+        self.out = self._product('out', is_out_of_stock=True)
+        self.upcoming = self._product(
+            'upcoming', price='0.00', is_upcoming=True)
+        self.zero = self._product('zero', price='0.00')
+        # Soft-deleted: never counted.
+        self.deleted = self._product('deleted', price='0.00')
+        self.deleted.soft_delete()
+
+    def _product(self, slug, price='10.00', brand=None, **extra):
+        return Product.objects.create(
+            name=slug, slug=slug, current_selling_price=price,
+            brand=brand, **extra)
+
+    def test_requires_authentication_and_view_product(self):
+        self.assertEqual(
+            self.client.get(self.URL).status_code,
+            status.HTTP_401_UNAUTHORIZED)
+        self.client.force_authenticate(user=self.customer)
+        self.assertEqual(
+            self.client.get(self.URL).status_code,
+            status.HTTP_403_FORBIDDEN)
+
+    def test_counts_cover_active_products_only(self):
+        self.client.force_authenticate(user=self.staff)
+        data = self.client.get(self.URL).data
+
+        self.assertEqual(data['total'], 5)
+        self.assertEqual(data['new_last_30_days'], 5)
+        self.assertEqual(data['out_of_stock'], 1)
+        self.assertEqual(data['upcoming'], 1)
+        self.assertEqual(data['available'], 3)
+        # The upcoming product's price is hidden, so it is not counted.
+        self.assertEqual(data['zero_price'], 1)
+
+    def test_needs_attention_counts_missing_image_category_brand(self):
+        self.client.force_authenticate(user=self.staff)
+        data = self.client.get(self.URL).data
+
+        # Everything except `complete` lacks all three.
+        self.assertEqual(data['needs_attention'], 4)
+        self.assertEqual(data['no_image'], 4)
+        self.assertEqual(data['no_category'], 4)
+        self.assertEqual(data['no_brand'], 4)
+
+    def test_no_warranty_is_counted_on_its_own(self):
+        self.client.force_authenticate(user=self.staff)
+        data = self.client.get(self.URL).data
+        self.assertEqual(data['no_warranty'], 5)
+
+        Product.objects.filter(pk=self.complete.pk).update(warranty='1 Year')
+        data = self.client.get(self.URL).data
+
+        self.assertEqual(data['no_warranty'], 4)
+        # Not part of needs_attention (complete is already complete).
+        self.assertEqual(data['needs_attention'], 4)
+        # The same rule as the has_warranty=false list filter.
+        listed = self.client.get('/api/v1/products/?has_warranty=false')
+        self.assertEqual(data['no_warranty'], listed.data['count'])
+
+    def test_inactive_image_and_deleted_category_do_not_count(self):
+        ProductImage.objects.filter(product=self.complete).update(
+            is_active=False)
+        self.category.soft_delete()
+        self.client.force_authenticate(user=self.staff)
+        data = self.client.get(self.URL).data
+
+        self.assertEqual(data['no_image'], 5)
+        self.assertEqual(data['no_category'], 5)
+        self.assertEqual(data['no_brand'], 4)
+        self.assertEqual(data['needs_attention'], 5)
+
+    def test_cross_app_figures_are_null_without_their_permission(self):
+        self.client.force_authenticate(user=self.staff)
+        data = self.client.get(self.URL).data
+
+        self.assertIsNone(data['pending_reviews'])
+        self.assertIsNone(data['unanswered_questions'])
+        self.assertIsNone(data['best_seller_30d'])
+
+    def test_cross_app_figures_with_permissions(self):
+        from product_question_api.models import (
+            ProductQuestion, ProductQuestionStatus,
+        )
+        self.staff.user_permissions.add(
+            Permission.objects.get(codename='view_review'),
+            Permission.objects.get(codename='view_productquestion'),
+        )
+        Review.objects.create(
+            product=self.complete, created_by=self.customer,
+            updated_by=self.customer, rating=5, title='T', body='B',
+            status=ModerationStatus.PENDING)
+        Review.objects.create(
+            product=self.complete, created_by=self.staff,
+            updated_by=self.staff, rating=4, title='T', body='B',
+            status=ModerationStatus.APPROVED)
+        ProductQuestion.objects.create(
+            product=self.complete, asker_name='A', question='Q?',
+            status=ProductQuestionStatus.PENDING)
+        ProductQuestion.objects.create(
+            product=self.complete, asker_name='B', question='Q2?',
+            answer='Yes', status=ProductQuestionStatus.PUBLISHED)
+
+        self.client.force_authenticate(user=self.staff)
+        data = self.client.get(self.URL).data
+
+        self.assertEqual(data['pending_reviews'], 1)
+        self.assertEqual(data['unanswered_questions'], 1)
+
+    def test_best_seller_needs_view_sale_and_ignores_cancelled(self):
+        self.staff.user_permissions.add(
+            Permission.objects.get(codename='view_sale'))
+        variant = ProductVariant.objects.create(
+            product=self.complete, sku='OV-1')
+        self._sale(variant, 3, SaleStatus.DELIVERED)
+        self._sale(variant, 50, SaleStatus.CANCELLED)
+
+        self.client.force_authenticate(user=self.staff)
+        best = self.client.get(self.URL).data['best_seller_30d']
+
+        self.assertEqual(best['slug'], 'complete')
+        self.assertEqual(best['sold_units'], 3)
+
+    def test_best_seller_null_when_nothing_sold(self):
+        self.staff.user_permissions.add(
+            Permission.objects.get(codename='view_sale'))
+        self.client.force_authenticate(user=self.staff)
+
+        self.assertIsNone(self.client.get(self.URL).data['best_seller_30d'])
+
+    def _sale(self, variant, quantity, sale_status):
+        profile, _ = CustomerProfile.objects.get_or_create(
+            user=self.customer)
+        sale = Sale.objects.create(
+            customer=profile,
+            sale_date=timezone.now().date(), status=sale_status,
+            channel=Sale.SaleChannel.WEBSITE,
+            subtotal_amount=Decimal('100.00'),
+            shipping_amount=Decimal('0.00'),
+            total_amount=Decimal('100.00'))
+        SaleItem.objects.create(
+            sale=sale, product_variant=variant, quantity=quantity,
+            unit_price=Decimal('10.00'),
+            line_total=Decimal(quantity * 10))
+        return sale
+
+
+class ProductHasImageCategoryFilterTests(TestCase):
+    """?has_image= and ?has_category= on the product list (issue #916)."""
+
+    def setUp(self):
+        self.client = APIClient()
+        self.category = Category.objects.create(
+            name='Filter Cat', slug='filter-cat')
+        self.complete = self._product('complete')
+        self.complete.categories.add(self.category)
+        ProductImage.objects.create(
+            product=self.complete,
+            image=SimpleUploadedFile('c.png', b'x'),
+            is_default=True,
+        )
+        self.bare = self._product('bare')
+
+    def _product(self, slug):
+        return Product.objects.create(
+            name=slug, slug=slug, current_selling_price='10.00')
+
+    def _slugs(self, query):
+        response = self.client.get(f'/api/v1/products/?{query}')
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        return sorted(item['slug'] for item in response.data['results'])
+
+    def test_has_image_false_lists_products_without_an_active_image(self):
+        self.assertEqual(self._slugs('has_image=false'), ['bare'])
+
+    def test_has_image_true_lists_products_with_an_image(self):
+        self.assertEqual(self._slugs('has_image=true'), ['complete'])
+
+    def test_an_inactive_image_does_not_count(self):
+        ProductImage.objects.filter(product=self.complete).update(
+            is_active=False)
+
+        self.assertEqual(
+            self._slugs('has_image=false'), ['bare', 'complete'])
+
+    def test_has_category_false_lists_products_without_a_category(self):
+        self.assertEqual(self._slugs('has_category=false'), ['bare'])
+        self.assertEqual(self._slugs('has_category=true'), ['complete'])
+
+    def test_a_deleted_category_does_not_count(self):
+        self.category.soft_delete()
+
+        self.assertEqual(
+            self._slugs('has_category=false'), ['bare', 'complete'])
+
+    def test_filters_agree_with_the_overview_counts(self):
+        user = get_user_model().objects.create_user(
+            email='f916@example.com', username='f916', password='secret123')
+        user.user_permissions.add(
+            Permission.objects.get(codename='view_product'))
+        self.client.force_authenticate(user=user)
+        overview = self.client.get('/api/v1/products/reports/overview/').data
+
+        self.assertEqual(
+            overview['no_image'], len(self._slugs('has_image=false')))
+        self.assertEqual(
+            overview['no_category'], len(self._slugs('has_category=false')))
+
+    def test_absent_filters_return_everything(self):
+        self.assertEqual(self._slugs(''), ['bare', 'complete'])
+
+
+class ProductBulkBrandUpdateTests(TestCase):
+    """POST /api/v1/products/bulk-update-brand/ (issue #918)."""
+
+    URL = '/api/v1/products/bulk-update-brand/'
+
+    def setUp(self):
+        self.client = APIClient()
+        User = get_user_model()
+        self.staff = User.objects.create_user(
+            email='bulkbrand@example.com', username='bulkbrand',
+            password='secret123')
+        self.staff.user_permissions.add(
+            Permission.objects.get(codename='change_product'))
+        self.customer = User.objects.create_user(
+            email='bulkbrand-c@example.com', username='bulkbrand-c',
+            password='secret123')
+        self.old = Brand.objects.create(name='Old Brand')
+        self.new = Brand.objects.create(name='New Brand')
+        self.a = self._product('a', brand=self.old)
+        self.b = self._product('b')
+        self.c = self._product('c', brand=self.new)
+        self.client.force_authenticate(user=self.staff)
+
+    def _product(self, slug, brand=None):
+        return Product.objects.create(
+            name=slug, slug=slug, current_selling_price='10.00', brand=brand)
+
+    def _post(self, **body):
+        return self.client.post(self.URL, body, format='json')
+
+    def test_requires_authentication_and_change_product(self):
+        self.client.force_authenticate(user=None)
+        self.assertEqual(
+            self._post(product_ids=[self.a.id], brand=self.new.id)
+            .status_code, status.HTTP_401_UNAUTHORIZED)
+        self.client.force_authenticate(user=self.customer)
+        self.assertEqual(
+            self._post(product_ids=[self.a.id], brand=self.new.id)
+            .status_code, status.HTTP_403_FORBIDDEN)
+        self.a.refresh_from_db()
+        self.assertEqual(self.a.brand, self.old)
+
+    def test_assigns_a_brand_and_reports_unchanged(self):
+        response = self._post(
+            product_ids=[self.a.id, self.b.id, self.c.id],
+            brand=self.new.id)
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        data = response.data
+        self.assertEqual(data['updated'], 2)
+        self.assertEqual(data['brand'], {'id': self.new.id, 'name': 'New Brand'})
+        self.assertEqual(
+            [i['id'] for i in data['to_change']], [self.a.id, self.b.id])
+        self.assertEqual(
+            data['to_change'][0]['current_brand']['name'], 'Old Brand')
+        self.assertIsNone(data['to_change'][1]['current_brand'])
+        self.assertEqual([i['id'] for i in data['unchanged']], [self.c.id])
+        for product in (self.a, self.b, self.c):
+            product.refresh_from_db()
+            self.assertEqual(product.brand, self.new)
+        self.assertEqual(self.a.updated_by, self.staff)
+
+    def test_unchanged_products_are_not_rewritten(self):
+        before = Product.objects.get(pk=self.c.pk)
+        self._post(product_ids=[self.c.id], brand=self.new.id)
+        after = Product.objects.get(pk=self.c.pk)
+
+        self.assertEqual(before.updated_at, after.updated_at)
+        self.assertEqual(before.updated_by, after.updated_by)
+
+    def test_null_brand_clears_the_brand(self):
+        response = self._post(
+            product_ids=[self.a.id, self.b.id], brand=None)
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertIsNone(response.data['brand'])
+        self.assertEqual(response.data['updated'], 1)
+        self.assertEqual([i['id'] for i in response.data['unchanged']],
+                         [self.b.id])
+        self.a.refresh_from_db()
+        self.assertIsNone(self.a.brand)
+
+    def test_dry_run_changes_nothing(self):
+        response = self._post(
+            product_ids=[self.a.id, self.b.id], brand=self.new.id,
+            dry_run=True)
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertTrue(response.data['dry_run'])
+        self.assertEqual(len(response.data['to_change']), 2)
+        self.assertEqual(response.data['updated'], 0)
+        self.a.refresh_from_db()
+        self.b.refresh_from_db()
+        self.assertEqual(self.a.brand, self.old)
+        self.assertIsNone(self.b.brand)
+
+    def test_an_unknown_or_deleted_product_rejects_everything(self):
+        self.c.soft_delete()
+        for ids in ([self.a.id, 999999], [self.a.id, self.c.id]):
+            response = self._post(product_ids=ids, brand=self.new.id)
+            self.assertEqual(
+                response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.a.refresh_from_db()
+        self.assertEqual(self.a.brand, self.old)
+
+    def test_an_unknown_or_inactive_brand_is_rejected(self):
+        gone = Brand.objects.create(name='Gone Brand')
+        gone.soft_delete()
+        for brand in (999999, gone.id):
+            response = self._post(product_ids=[self.a.id], brand=brand)
+            self.assertEqual(
+                response.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_brand_is_required_and_ids_are_limited(self):
+        self.assertEqual(
+            self._post(product_ids=[self.a.id]).status_code,
+            status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(
+            self._post(product_ids=[], brand=None).status_code,
+            status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(
+            self._post(product_ids=list(range(1, 102)), brand=None)
+            .status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_duplicate_ids_count_once(self):
+        response = self._post(
+            product_ids=[self.b.id, self.b.id], brand=self.new.id)
+
+        self.assertEqual(response.data['updated'], 1)
+        self.assertEqual(len(response.data['to_change']), 1)
+
+
+class ProductWarrantyTests(TestCase):
+    """Product.warranty: short free text (issue #920)."""
+
+    def setUp(self):
+        self.client = APIClient()
+        User = get_user_model()
+        self.staff = User.objects.create_user(
+            email='warranty@example.com', username='warranty',
+            password='secret123')
+        self.staff.user_permissions.add(
+            Permission.objects.get(codename='add_product'),
+            Permission.objects.get(codename='change_product'))
+        self.client.force_authenticate(user=self.staff)
+        self.covered = self._product('covered', warranty='1 Year')
+        self.bare = self._product('bare')
+
+    def _product(self, slug, **extra):
+        return Product.objects.create(
+            name=slug, slug=slug, current_selling_price='10.00', **extra)
+
+    def test_empty_by_default(self):
+        self.assertEqual(self.bare.warranty, '')
+
+    def test_list_and_detail_return_it_to_anonymous_visitors(self):
+        self.client.force_authenticate(user=None)
+        listing = self.client.get('/api/v1/products/')
+        by_slug = {r['slug']: r for r in listing.data['results']}
+        self.assertEqual(by_slug['covered']['warranty'], '1 Year')
+        self.assertEqual(by_slug['bare']['warranty'], '')
+        detail = self.client.get(f'/api/v1/products/{self.covered.slug}/')
+        self.assertEqual(detail.status_code, status.HTTP_200_OK)
+        self.assertEqual(detail.data['warranty'], '1 Year')
+
+    def test_create_accepts_and_trims_it(self):
+        response = self.client.post('/api/v1/products/', {
+            'name': 'New Item', 'current_selling_price': '5.00',
+            'warranty': '  6 Months  ',
+        }, format='json')
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(response.data['warranty'], '6 Months')
+
+    def test_update_sets_clears_and_leaves_it_alone(self):
+        url = f'/api/v1/products/{self.covered.id}/'
+        response = self.client.patch(
+            url, {'warranty': '2 Years'}, format='json')
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.covered.refresh_from_db()
+        self.assertEqual(self.covered.warranty, '2 Years')
+
+        # A partial update that leaves it out keeps it.
+        self.client.patch(url, {'short_description': 'x'}, format='json')
+        self.covered.refresh_from_db()
+        self.assertEqual(self.covered.warranty, '2 Years')
+
+        # An empty string clears it.
+        self.client.patch(url, {'warranty': ''}, format='json')
+        self.covered.refresh_from_db()
+        self.assertEqual(self.covered.warranty, '')
+
+    def test_too_long_is_rejected(self):
+        response = self.client.patch(
+            f'/api/v1/products/{self.covered.id}/',
+            {'warranty': 'x' * 101}, format='json')
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_customer_cannot_change_it(self):
+        customer = get_user_model().objects.create_user(
+            email='warranty-c@example.com', username='warranty-c',
+            password='secret123')
+        self.client.force_authenticate(user=customer)
+        response = self.client.patch(
+            f'/api/v1/products/{self.covered.id}/',
+            {'warranty': 'Lifetime'}, format='json')
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+
+    def test_has_warranty_filter(self):
+        def slugs(query):
+            response = self.client.get(f'/api/v1/products/?{query}')
+            self.assertEqual(response.status_code, status.HTTP_200_OK)
+            return [r['slug'] for r in response.data['results']]
+
+        self.assertEqual(slugs('has_warranty=true'), ['covered'])
+        self.assertEqual(slugs('has_warranty=false'), ['bare'])
+        self.assertEqual(sorted(slugs('')), ['bare', 'covered'])
+
+
+class ProductBulkWarrantyUpdateTests(TestCase):
+    """POST /api/v1/products/bulk-update-warranty/ (issue #922)."""
+
+    URL = '/api/v1/products/bulk-update-warranty/'
+
+    def setUp(self):
+        self.client = APIClient()
+        User = get_user_model()
+        self.staff = User.objects.create_user(
+            email='bulkwar@example.com', username='bulkwar',
+            password='secret123')
+        self.staff.user_permissions.add(
+            Permission.objects.get(codename='change_product'))
+        self.customer = User.objects.create_user(
+            email='bulkwar-c@example.com', username='bulkwar-c',
+            password='secret123')
+        self.a = self._product('a', warranty='6 Months')
+        self.b = self._product('b')
+        self.c = self._product('c', warranty='1 Year')
+        self.client.force_authenticate(user=self.staff)
+
+    def _product(self, slug, warranty=''):
+        return Product.objects.create(
+            name=slug, slug=slug, current_selling_price='10.00',
+            warranty=warranty)
+
+    def _post(self, **body):
+        return self.client.post(self.URL, body, format='json')
+
+    def test_requires_authentication_and_change_product(self):
+        self.client.force_authenticate(user=None)
+        self.assertEqual(
+            self._post(product_ids=[self.a.id], warranty='2 Years')
+            .status_code, status.HTTP_401_UNAUTHORIZED)
+        self.client.force_authenticate(user=self.customer)
+        self.assertEqual(
+            self._post(product_ids=[self.a.id], warranty='2 Years')
+            .status_code, status.HTTP_403_FORBIDDEN)
+        self.a.refresh_from_db()
+        self.assertEqual(self.a.warranty, '6 Months')
+
+    def test_sets_a_warranty_and_reports_unchanged(self):
+        response = self._post(
+            product_ids=[self.a.id, self.b.id, self.c.id],
+            warranty='  1 Year  ')
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        data = response.data
+        self.assertEqual(data['warranty'], '1 Year')
+        self.assertEqual(data['updated'], 2)
+        self.assertEqual(
+            [i['id'] for i in data['to_change']], [self.a.id, self.b.id])
+        self.assertEqual(data['to_change'][0]['current_warranty'], '6 Months')
+        self.assertEqual(data['to_change'][1]['current_warranty'], '')
+        self.assertEqual([i['id'] for i in data['unchanged']], [self.c.id])
+        for product in (self.a, self.b, self.c):
+            product.refresh_from_db()
+            self.assertEqual(product.warranty, '1 Year')
+        self.assertEqual(self.a.updated_by, self.staff)
+
+    def test_unchanged_products_are_not_rewritten(self):
+        before = Product.objects.get(pk=self.c.pk)
+        self._post(product_ids=[self.c.id], warranty='1 Year')
+        after = Product.objects.get(pk=self.c.pk)
+
+        self.assertEqual(before.updated_at, after.updated_at)
+        self.assertEqual(before.updated_by, after.updated_by)
+
+    def test_empty_string_clears_the_warranty(self):
+        response = self._post(
+            product_ids=[self.a.id, self.b.id], warranty='')
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data['updated'], 1)
+        self.assertEqual(
+            [i['id'] for i in response.data['unchanged']], [self.b.id])
+        self.a.refresh_from_db()
+        self.assertEqual(self.a.warranty, '')
+
+    def test_dry_run_writes_nothing(self):
+        response = self._post(
+            product_ids=[self.a.id, self.b.id], warranty='2 Years',
+            dry_run=True)
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertTrue(response.data['dry_run'])
+        self.assertEqual(len(response.data['to_change']), 2)
+        self.assertEqual(response.data['updated'], 0)
+        self.a.refresh_from_db()
+        self.assertEqual(self.a.warranty, '6 Months')
+
+    def test_unknown_or_deleted_product_rejects_everything(self):
+        self.c.is_active = False
+        self.c.save(update_fields=['is_active'])
+
+        for bad_id in (self.c.id, 999999):
+            response = self._post(
+                product_ids=[self.a.id, bad_id], warranty='2 Years')
+            self.assertEqual(
+                response.status_code, status.HTTP_400_BAD_REQUEST)
+            self.a.refresh_from_db()
+            self.assertEqual(self.a.warranty, '6 Months')
+
+    def test_validation_limits(self):
+        self.assertEqual(
+            self._post(product_ids=[self.a.id]).status_code,
+            status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(
+            self._post(product_ids=[self.a.id], warranty='x' * 101)
+            .status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(
+            self._post(product_ids=[], warranty='1 Year').status_code,
+            status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(
+            self._post(product_ids=list(range(1, 102)), warranty='1 Year')
+            .status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_duplicate_ids_count_once(self):
+        response = self._post(
+            product_ids=[self.b.id, self.b.id], warranty='2 Years')
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data['updated'], 1)
+        self.assertEqual(len(response.data['to_change']), 1)

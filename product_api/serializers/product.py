@@ -99,6 +99,7 @@ class ProductListSerializer(
             'id', 'name', 'slug', 'current_selling_price', 'default_image',
             'origin', "average_rating", "total_reviews", "wishlist", "in_cart",
             'short_description', 'is_out_of_stock', 'is_upcoming',
+            'warranty',
         ]
 
     @extend_schema_field(ProductDefaultImageSerializer)
@@ -189,7 +190,7 @@ class ProductWriteSerializer(serializers.ModelSerializer):
             'id', 'name', 'description', 'short_description',
             'specifications', 'categories', 'origin',
             'current_selling_price', 'brand', 'attribute_value_ids',
-            'is_out_of_stock', 'is_upcoming',
+            'is_out_of_stock', 'is_upcoming', 'warranty',
         ]
         extra_kwargs = {
             'id': {'read_only': True}
@@ -509,3 +510,94 @@ class ProductCategoriesDataSerializer(serializers.Serializer):
 class ProductCategoriesReportSerializer(serializers.Serializer):
     success = serializers.BooleanField()
     data = ProductCategoriesDataSerializer(many=True)
+
+
+class ProductOverviewBestSellerSerializer(serializers.Serializer):
+    product_name = serializers.CharField()
+    slug = serializers.SlugField()
+    sold_units = serializers.IntegerField()
+
+
+class ProductOverviewSerializer(serializers.Serializer):
+    total = serializers.IntegerField()
+    new_last_30_days = serializers.IntegerField()
+    available = serializers.IntegerField()
+    out_of_stock = serializers.IntegerField()
+    upcoming = serializers.IntegerField()
+    zero_price = serializers.IntegerField()
+    needs_attention = serializers.IntegerField()
+    no_image = serializers.IntegerField()
+    no_category = serializers.IntegerField()
+    no_brand = serializers.IntegerField()
+    no_warranty = serializers.IntegerField()
+    pending_reviews = serializers.IntegerField(allow_null=True)
+    unanswered_questions = serializers.IntegerField(allow_null=True)
+    best_seller_30d = ProductOverviewBestSellerSerializer(allow_null=True)
+
+
+class ProductBulkBrandUpdateSerializer(serializers.Serializer):
+    product_ids = serializers.ListField(
+        child=serializers.IntegerField(min_value=1),
+        min_length=1,
+        max_length=100,
+        help_text="1-100 product ids.",
+    )
+    brand = serializers.PrimaryKeyRelatedField(
+        queryset=Brand.objects.filter(is_active=True),
+        allow_null=True,
+        help_text="An active brand id, or null to clear the brand.",
+    )
+    dry_run = serializers.BooleanField(required=False, default=False)
+
+
+class ProductBulkBrandRefSerializer(serializers.Serializer):
+    id = serializers.IntegerField()
+    name = serializers.CharField()
+
+
+class ProductBulkBrandChangeSerializer(serializers.Serializer):
+    id = serializers.IntegerField()
+    name = serializers.CharField()
+    current_brand = ProductBulkBrandRefSerializer(allow_null=True)
+
+
+class ProductBulkBrandUnchangedSerializer(serializers.Serializer):
+    id = serializers.IntegerField()
+    name = serializers.CharField()
+
+
+class ProductBulkBrandUpdateResultSerializer(serializers.Serializer):
+    brand = ProductBulkBrandRefSerializer(allow_null=True)
+    dry_run = serializers.BooleanField()
+    to_change = ProductBulkBrandChangeSerializer(many=True)
+    unchanged = ProductBulkBrandUnchangedSerializer(many=True)
+    updated = serializers.IntegerField()
+
+
+class ProductBulkWarrantyUpdateSerializer(serializers.Serializer):
+    product_ids = serializers.ListField(
+        child=serializers.IntegerField(min_value=1),
+        min_length=1,
+        max_length=100,
+        help_text="1-100 product ids.",
+    )
+    warranty = serializers.CharField(
+        max_length=100,
+        allow_blank=True,
+        help_text="Short warranty text, or an empty string to clear it.",
+    )
+    dry_run = serializers.BooleanField(required=False, default=False)
+
+
+class ProductBulkWarrantyChangeSerializer(serializers.Serializer):
+    id = serializers.IntegerField()
+    name = serializers.CharField()
+    current_warranty = serializers.CharField(allow_blank=True)
+
+
+class ProductBulkWarrantyUpdateResultSerializer(serializers.Serializer):
+    warranty = serializers.CharField(allow_blank=True)
+    dry_run = serializers.BooleanField()
+    to_change = ProductBulkWarrantyChangeSerializer(many=True)
+    unchanged = ProductBulkBrandUnchangedSerializer(many=True)
+    updated = serializers.IntegerField()

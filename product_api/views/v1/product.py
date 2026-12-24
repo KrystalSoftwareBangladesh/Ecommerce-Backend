@@ -34,6 +34,11 @@ from product_api.services import (
     soft_delete_product,
     get_top_selling_products,
     get_restock_insight,
+    get_product_overview,
+    bulk_update_product_brand,
+    bulk_update_product_warranty,
+    product_has_category,
+    product_has_image,
     get_product_categories,
     get_storefront_product_queryset,
     get_attribute_facets,
@@ -53,6 +58,11 @@ from product_api.serializers import (
     TopSellingProductsReportSerializer,
     TopSellingProductsQuerySerializer,
     RestockInsightReportSerializer,
+    ProductOverviewSerializer,
+    ProductBulkBrandUpdateSerializer,
+    ProductBulkBrandUpdateResultSerializer,
+    ProductBulkWarrantyUpdateSerializer,
+    ProductBulkWarrantyUpdateResultSerializer,
     RestockInsightQuerySerializer,
     ProductCategoriesQuerySerializer,
     ProductCategoriesReportSerializer,
@@ -100,12 +110,22 @@ class ProductFilter(django_filters.FilterSet):
     is_zero = django_filters.BooleanFilter(
         method='filter_is_zero',
     )
+    has_image = django_filters.BooleanFilter(
+        method='filter_has_image',
+    )
+    has_category = django_filters.BooleanFilter(
+        method='filter_has_category',
+    )
+    has_warranty = django_filters.BooleanFilter(
+        method='filter_has_warranty',
+    )
 
     class Meta:
         model = Product
         fields = [
             'categories', 'brands', 'is_zero', 'is_out_of_stock',
-            'is_upcoming',
+            'is_upcoming', 'has_image', 'has_category',
+            'has_warranty',
         ]
 
     def filter_categories(self, queryset, name, value):
@@ -159,6 +179,27 @@ class ProductFilter(django_filters.FilterSet):
             condition |= Q(brand__isnull=True)
 
         return queryset.filter(condition)
+
+    def filter_has_image(self, queryset, name, value):
+        """``has_image=false`` lists products with no active image (#916)."""
+        if value is None:
+            return queryset
+        return queryset.filter(
+            product_has_image() if value else ~product_has_image())
+
+    def filter_has_category(self, queryset, name, value):
+        """``has_category=false`` lists products with no category (#916)."""
+        if value is None:
+            return queryset
+        return queryset.filter(
+            product_has_category() if value else ~product_has_category())
+
+    def filter_has_warranty(self, queryset, name, value):
+        """``has_warranty=false`` lists products with no warranty text."""
+        if value is None:
+            return queryset
+        return queryset.filter(warranty="") if not value \
+            else queryset.exclude(warranty="")
 
     def filter_is_zero(self, queryset, name, value):
         if value is None:
@@ -266,6 +307,9 @@ class ProductViewSet(
         "partial_update": "change_product",
         "destroy": "delete_product",
         "restock_insight": "view_product",
+        "overview": "view_product",
+        "bulk_update_brand": "change_product",
+        "bulk_update_warranty": "change_product",
     }
     filter_backends = [
         DjangoFilterBackend,
@@ -652,6 +696,112 @@ class ProductViewSet(
             'data': data,
         })
         return Response(serializer.data)
+
+    @extend_schema(
+        summary="Products overview",
+        description=(
+            "Catalog figures for the admin products page and dashboard, "
+            "over every active product and with no stock figure: total, "
+            "new in 30 days, available (not manually out of stock, not "
+            "upcoming), out of stock (the manual flag), upcoming, zero "
+            "price (upcoming excluded) and products needing attention "
+            "(no active image, category or brand, with each count). "
+            "`pending_reviews`, `unanswered_questions` and "
+            "`best_seller_30d` are `null` unless the caller also holds "
+            "`review_api.view_review`, "
+            "`product_question_api.view_productquestion` or "
+            "`sale_api.view_sale`. Requires `product_api.view_product`."
+        ),
+        request=None,
+        responses={200: ProductOverviewSerializer},
+    )
+    @action(
+        detail=False,
+        methods=['get'],
+        url_path='reports/overview',
+        filter_backends=[],
+        pagination_class=None,
+    )
+    def overview(self, request):
+        user = request.user
+        data = get_product_overview(
+            include_reviews=user.has_perm('review_api.view_review'),
+            include_questions=user.has_perm(
+                'product_question_api.view_productquestion'),
+            include_best_seller=user.has_perm('sale_api.view_sale'),
+        )
+        return Response(ProductOverviewSerializer(data).data)
+
+    @extend_schema(
+        summary="Bulk update product brand",
+        description=(
+            "Sets the brand of 1-100 products at once, or clears it when "
+            "`brand` is null. All-or-nothing: an unknown or deleted "
+            "product, an unknown or inactive brand, or more than 100 ids "
+            "returns 400 and changes nothing. Products that already have "
+            "the target brand are listed under `unchanged` and are not "
+            "rewritten. With `dry_run` nothing is changed and the same "
+            "report is returned, for a confirmation step. Requires "
+            "`product_api.change_product`."
+        ),
+        request=ProductBulkBrandUpdateSerializer,
+        responses={200: ProductBulkBrandUpdateResultSerializer},
+    )
+    @action(
+        detail=False,
+        methods=['post'],
+        url_path='bulk-update-brand',
+        filter_backends=[],
+        pagination_class=None,
+    )
+    def bulk_update_brand(self, request):
+        serializer = ProductBulkBrandUpdateSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+
+        result = bulk_update_product_brand(
+            product_ids=data['product_ids'],
+            brand=data['brand'],
+            updated_by=request.user,
+            dry_run=data['dry_run'],
+        )
+        return Response(ProductBulkBrandUpdateResultSerializer(result).data)
+
+    @extend_schema(
+        summary="Bulk update product warranty",
+        description=(
+            "Sets the warranty text of 1-100 products at once, or clears "
+            "it when `warranty` is an empty string. All-or-nothing: an "
+            "unknown or deleted product, a warranty over 100 characters, "
+            "or more than 100 ids returns 400 and changes nothing. "
+            "Products that already have the target value are listed under "
+            "`unchanged` and are not rewritten. With `dry_run` nothing is "
+            "changed and the same report is returned, for a confirmation "
+            "step. Requires `product_api.change_product`."
+        ),
+        request=ProductBulkWarrantyUpdateSerializer,
+        responses={200: ProductBulkWarrantyUpdateResultSerializer},
+    )
+    @action(
+        detail=False,
+        methods=['post'],
+        url_path='bulk-update-warranty',
+        filter_backends=[],
+        pagination_class=None,
+    )
+    def bulk_update_warranty(self, request):
+        serializer = ProductBulkWarrantyUpdateSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+
+        result = bulk_update_product_warranty(
+            product_ids=data['product_ids'],
+            warranty=data['warranty'],
+            updated_by=request.user,
+            dry_run=data['dry_run'],
+        )
+        return Response(
+            ProductBulkWarrantyUpdateResultSerializer(result).data)
 
     @extend_schema(
         summary="Product categories",

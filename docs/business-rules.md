@@ -256,6 +256,43 @@ attributes (service `product_api/services/attribute_import.py`).
   `--category <id>`, `--limit <n>`, `--min-products <n>` (skip keys used by
   fewer than N products; default 1, every key).
 
+### Products overview
+
+`GET /api/v1/products/reports/overview/` (issue #914) gives the admin products page and the admin dashboard their catalog figures. It requires `product_api.view_product` and always covers the whole catalog (active, non-deleted products); it does not follow list filters. No figure uses stock, because stock is not tracked in real time.
+
+- `total`, and `new_last_30_days` by `created_at`.
+- `available`: not manually out of stock and not upcoming. `out_of_stock` counts the manual `is_out_of_stock` flag only; `upcoming` counts `is_upcoming`. A product can be in more than one of these, so they do not add up to `total`.
+- `zero_price`: price 0, upcoming products excluded, the same rule as the `is_zero` list filter, so a hidden upcoming price is never probed.
+- `needs_attention`: products missing an active image, a non-deleted category or a brand, with the three counts that make it up (`no_image`, `no_category`, `no_brand`); a product missing several counts once in `needs_attention`.
+- `no_warranty` (issue #924): active products with an empty warranty, the same rule as `?has_warranty=false`, so the count equals that filtered list. It is reported on its own and is deliberately not part of `needs_attention`: almost every product has no warranty yet, so including it would hide the other problems.
+- Figures from other apps are `null` unless the caller also holds that app's view permission: `pending_reviews` (`review_api.view_review`, active reviews awaiting moderation), `unanswered_questions` (`product_question_api.view_productquestion`, `PENDING` questions) and `best_seller_30d` (`sale_api.view_sale`, the top product by units sold in 30 days, cancelled and returned orders excluded, `null` when nothing sold).
+
+The product list has matching filters (issue #916) so the admin can open exactly those products: `?has_image=false` (no active, non-deleted image) and `?has_category=false` (no non-deleted category); `true` gives the opposite and an absent parameter leaves the list alone. A missing brand is the existing `?brands=0`. The overview and the filters share one definition (`product_has_image`, `product_has_category`), so a card count equals its filtered list.
+
+### Product warranty
+
+`Product.warranty` (issue #920) is short free text (at most 100 characters, trimmed), such as "1 Year". Empty means the product has no warranty information, and every existing product starts empty (no data migration). It is a plain field, not a managed list or a foreign key, and it is separate from the optional "Warranty" attribute, which is left unchanged.
+
+It is returned as a string in the product list and detail responses, accepted on product create and update (an empty string clears it; a partial update that leaves it out keeps it) and written under the existing `change_product` / `add_product` permissions. The product list filter `?has_warranty=true|false` lists products with or without it.
+
+### Bulk brand change
+
+`POST /api/v1/products/bulk-update-brand/` (issue #918) sets the brand of 1-100 products at once, or clears it when `brand` is `null` (the field is required; omitting it is a 400). It requires `product_api.change_product`, the same permission as editing one product.
+
+- All-or-nothing: an unknown or soft-deleted product, an unknown or inactive brand, or more than 100 ids returns 400 and changes nothing. Duplicate ids count once.
+- A product that already has the target brand is listed under `unchanged` and is not rewritten, so its `updated_at` and `updated_by` stay as they were.
+- `dry_run: true` returns the same report (`to_change` with each product's current brand, `unchanged`, `updated: 0`) and writes nothing, for the admin's confirmation step.
+- The changed rows are written in one query in one transaction, setting `brand`, `updated_by` and `updated_at` together.
+
+### Bulk warranty change
+
+`POST /api/v1/products/bulk-update-warranty/` (issue #922) sets the warranty text of 1-100 products at once, or clears it when `warranty` is an empty string (the field is required, so omitting it is a 400 and never clears by accident). Selection is by explicit ids. It needs `product_api.change_product`, the same as editing one product.
+
+- All-or-nothing, like the bulk brand change: an unknown or soft-deleted product, a warranty over 100 characters, or more than 100 ids returns 400 and changes nothing. The text is trimmed; duplicate ids count once.
+- A product that already has the target value is listed under `unchanged` and is not rewritten, so its `updated_at` and `updated_by` stay as they were.
+- `dry_run: true` returns the same report (`to_change` with each product's current warranty, `unchanged`, `updated: 0`) and writes nothing.
+- The changed rows are written in one query in one transaction, setting `warranty`, `updated_by` and `updated_at` together.
+
 ### Upcoming products (price hidden)
 
 `Product.is_upcoming` (issue #803) marks an upcoming product: it is
