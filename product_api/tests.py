@@ -3564,3 +3564,129 @@ class ProductWarrantyTests(TestCase):
         self.assertEqual(slugs('has_warranty=true'), ['covered'])
         self.assertEqual(slugs('has_warranty=false'), ['bare'])
         self.assertEqual(sorted(slugs('')), ['bare', 'covered'])
+
+
+class ProductBulkWarrantyUpdateTests(TestCase):
+    """POST /api/v1/products/bulk-update-warranty/ (issue #922)."""
+
+    URL = '/api/v1/products/bulk-update-warranty/'
+
+    def setUp(self):
+        self.client = APIClient()
+        User = get_user_model()
+        self.staff = User.objects.create_user(
+            email='bulkwar@example.com', username='bulkwar',
+            password='secret123')
+        self.staff.user_permissions.add(
+            Permission.objects.get(codename='change_product'))
+        self.customer = User.objects.create_user(
+            email='bulkwar-c@example.com', username='bulkwar-c',
+            password='secret123')
+        self.a = self._product('a', warranty='6 Months')
+        self.b = self._product('b')
+        self.c = self._product('c', warranty='1 Year')
+        self.client.force_authenticate(user=self.staff)
+
+    def _product(self, slug, warranty=''):
+        return Product.objects.create(
+            name=slug, slug=slug, current_selling_price='10.00',
+            warranty=warranty)
+
+    def _post(self, **body):
+        return self.client.post(self.URL, body, format='json')
+
+    def test_requires_authentication_and_change_product(self):
+        self.client.force_authenticate(user=None)
+        self.assertEqual(
+            self._post(product_ids=[self.a.id], warranty='2 Years')
+            .status_code, status.HTTP_401_UNAUTHORIZED)
+        self.client.force_authenticate(user=self.customer)
+        self.assertEqual(
+            self._post(product_ids=[self.a.id], warranty='2 Years')
+            .status_code, status.HTTP_403_FORBIDDEN)
+        self.a.refresh_from_db()
+        self.assertEqual(self.a.warranty, '6 Months')
+
+    def test_sets_a_warranty_and_reports_unchanged(self):
+        response = self._post(
+            product_ids=[self.a.id, self.b.id, self.c.id],
+            warranty='  1 Year  ')
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        data = response.data
+        self.assertEqual(data['warranty'], '1 Year')
+        self.assertEqual(data['updated'], 2)
+        self.assertEqual(
+            [i['id'] for i in data['to_change']], [self.a.id, self.b.id])
+        self.assertEqual(data['to_change'][0]['current_warranty'], '6 Months')
+        self.assertEqual(data['to_change'][1]['current_warranty'], '')
+        self.assertEqual([i['id'] for i in data['unchanged']], [self.c.id])
+        for product in (self.a, self.b, self.c):
+            product.refresh_from_db()
+            self.assertEqual(product.warranty, '1 Year')
+        self.assertEqual(self.a.updated_by, self.staff)
+
+    def test_unchanged_products_are_not_rewritten(self):
+        before = Product.objects.get(pk=self.c.pk)
+        self._post(product_ids=[self.c.id], warranty='1 Year')
+        after = Product.objects.get(pk=self.c.pk)
+
+        self.assertEqual(before.updated_at, after.updated_at)
+        self.assertEqual(before.updated_by, after.updated_by)
+
+    def test_empty_string_clears_the_warranty(self):
+        response = self._post(
+            product_ids=[self.a.id, self.b.id], warranty='')
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data['updated'], 1)
+        self.assertEqual(
+            [i['id'] for i in response.data['unchanged']], [self.b.id])
+        self.a.refresh_from_db()
+        self.assertEqual(self.a.warranty, '')
+
+    def test_dry_run_writes_nothing(self):
+        response = self._post(
+            product_ids=[self.a.id, self.b.id], warranty='2 Years',
+            dry_run=True)
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertTrue(response.data['dry_run'])
+        self.assertEqual(len(response.data['to_change']), 2)
+        self.assertEqual(response.data['updated'], 0)
+        self.a.refresh_from_db()
+        self.assertEqual(self.a.warranty, '6 Months')
+
+    def test_unknown_or_deleted_product_rejects_everything(self):
+        self.c.is_active = False
+        self.c.save(update_fields=['is_active'])
+
+        for bad_id in (self.c.id, 999999):
+            response = self._post(
+                product_ids=[self.a.id, bad_id], warranty='2 Years')
+            self.assertEqual(
+                response.status_code, status.HTTP_400_BAD_REQUEST)
+            self.a.refresh_from_db()
+            self.assertEqual(self.a.warranty, '6 Months')
+
+    def test_validation_limits(self):
+        self.assertEqual(
+            self._post(product_ids=[self.a.id]).status_code,
+            status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(
+            self._post(product_ids=[self.a.id], warranty='x' * 101)
+            .status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(
+            self._post(product_ids=[], warranty='1 Year').status_code,
+            status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(
+            self._post(product_ids=list(range(1, 102)), warranty='1 Year')
+            .status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_duplicate_ids_count_once(self):
+        response = self._post(
+            product_ids=[self.b.id, self.b.id], warranty='2 Years')
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data['updated'], 1)
+        self.assertEqual(len(response.data['to_change']), 1)
