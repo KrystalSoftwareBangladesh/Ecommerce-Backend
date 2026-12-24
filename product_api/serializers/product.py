@@ -529,6 +529,7 @@ class ProductOverviewSerializer(serializers.Serializer):
     no_image = serializers.IntegerField()
     no_category = serializers.IntegerField()
     no_brand = serializers.IntegerField()
+    no_warranty = serializers.IntegerField()
     pending_reviews = serializers.IntegerField(allow_null=True)
     unanswered_questions = serializers.IntegerField(allow_null=True)
     best_seller_30d = ProductOverviewBestSellerSerializer(allow_null=True)

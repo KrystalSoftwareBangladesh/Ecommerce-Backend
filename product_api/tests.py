@@ -3196,6 +3196,21 @@ class ProductOverviewReportTests(TestCase):
         self.assertEqual(data['no_category'], 4)
         self.assertEqual(data['no_brand'], 4)
 
+    def test_no_warranty_is_counted_on_its_own(self):
+        self.client.force_authenticate(user=self.staff)
+        data = self.client.get(self.URL).data
+        self.assertEqual(data['no_warranty'], 5)
+
+        Product.objects.filter(pk=self.complete.pk).update(warranty='1 Year')
+        data = self.client.get(self.URL).data
+
+        self.assertEqual(data['no_warranty'], 4)
+        # Not part of needs_attention (complete is already complete).
+        self.assertEqual(data['needs_attention'], 4)
+        # The same rule as the has_warranty=false list filter.
+        listed = self.client.get('/api/v1/products/?has_warranty=false')
+        self.assertEqual(data['no_warranty'], listed.data['count'])
+
     def test_inactive_image_and_deleted_category_do_not_count(self):
         ProductImage.objects.filter(product=self.complete).update(
             is_active=False)
