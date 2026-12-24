@@ -283,6 +283,15 @@ It is returned as a string in the product list and detail responses, accepted on
 - `dry_run: true` returns the same report (`to_change` with each product's current brand, `unchanged`, `updated: 0`) and writes nothing, for the admin's confirmation step.
 - The changed rows are written in one query in one transaction, setting `brand`, `updated_by` and `updated_at` together.
 
+### Bulk warranty change
+
+`POST /api/v1/products/bulk-update-warranty/` (issue #922) sets the warranty text of 1-100 products at once, or clears it when `warranty` is an empty string (the field is required, so omitting it is a 400 and never clears by accident). Selection is by explicit ids. It needs `product_api.change_product`, the same as editing one product.
+
+- All-or-nothing, like the bulk brand change: an unknown or soft-deleted product, a warranty over 100 characters, or more than 100 ids returns 400 and changes nothing. The text is trimmed; duplicate ids count once.
+- A product that already has the target value is listed under `unchanged` and is not rewritten, so its `updated_at` and `updated_by` stay as they were.
+- `dry_run: true` returns the same report (`to_change` with each product's current warranty, `unchanged`, `updated: 0`) and writes nothing.
+- The changed rows are written in one query in one transaction, setting `warranty`, `updated_by` and `updated_at` together.
+
 ### Upcoming products (price hidden)
 
 `Product.is_upcoming` (issue #803) marks an upcoming product: it is
