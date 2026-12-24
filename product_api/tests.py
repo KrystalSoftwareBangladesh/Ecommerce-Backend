@@ -3478,3 +3478,89 @@ class ProductBulkBrandUpdateTests(TestCase):
 
         self.assertEqual(response.data['updated'], 1)
         self.assertEqual(len(response.data['to_change']), 1)
+
+
+class ProductWarrantyTests(TestCase):
+    """Product.warranty: short free text (issue #920)."""
+
+    def setUp(self):
+        self.client = APIClient()
+        User = get_user_model()
+        self.staff = User.objects.create_user(
+            email='warranty@example.com', username='warranty',
+            password='secret123')
+        self.staff.user_permissions.add(
+            Permission.objects.get(codename='add_product'),
+            Permission.objects.get(codename='change_product'))
+        self.client.force_authenticate(user=self.staff)
+        self.covered = self._product('covered', warranty='1 Year')
+        self.bare = self._product('bare')
+
+    def _product(self, slug, **extra):
+        return Product.objects.create(
+            name=slug, slug=slug, current_selling_price='10.00', **extra)
+
+    def test_empty_by_default(self):
+        self.assertEqual(self.bare.warranty, '')
+
+    def test_list_and_detail_return_it_to_anonymous_visitors(self):
+        self.client.force_authenticate(user=None)
+        listing = self.client.get('/api/v1/products/')
+        by_slug = {r['slug']: r for r in listing.data['results']}
+        self.assertEqual(by_slug['covered']['warranty'], '1 Year')
+        self.assertEqual(by_slug['bare']['warranty'], '')
+        detail = self.client.get(f'/api/v1/products/{self.covered.slug}/')
+        self.assertEqual(detail.status_code, status.HTTP_200_OK)
+        self.assertEqual(detail.data['warranty'], '1 Year')
+
+    def test_create_accepts_and_trims_it(self):
+        response = self.client.post('/api/v1/products/', {
+            'name': 'New Item', 'current_selling_price': '5.00',
+            'warranty': '  6 Months  ',
+        }, format='json')
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(response.data['warranty'], '6 Months')
+
+    def test_update_sets_clears_and_leaves_it_alone(self):
+        url = f'/api/v1/products/{self.covered.id}/'
+        response = self.client.patch(
+            url, {'warranty': '2 Years'}, format='json')
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.covered.refresh_from_db()
+        self.assertEqual(self.covered.warranty, '2 Years')
+
+        # A partial update that leaves it out keeps it.
+        self.client.patch(url, {'short_description': 'x'}, format='json')
+        self.covered.refresh_from_db()
+        self.assertEqual(self.covered.warranty, '2 Years')
+
+        # An empty string clears it.
+        self.client.patch(url, {'warranty': ''}, format='json')
+        self.covered.refresh_from_db()
+        self.assertEqual(self.covered.warranty, '')
+
+    def test_too_long_is_rejected(self):
+        response = self.client.patch(
+            f'/api/v1/products/{self.covered.id}/',
+            {'warranty': 'x' * 101}, format='json')
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_customer_cannot_change_it(self):
+        customer = get_user_model().objects.create_user(
+            email='warranty-c@example.com', username='warranty-c',
+            password='secret123')
+        self.client.force_authenticate(user=customer)
+        response = self.client.patch(
+            f'/api/v1/products/{self.covered.id}/',
+            {'warranty': 'Lifetime'}, format='json')
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+
+    def test_has_warranty_filter(self):
+        def slugs(query):
+            response = self.client.get(f'/api/v1/products/?{query}')
+            self.assertEqual(response.status_code, status.HTTP_200_OK)
+            return [r['slug'] for r in response.data['results']]
+
+        self.assertEqual(slugs('has_warranty=true'), ['covered'])
+        self.assertEqual(slugs('has_warranty=false'), ['bare'])
+        self.assertEqual(sorted(slugs('')), ['bare', 'covered'])
