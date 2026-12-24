@@ -268,6 +268,15 @@ attributes (service `product_api/services/attribute_import.py`).
 
 The product list has matching filters (issue #916) so the admin can open exactly those products: `?has_image=false` (no active, non-deleted image) and `?has_category=false` (no non-deleted category); `true` gives the opposite and an absent parameter leaves the list alone. A missing brand is the existing `?brands=0`. The overview and the filters share one definition (`product_has_image`, `product_has_category`), so a card count equals its filtered list.
 
+### Bulk brand change
+
+`POST /api/v1/products/bulk-update-brand/` (issue #918) sets the brand of 1-100 products at once, or clears it when `brand` is `null` (the field is required; omitting it is a 400). It requires `product_api.change_product`, the same permission as editing one product.
+
+- All-or-nothing: an unknown or soft-deleted product, an unknown or inactive brand, or more than 100 ids returns 400 and changes nothing. Duplicate ids count once.
+- A product that already has the target brand is listed under `unchanged` and is not rewritten, so its `updated_at` and `updated_by` stay as they were.
+- `dry_run: true` returns the same report (`to_change` with each product's current brand, `unchanged`, `updated: 0`) and writes nothing, for the admin's confirmation step.
+- The changed rows are written in one query in one transaction, setting `brand`, `updated_by` and `updated_at` together.
+
 ### Upcoming products (price hidden)
 
 `Product.is_upcoming` (issue #803) marks an upcoming product: it is
