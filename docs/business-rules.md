@@ -159,6 +159,20 @@ Brand represents a product manufacturer or brand name.
 - Brand can be soft-deleted (is_active flag)
 - Search available by name and description
 - Publicly readable, authenticated create/update/delete
+- `GET /api/v1/brands/` (list action only) annotates each brand with
+  `product_count` — active, non-deleted products currently linked to
+  it (issue #911). This is a plain unscoped total, the same precedent
+  as `AttributeValueViewSet`'s `product_count` annotation, not a
+  disjunctive facet count like `/products/attribute-facets/`: it does
+  not change when the admin product list's other filters change.
+  `retrieve`/`create`/`update`/`destroy` do not carry the annotation,
+  since `BrandDetailSerializer` and
+  `BrandCreateUpdateSerializer` never serialize it.
+- `GET /api/v1/products/?brands=<id>,<id>,...` additionally accepts
+  the sentinel `0` meaning "no brand assigned" (`Product.brand` is a
+  nullable FK), combinable with real ids in the same comma-separated
+  value, e.g. `?brands=0,3,7` matches unbranded products plus brands 3
+  and 7. See `ProductFilter.filter_brands`.
 
 ### Product attributes
 
