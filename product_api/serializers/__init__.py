@@ -22,6 +22,8 @@ from .product import (
     ProductOverviewBestSellerSerializer,
     ProductBulkBrandUpdateSerializer,
     ProductBulkBrandUpdateResultSerializer,
+    ProductBulkWarrantyUpdateSerializer,
+    ProductBulkWarrantyUpdateResultSerializer,
     ProductCategoriesQuerySerializer,
     ProductCategoriesDataSerializer,
     ProductCategoriesReportSerializer,
@@ -115,4 +117,6 @@ __all__ = [
     "ProductOverviewBestSellerSerializer",
     "ProductBulkBrandUpdateSerializer",
     "ProductBulkBrandUpdateResultSerializer",
+    "ProductBulkWarrantyUpdateSerializer",
+    "ProductBulkWarrantyUpdateResultSerializer",
 ]

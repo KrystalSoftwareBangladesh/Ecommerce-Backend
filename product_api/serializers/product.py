@@ -571,3 +571,32 @@ class ProductBulkBrandUpdateResultSerializer(serializers.Serializer):
     to_change = ProductBulkBrandChangeSerializer(many=True)
     unchanged = ProductBulkBrandUnchangedSerializer(many=True)
     updated = serializers.IntegerField()
+
+
+class ProductBulkWarrantyUpdateSerializer(serializers.Serializer):
+    product_ids = serializers.ListField(
+        child=serializers.IntegerField(min_value=1),
+        min_length=1,
+        max_length=100,
+        help_text="1-100 product ids.",
+    )
+    warranty = serializers.CharField(
+        max_length=100,
+        allow_blank=True,
+        help_text="Short warranty text, or an empty string to clear it.",
+    )
+    dry_run = serializers.BooleanField(required=False, default=False)
+
+
+class ProductBulkWarrantyChangeSerializer(serializers.Serializer):
+    id = serializers.IntegerField()
+    name = serializers.CharField()
+    current_warranty = serializers.CharField(allow_blank=True)
+
+
+class ProductBulkWarrantyUpdateResultSerializer(serializers.Serializer):
+    warranty = serializers.CharField(allow_blank=True)
+    dry_run = serializers.BooleanField()
+    to_change = ProductBulkWarrantyChangeSerializer(many=True)
+    unchanged = ProductBulkBrandUnchangedSerializer(many=True)
+    updated = serializers.IntegerField()

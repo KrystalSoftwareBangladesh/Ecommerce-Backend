@@ -36,6 +36,7 @@ from product_api.services import (
     get_restock_insight,
     get_product_overview,
     bulk_update_product_brand,
+    bulk_update_product_warranty,
     product_has_category,
     product_has_image,
     get_product_categories,
@@ -60,6 +61,8 @@ from product_api.serializers import (
     ProductOverviewSerializer,
     ProductBulkBrandUpdateSerializer,
     ProductBulkBrandUpdateResultSerializer,
+    ProductBulkWarrantyUpdateSerializer,
+    ProductBulkWarrantyUpdateResultSerializer,
     RestockInsightQuerySerializer,
     ProductCategoriesQuerySerializer,
     ProductCategoriesReportSerializer,
@@ -306,6 +309,7 @@ class ProductViewSet(
         "restock_insight": "view_product",
         "overview": "view_product",
         "bulk_update_brand": "change_product",
+        "bulk_update_warranty": "change_product",
     }
     filter_backends = [
         DjangoFilterBackend,
@@ -762,6 +766,42 @@ class ProductViewSet(
             dry_run=data['dry_run'],
         )
         return Response(ProductBulkBrandUpdateResultSerializer(result).data)
+
+    @extend_schema(
+        summary="Bulk update product warranty",
+        description=(
+            "Sets the warranty text of 1-100 products at once, or clears "
+            "it when `warranty` is an empty string. All-or-nothing: an "
+            "unknown or deleted product, a warranty over 100 characters, "
+            "or more than 100 ids returns 400 and changes nothing. "
+            "Products that already have the target value are listed under "
+            "`unchanged` and are not rewritten. With `dry_run` nothing is "
+            "changed and the same report is returned, for a confirmation "
+            "step. Requires `product_api.change_product`."
+        ),
+        request=ProductBulkWarrantyUpdateSerializer,
+        responses={200: ProductBulkWarrantyUpdateResultSerializer},
+    )
+    @action(
+        detail=False,
+        methods=['post'],
+        url_path='bulk-update-warranty',
+        filter_backends=[],
+        pagination_class=None,
+    )
+    def bulk_update_warranty(self, request):
+        serializer = ProductBulkWarrantyUpdateSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+
+        result = bulk_update_product_warranty(
+            product_ids=data['product_ids'],
+            warranty=data['warranty'],
+            updated_by=request.user,
+            dry_run=data['dry_run'],
+        )
+        return Response(
+            ProductBulkWarrantyUpdateResultSerializer(result).data)
 
     @extend_schema(
         summary="Product categories",
