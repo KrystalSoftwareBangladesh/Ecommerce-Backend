@@ -13,6 +13,7 @@ from .product import (
     get_restock_insight,
     get_storefront_product_queryset,
 )
+from .product_overview import get_product_overview
 from .product_image import (
     get_product_image_summary,
     get_product_image_dimensions,
@@ -84,4 +85,5 @@ __all__ = [
     'filter_products_by_attributes',
     'get_attribute_facets',
     'get_product_attributes',
+    'get_product_overview',
 ]
