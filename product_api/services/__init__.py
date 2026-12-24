@@ -14,6 +14,7 @@ from .product import (
     get_storefront_product_queryset,
 )
 from .product_brand import bulk_update_product_brand
+from .product_warranty import bulk_update_product_warranty
 from .product_overview import (
     get_product_overview,
     product_has_category,
@@ -94,4 +95,5 @@ __all__ = [
     'product_has_image',
     'product_has_category',
     'bulk_update_product_brand',
+    'bulk_update_product_warranty',
 ]
