@@ -3118,3 +3118,166 @@ class RestockInsightApiTests(TestCase):
         products = resp.data['data']['products']
         self.assertEqual(len(products), 1)
         self.assertEqual(products[0]['current_stock'], 1)
+
+
+class ProductOverviewReportTests(TestCase):
+    """GET /api/v1/products/reports/overview/ (issue #914)."""
+
+    URL = '/api/v1/products/reports/overview/'
+
+    def setUp(self):
+        self.client = APIClient()
+        User = get_user_model()
+        self.staff = User.objects.create_user(
+            email='overview@example.com', username='overview',
+            password='secret123')
+        self.staff.user_permissions.add(
+            Permission.objects.get(codename='view_product'))
+        self.customer = User.objects.create_user(
+            email='cust-overview@example.com', username='cust-overview',
+            password='secret123')
+
+        self.category = Category.objects.create(
+            name='Overview Cat', slug='overview-cat')
+        self.brand = Brand.objects.create(name='Overview Brand')
+
+        # Complete product: image, category and brand.
+        self.complete = self._product('complete', brand=self.brand)
+        self.complete.categories.add(self.category)
+        ProductImage.objects.create(
+            product=self.complete,
+            image=SimpleUploadedFile('c.png', b'x'),
+            is_default=True,
+        )
+        # No image, no category, no brand.
+        self.bare = self._product('bare')
+        # Flags.
+        self.out = self._product('out', is_out_of_stock=True)
+        self.upcoming = self._product(
+            'upcoming', price='0.00', is_upcoming=True)
+        self.zero = self._product('zero', price='0.00')
+        # Soft-deleted: never counted.
+        self.deleted = self._product('deleted', price='0.00')
+        self.deleted.soft_delete()
+
+    def _product(self, slug, price='10.00', brand=None, **extra):
+        return Product.objects.create(
+            name=slug, slug=slug, current_selling_price=price,
+            brand=brand, **extra)
+
+    def test_requires_authentication_and_view_product(self):
+        self.assertEqual(
+            self.client.get(self.URL).status_code,
+            status.HTTP_401_UNAUTHORIZED)
+        self.client.force_authenticate(user=self.customer)
+        self.assertEqual(
+            self.client.get(self.URL).status_code,
+            status.HTTP_403_FORBIDDEN)
+
+    def test_counts_cover_active_products_only(self):
+        self.client.force_authenticate(user=self.staff)
+        data = self.client.get(self.URL).data
+
+        self.assertEqual(data['total'], 5)
+        self.assertEqual(data['new_last_30_days'], 5)
+        self.assertEqual(data['out_of_stock'], 1)
+        self.assertEqual(data['upcoming'], 1)
+        self.assertEqual(data['available'], 3)
+        # The upcoming product's price is hidden, so it is not counted.
+        self.assertEqual(data['zero_price'], 1)
+
+    def test_needs_attention_counts_missing_image_category_brand(self):
+        self.client.force_authenticate(user=self.staff)
+        data = self.client.get(self.URL).data
+
+        # Everything except `complete` lacks all three.
+        self.assertEqual(data['needs_attention'], 4)
+        self.assertEqual(data['no_image'], 4)
+        self.assertEqual(data['no_category'], 4)
+        self.assertEqual(data['no_brand'], 4)
+
+    def test_inactive_image_and_deleted_category_do_not_count(self):
+        ProductImage.objects.filter(product=self.complete).update(
+            is_active=False)
+        self.category.soft_delete()
+        self.client.force_authenticate(user=self.staff)
+        data = self.client.get(self.URL).data
+
+        self.assertEqual(data['no_image'], 5)
+        self.assertEqual(data['no_category'], 5)
+        self.assertEqual(data['no_brand'], 4)
+        self.assertEqual(data['needs_attention'], 5)
+
+    def test_cross_app_figures_are_null_without_their_permission(self):
+        self.client.force_authenticate(user=self.staff)
+        data = self.client.get(self.URL).data
+
+        self.assertIsNone(data['pending_reviews'])
+        self.assertIsNone(data['unanswered_questions'])
+        self.assertIsNone(data['best_seller_30d'])
+
+    def test_cross_app_figures_with_permissions(self):
+        from product_question_api.models import (
+            ProductQuestion, ProductQuestionStatus,
+        )
+        self.staff.user_permissions.add(
+            Permission.objects.get(codename='view_review'),
+            Permission.objects.get(codename='view_productquestion'),
+        )
+        Review.objects.create(
+            product=self.complete, created_by=self.customer,
+            updated_by=self.customer, rating=5, title='T', body='B',
+            status=ModerationStatus.PENDING)
+        Review.objects.create(
+            product=self.complete, created_by=self.staff,
+            updated_by=self.staff, rating=4, title='T', body='B',
+            status=ModerationStatus.APPROVED)
+        ProductQuestion.objects.create(
+            product=self.complete, asker_name='A', question='Q?',
+            status=ProductQuestionStatus.PENDING)
+        ProductQuestion.objects.create(
+            product=self.complete, asker_name='B', question='Q2?',
+            answer='Yes', status=ProductQuestionStatus.PUBLISHED)
+
+        self.client.force_authenticate(user=self.staff)
+        data = self.client.get(self.URL).data
+
+        self.assertEqual(data['pending_reviews'], 1)
+        self.assertEqual(data['unanswered_questions'], 1)
+
+    def test_best_seller_needs_view_sale_and_ignores_cancelled(self):
+        self.staff.user_permissions.add(
+            Permission.objects.get(codename='view_sale'))
+        variant = ProductVariant.objects.create(
+            product=self.complete, sku='OV-1')
+        self._sale(variant, 3, SaleStatus.DELIVERED)
+        self._sale(variant, 50, SaleStatus.CANCELLED)
+
+        self.client.force_authenticate(user=self.staff)
+        best = self.client.get(self.URL).data['best_seller_30d']
+
+        self.assertEqual(best['slug'], 'complete')
+        self.assertEqual(best['sold_units'], 3)
+
+    def test_best_seller_null_when_nothing_sold(self):
+        self.staff.user_permissions.add(
+            Permission.objects.get(codename='view_sale'))
+        self.client.force_authenticate(user=self.staff)
+
+        self.assertIsNone(self.client.get(self.URL).data['best_seller_30d'])
+
+    def _sale(self, variant, quantity, sale_status):
+        profile, _ = CustomerProfile.objects.get_or_create(
+            user=self.customer)
+        sale = Sale.objects.create(
+            customer=profile,
+            sale_date=timezone.now().date(), status=sale_status,
+            channel=Sale.SaleChannel.WEBSITE,
+            subtotal_amount=Decimal('100.00'),
+            shipping_amount=Decimal('0.00'),
+            total_amount=Decimal('100.00'))
+        SaleItem.objects.create(
+            sale=sale, product_variant=variant, quantity=quantity,
+            unit_price=Decimal('10.00'),
+            line_total=Decimal(quantity * 10))
+        return sale
