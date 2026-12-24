@@ -509,3 +509,25 @@ class ProductCategoriesDataSerializer(serializers.Serializer):
 class ProductCategoriesReportSerializer(serializers.Serializer):
     success = serializers.BooleanField()
     data = ProductCategoriesDataSerializer(many=True)
+
+
+class ProductOverviewBestSellerSerializer(serializers.Serializer):
+    product_name = serializers.CharField()
+    slug = serializers.SlugField()
+    sold_units = serializers.IntegerField()
+
+
+class ProductOverviewSerializer(serializers.Serializer):
+    total = serializers.IntegerField()
+    new_last_30_days = serializers.IntegerField()
+    available = serializers.IntegerField()
+    out_of_stock = serializers.IntegerField()
+    upcoming = serializers.IntegerField()
+    zero_price = serializers.IntegerField()
+    needs_attention = serializers.IntegerField()
+    no_image = serializers.IntegerField()
+    no_category = serializers.IntegerField()
+    no_brand = serializers.IntegerField()
+    pending_reviews = serializers.IntegerField(allow_null=True)
+    unanswered_questions = serializers.IntegerField(allow_null=True)
+    best_seller_30d = ProductOverviewBestSellerSerializer(allow_null=True)

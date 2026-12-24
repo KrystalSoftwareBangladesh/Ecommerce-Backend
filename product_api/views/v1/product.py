@@ -34,6 +34,7 @@ from product_api.services import (
     soft_delete_product,
     get_top_selling_products,
     get_restock_insight,
+    get_product_overview,
     get_product_categories,
     get_storefront_product_queryset,
     get_attribute_facets,
@@ -53,6 +54,7 @@ from product_api.serializers import (
     TopSellingProductsReportSerializer,
     TopSellingProductsQuerySerializer,
     RestockInsightReportSerializer,
+    ProductOverviewSerializer,
     RestockInsightQuerySerializer,
     ProductCategoriesQuerySerializer,
     ProductCategoriesReportSerializer,
@@ -266,6 +268,7 @@ class ProductViewSet(
         "partial_update": "change_product",
         "destroy": "delete_product",
         "restock_insight": "view_product",
+        "overview": "view_product",
     }
     filter_backends = [
         DjangoFilterBackend,
@@ -652,6 +655,41 @@ class ProductViewSet(
             'data': data,
         })
         return Response(serializer.data)
+
+    @extend_schema(
+        summary="Products overview",
+        description=(
+            "Catalog figures for the admin products page and dashboard, "
+            "over every active product and with no stock figure: total, "
+            "new in 30 days, available (not manually out of stock, not "
+            "upcoming), out of stock (the manual flag), upcoming, zero "
+            "price (upcoming excluded) and products needing attention "
+            "(no active image, category or brand, with each count). "
+            "`pending_reviews`, `unanswered_questions` and "
+            "`best_seller_30d` are `null` unless the caller also holds "
+            "`review_api.view_review`, "
+            "`product_question_api.view_productquestion` or "
+            "`sale_api.view_sale`. Requires `product_api.view_product`."
+        ),
+        request=None,
+        responses={200: ProductOverviewSerializer},
+    )
+    @action(
+        detail=False,
+        methods=['get'],
+        url_path='reports/overview',
+        filter_backends=[],
+        pagination_class=None,
+    )
+    def overview(self, request):
+        user = request.user
+        data = get_product_overview(
+            include_reviews=user.has_perm('review_api.view_review'),
+            include_questions=user.has_perm(
+                'product_question_api.view_productquestion'),
+            include_best_seller=user.has_perm('sale_api.view_sale'),
+        )
+        return Response(ProductOverviewSerializer(data).data)
 
     @extend_schema(
         summary="Product categories",
