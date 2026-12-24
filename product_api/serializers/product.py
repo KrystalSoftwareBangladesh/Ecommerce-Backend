@@ -531,3 +531,42 @@ class ProductOverviewSerializer(serializers.Serializer):
     pending_reviews = serializers.IntegerField(allow_null=True)
     unanswered_questions = serializers.IntegerField(allow_null=True)
     best_seller_30d = ProductOverviewBestSellerSerializer(allow_null=True)
+
+
+class ProductBulkBrandUpdateSerializer(serializers.Serializer):
+    product_ids = serializers.ListField(
+        child=serializers.IntegerField(min_value=1),
+        min_length=1,
+        max_length=100,
+        help_text="1-100 product ids.",
+    )
+    brand = serializers.PrimaryKeyRelatedField(
+        queryset=Brand.objects.filter(is_active=True),
+        allow_null=True,
+        help_text="An active brand id, or null to clear the brand.",
+    )
+    dry_run = serializers.BooleanField(required=False, default=False)
+
+
+class ProductBulkBrandRefSerializer(serializers.Serializer):
+    id = serializers.IntegerField()
+    name = serializers.CharField()
+
+
+class ProductBulkBrandChangeSerializer(serializers.Serializer):
+    id = serializers.IntegerField()
+    name = serializers.CharField()
+    current_brand = ProductBulkBrandRefSerializer(allow_null=True)
+
+
+class ProductBulkBrandUnchangedSerializer(serializers.Serializer):
+    id = serializers.IntegerField()
+    name = serializers.CharField()
+
+
+class ProductBulkBrandUpdateResultSerializer(serializers.Serializer):
+    brand = ProductBulkBrandRefSerializer(allow_null=True)
+    dry_run = serializers.BooleanField()
+    to_change = ProductBulkBrandChangeSerializer(many=True)
+    unchanged = ProductBulkBrandUnchangedSerializer(many=True)
+    updated = serializers.IntegerField()

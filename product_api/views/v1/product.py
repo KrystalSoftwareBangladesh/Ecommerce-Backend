@@ -35,6 +35,7 @@ from product_api.services import (
     get_top_selling_products,
     get_restock_insight,
     get_product_overview,
+    bulk_update_product_brand,
     product_has_category,
     product_has_image,
     get_product_categories,
@@ -57,6 +58,8 @@ from product_api.serializers import (
     TopSellingProductsQuerySerializer,
     RestockInsightReportSerializer,
     ProductOverviewSerializer,
+    ProductBulkBrandUpdateSerializer,
+    ProductBulkBrandUpdateResultSerializer,
     RestockInsightQuerySerializer,
     ProductCategoriesQuerySerializer,
     ProductCategoriesReportSerializer,
@@ -291,6 +294,7 @@ class ProductViewSet(
         "destroy": "delete_product",
         "restock_insight": "view_product",
         "overview": "view_product",
+        "bulk_update_brand": "change_product",
     }
     filter_backends = [
         DjangoFilterBackend,
@@ -712,6 +716,41 @@ class ProductViewSet(
             include_best_seller=user.has_perm('sale_api.view_sale'),
         )
         return Response(ProductOverviewSerializer(data).data)
+
+    @extend_schema(
+        summary="Bulk update product brand",
+        description=(
+            "Sets the brand of 1-100 products at once, or clears it when "
+            "`brand` is null. All-or-nothing: an unknown or deleted "
+            "product, an unknown or inactive brand, or more than 100 ids "
+            "returns 400 and changes nothing. Products that already have "
+            "the target brand are listed under `unchanged` and are not "
+            "rewritten. With `dry_run` nothing is changed and the same "
+            "report is returned, for a confirmation step. Requires "
+            "`product_api.change_product`."
+        ),
+        request=ProductBulkBrandUpdateSerializer,
+        responses={200: ProductBulkBrandUpdateResultSerializer},
+    )
+    @action(
+        detail=False,
+        methods=['post'],
+        url_path='bulk-update-brand',
+        filter_backends=[],
+        pagination_class=None,
+    )
+    def bulk_update_brand(self, request):
+        serializer = ProductBulkBrandUpdateSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+
+        result = bulk_update_product_brand(
+            product_ids=data['product_ids'],
+            brand=data['brand'],
+            updated_by=request.user,
+            dry_run=data['dry_run'],
+        )
+        return Response(ProductBulkBrandUpdateResultSerializer(result).data)
 
     @extend_schema(
         summary="Product categories",
