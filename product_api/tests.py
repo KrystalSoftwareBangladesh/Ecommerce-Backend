@@ -3346,3 +3346,135 @@ class ProductHasImageCategoryFilterTests(TestCase):
 
     def test_absent_filters_return_everything(self):
         self.assertEqual(self._slugs(''), ['bare', 'complete'])
+
+
+class ProductBulkBrandUpdateTests(TestCase):
+    """POST /api/v1/products/bulk-update-brand/ (issue #918)."""
+
+    URL = '/api/v1/products/bulk-update-brand/'
+
+    def setUp(self):
+        self.client = APIClient()
+        User = get_user_model()
+        self.staff = User.objects.create_user(
+            email='bulkbrand@example.com', username='bulkbrand',
+            password='secret123')
+        self.staff.user_permissions.add(
+            Permission.objects.get(codename='change_product'))
+        self.customer = User.objects.create_user(
+            email='bulkbrand-c@example.com', username='bulkbrand-c',
+            password='secret123')
+        self.old = Brand.objects.create(name='Old Brand')
+        self.new = Brand.objects.create(name='New Brand')
+        self.a = self._product('a', brand=self.old)
+        self.b = self._product('b')
+        self.c = self._product('c', brand=self.new)
+        self.client.force_authenticate(user=self.staff)
+
+    def _product(self, slug, brand=None):
+        return Product.objects.create(
+            name=slug, slug=slug, current_selling_price='10.00', brand=brand)
+
+    def _post(self, **body):
+        return self.client.post(self.URL, body, format='json')
+
+    def test_requires_authentication_and_change_product(self):
+        self.client.force_authenticate(user=None)
+        self.assertEqual(
+            self._post(product_ids=[self.a.id], brand=self.new.id)
+            .status_code, status.HTTP_401_UNAUTHORIZED)
+        self.client.force_authenticate(user=self.customer)
+        self.assertEqual(
+            self._post(product_ids=[self.a.id], brand=self.new.id)
+            .status_code, status.HTTP_403_FORBIDDEN)
+        self.a.refresh_from_db()
+        self.assertEqual(self.a.brand, self.old)
+
+    def test_assigns_a_brand_and_reports_unchanged(self):
+        response = self._post(
+            product_ids=[self.a.id, self.b.id, self.c.id],
+            brand=self.new.id)
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        data = response.data
+        self.assertEqual(data['updated'], 2)
+        self.assertEqual(data['brand'], {'id': self.new.id, 'name': 'New Brand'})
+        self.assertEqual(
+            [i['id'] for i in data['to_change']], [self.a.id, self.b.id])
+        self.assertEqual(
+            data['to_change'][0]['current_brand']['name'], 'Old Brand')
+        self.assertIsNone(data['to_change'][1]['current_brand'])
+        self.assertEqual([i['id'] for i in data['unchanged']], [self.c.id])
+        for product in (self.a, self.b, self.c):
+            product.refresh_from_db()
+            self.assertEqual(product.brand, self.new)
+        self.assertEqual(self.a.updated_by, self.staff)
+
+    def test_unchanged_products_are_not_rewritten(self):
+        before = Product.objects.get(pk=self.c.pk)
+        self._post(product_ids=[self.c.id], brand=self.new.id)
+        after = Product.objects.get(pk=self.c.pk)
+
+        self.assertEqual(before.updated_at, after.updated_at)
+        self.assertEqual(before.updated_by, after.updated_by)
+
+    def test_null_brand_clears_the_brand(self):
+        response = self._post(
+            product_ids=[self.a.id, self.b.id], brand=None)
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertIsNone(response.data['brand'])
+        self.assertEqual(response.data['updated'], 1)
+        self.assertEqual([i['id'] for i in response.data['unchanged']],
+                         [self.b.id])
+        self.a.refresh_from_db()
+        self.assertIsNone(self.a.brand)
+
+    def test_dry_run_changes_nothing(self):
+        response = self._post(
+            product_ids=[self.a.id, self.b.id], brand=self.new.id,
+            dry_run=True)
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertTrue(response.data['dry_run'])
+        self.assertEqual(len(response.data['to_change']), 2)
+        self.assertEqual(response.data['updated'], 0)
+        self.a.refresh_from_db()
+        self.b.refresh_from_db()
+        self.assertEqual(self.a.brand, self.old)
+        self.assertIsNone(self.b.brand)
+
+    def test_an_unknown_or_deleted_product_rejects_everything(self):
+        self.c.soft_delete()
+        for ids in ([self.a.id, 999999], [self.a.id, self.c.id]):
+            response = self._post(product_ids=ids, brand=self.new.id)
+            self.assertEqual(
+                response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.a.refresh_from_db()
+        self.assertEqual(self.a.brand, self.old)
+
+    def test_an_unknown_or_inactive_brand_is_rejected(self):
+        gone = Brand.objects.create(name='Gone Brand')
+        gone.soft_delete()
+        for brand in (999999, gone.id):
+            response = self._post(product_ids=[self.a.id], brand=brand)
+            self.assertEqual(
+                response.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_brand_is_required_and_ids_are_limited(self):
+        self.assertEqual(
+            self._post(product_ids=[self.a.id]).status_code,
+            status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(
+            self._post(product_ids=[], brand=None).status_code,
+            status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(
+            self._post(product_ids=list(range(1, 102)), brand=None)
+            .status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_duplicate_ids_count_once(self):
+        response = self._post(
+            product_ids=[self.b.id, self.b.id], brand=self.new.id)
+
+        self.assertEqual(response.data['updated'], 1)
+        self.assertEqual(len(response.data['to_change']), 1)
