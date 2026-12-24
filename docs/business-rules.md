@@ -268,6 +268,12 @@ attributes (service `product_api/services/attribute_import.py`).
 
 The product list has matching filters (issue #916) so the admin can open exactly those products: `?has_image=false` (no active, non-deleted image) and `?has_category=false` (no non-deleted category); `true` gives the opposite and an absent parameter leaves the list alone. A missing brand is the existing `?brands=0`. The overview and the filters share one definition (`product_has_image`, `product_has_category`), so a card count equals its filtered list.
 
+### Product warranty
+
+`Product.warranty` (issue #920) is short free text (at most 100 characters, trimmed), such as "1 Year". Empty means the product has no warranty information, and every existing product starts empty (no data migration). It is a plain field, not a managed list or a foreign key, and it is separate from the optional "Warranty" attribute, which is left unchanged.
+
+It is returned as a string in the product list and detail responses, accepted on product create and update (an empty string clears it; a partial update that leaves it out keeps it) and written under the existing `change_product` / `add_product` permissions. The product list filter `?has_warranty=true|false` lists products with or without it.
+
 ### Bulk brand change
 
 `POST /api/v1/products/bulk-update-brand/` (issue #918) sets the brand of 1-100 products at once, or clears it when `brand` is `null` (the field is required; omitting it is a 400). It requires `product_api.change_product`, the same permission as editing one product.
