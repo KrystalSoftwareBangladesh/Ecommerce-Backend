@@ -25,6 +25,7 @@ from inventory_api.models import InventoryMovement, MovementType
 from product_api.models import (
     Attribute,
     AttributeValue,
+    Brand,
     Product,
     ProductAttributeValue,
     ProductImage,
@@ -445,6 +446,114 @@ class ProductCategoryDescendantFilterTests(TestCase):
         )
 
         self.assertNotIn('Ryzen 7', self._names(response))
+
+
+class ProductBrandFilterTests(TestCase):
+    """
+    ``brands`` filters by real brand id and, via the ``0`` sentinel,
+    by "no brand assigned" (issue #911), combinable in one call.
+    """
+
+    def setUp(self):
+        self.client = APIClient()
+        self.user = get_user_model().objects.create_user(
+            email='brand-filter-tester@example.com',
+            username='brand-filter-tester',
+            password='secret123',
+        )
+        self.client.force_authenticate(user=self.user)
+
+        self.apple = Brand.objects.create(name='Apple', slug='apple')
+        self.msi = Brand.objects.create(name='MSI', slug='msi')
+
+        self.apple_product = Product.objects.create(
+            name='iPhone', slug='iphone', current_selling_price='999.00',
+            brand=self.apple,
+        )
+        self.msi_product = Product.objects.create(
+            name='Raider', slug='raider', current_selling_price='1999.00',
+            brand=self.msi,
+        )
+        self.unbranded_product = Product.objects.create(
+            name='Generic Cable', slug='generic-cable',
+            current_selling_price='5.00',
+        )
+
+    def _names(self, response):
+        return {item['name'] for item in response.data['results']}
+
+    def test_filters_by_a_single_brand_id(self):
+        response = self.client.get(
+            f'/api/v1/products/?brands={self.apple.id}'
+        )
+        self.assertEqual(self._names(response), {'iPhone'})
+
+    def test_filters_by_multiple_brand_ids(self):
+        response = self.client.get(
+            f'/api/v1/products/?brands={self.apple.id},{self.msi.id}'
+        )
+        self.assertEqual(self._names(response), {'iPhone', 'Raider'})
+
+    def test_sentinel_zero_matches_only_unbranded_products(self):
+        response = self.client.get('/api/v1/products/?brands=0')
+        self.assertEqual(self._names(response), {'Generic Cable'})
+
+    def test_sentinel_zero_combines_with_real_brand_ids(self):
+        response = self.client.get(
+            f'/api/v1/products/?brands=0,{self.apple.id}'
+        )
+        self.assertEqual(self._names(response), {'iPhone', 'Generic Cable'})
+
+    def test_empty_brands_value_returns_every_product(self):
+        response = self.client.get('/api/v1/products/?brands=')
+        self.assertEqual(
+            self._names(response),
+            {'iPhone', 'Raider', 'Generic Cable'},
+        )
+
+
+class BrandProductCountTests(TestCase):
+    """Brand list exposes an active, non-deleted product_count (issue #911)."""
+
+    def setUp(self):
+        self.client = APIClient()
+        self.user = get_user_model().objects.create_user(
+            email='brand-count-tester@example.com',
+            username='brand-count-tester',
+            password='secret123',
+        )
+        self.client.force_authenticate(user=self.user)
+
+        self.apple = Brand.objects.create(name='Apple', slug='apple')
+        self.empty_brand = Brand.objects.create(name='Acer', slug='acer')
+
+        self.active_product = Product.objects.create(
+            name='iPhone', slug='iphone', current_selling_price='999.00',
+            brand=self.apple,
+        )
+        self.inactive_product = Product.objects.create(
+            name='Old iPhone', slug='old-iphone',
+            current_selling_price='499.00', brand=self.apple,
+        )
+        self.inactive_product.soft_delete()
+
+    def _counts_by_name(self, response):
+        return {
+            item['name']: item['product_count']
+            for item in response.data['results']
+        }
+
+    def test_count_includes_only_active_products(self):
+        response = self.client.get('/api/v1/brands/')
+        counts = self._counts_by_name(response)
+
+        self.assertEqual(counts['Apple'], 1)
+        self.assertEqual(counts['Acer'], 0)
+
+    def test_retrieve_action_does_not_require_the_annotation(self):
+        response = self.client.get(f'/api/v1/brands/{self.apple.id}/')
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertNotIn('product_count', response.data)
 
 
 class ProductIsZeroUpcomingPriceTests(TestCase):
