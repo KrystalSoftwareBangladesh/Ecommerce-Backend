@@ -7,6 +7,8 @@ from product_api.models import Brand
 
 
 class BrandListSerializer(serializers.ModelSerializer):
+    product_count = serializers.IntegerField(read_only=True)
+
     class Meta:
         model = Brand
         fields = [
@@ -17,10 +19,12 @@ class BrandListSerializer(serializers.ModelSerializer):
             'display_order',
             'is_active',
             'created_at',
+            'product_count',
         ]
         read_only_fields = [
             'id',
             'created_at',
+            'product_count',
         ]
 
 
