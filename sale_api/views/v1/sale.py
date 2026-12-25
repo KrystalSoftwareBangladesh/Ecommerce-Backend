@@ -3,6 +3,7 @@ from django.core.exceptions import ValidationError as DjangoValidationError
 from datetime import timedelta
 from decimal import ROUND_HALF_UP, Decimal
 from django.db.models import Count, Prefetch, Q, Sum
+from django.http import HttpResponse
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from rest_framework import viewsets, status
@@ -12,6 +13,7 @@ from rest_framework.response import Response
 from rest_framework.decorators import action
 from rest_framework.filters import SearchFilter, OrderingFilter
 from django_filters.rest_framework import DjangoFilterBackend
+from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import (
     extend_schema, extend_schema_view, OpenApiParameter,
 )
@@ -19,6 +21,7 @@ from drf_spectacular.utils import (
 import django_filters
 import logging
 
+from sale_api.invoice import build_invoice_pdf, get_invoice_filename
 from sale_api.models import (
     Sale, SaleItem, SaleStatus, get_next_sale_statuses,
 )
@@ -648,6 +651,34 @@ class SaleViewSet(CustomPermissionAccessMixin, viewsets.ModelViewSet):
             'data': data,
         })
         return Response(serializer.data)
+
+    @extend_schema(
+        tags=["Sales"],
+        summary="Download the invoice PDF of an order",
+        description=(
+            "Returns the invoice, or the order summary for a pending or "
+            "cancelled order, as a PDF attachment. Requires "
+            "`sale_api.view_sale`."
+        ),
+        request=None,
+        responses={(200, 'application/pdf'): OpenApiTypes.BINARY},
+    )
+    @action(
+        detail=True,
+        methods=['get'],
+        url_path='invoice',
+        filter_backends=[],
+        pagination_class=None,
+    )
+    def invoice(self, request, pk=None):
+        sale = self.get_object()
+        response = HttpResponse(
+            build_invoice_pdf(sale), content_type='application/pdf',
+        )
+        response['Content-Disposition'] = (
+            f'attachment; filename="{get_invoice_filename(sale)}"'
+        )
+        return response
 
     @extend_schema(
         tags=["Sales"],

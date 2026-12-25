@@ -387,6 +387,7 @@ Ecommerce-Backend/
 │   ├── views/v1/{sale.py,payment_method.py}
 │   ├── urls/{__init__.py,v1.py}
 │   ├── services.py
+│   ├── invoice.py          # invoice / order summary PDF (reportlab)
 │   ├── admin.py
 │   └── tests.py
 │

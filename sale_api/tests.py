@@ -3,12 +3,13 @@ import tempfile
 import uuid
 from datetime import date, timedelta
 from decimal import Decimal
+from unittest import mock
 
 from django.conf import settings
 from django.contrib.auth.models import Permission
 from django.core.management import call_command
 from django.db import connection
-from django.test import TestCase
+from django.test import TestCase, override_settings
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 from rest_framework.test import APITestCase
@@ -2974,3 +2975,198 @@ class ImportOrdersCommandTests(TestCase):
         self.assertEqual(
             User.objects.filter(email='brandnew@example.com').count(), 0,
         )
+
+
+class SaleInvoicePdfTests(APITestCase):
+    """GET /sales/{id}/invoice/ and GET /orders/{id}/invoice/ (#928)."""
+
+    def setUp(self):
+        from reportlab import rl_config
+        # Plain-text PDF streams so the tests can read what was printed.
+        patcher = mock.patch.multiple(
+            rl_config, pageCompression=0, useA85=0,
+        )
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+        self.staff = User.objects.create_user(
+            username='inv-staff', email='inv-staff@example.com',
+            password='test-pass-123', role='STAFF',
+        )
+        self.customer_user = User.objects.create_user(
+            username='inv-cust', email='inv-cust@example.com',
+            password='test-pass-123', role='CUSTOMER',
+            first_name='Rina', last_name='Akter',
+        )
+        self.customer = CustomerProfile.objects.create(
+            user=self.customer_user,
+        )
+        self.other_user = User.objects.create_user(
+            username='inv-other', email='inv-other@example.com',
+            password='test-pass-123', role='CUSTOMER',
+        )
+        CustomerProfile.objects.create(user=self.other_user)
+        self.product = Product.objects.create(
+            name='Invoice Widget', current_selling_price=Decimal('100.00'),
+        )
+        self.variant = ProductVariant.objects.create(
+            product=self.product, sku='INV-SKU-1',
+        )
+        self.method = PaymentMethod.objects.get_or_create(
+            code='COD', defaults={'name': 'Cash on Delivery'},
+        )[0]
+
+    def _sale(self, status=SaleStatus.PENDING, items=1, **extra):
+        data = dict(
+            customer=self.customer,
+            payment_method=self.method,
+            sale_date=date(2026, 12, 20),
+            channel=Sale.SaleChannel.WEBSITE,
+            status=status,
+            payment_status=PaymentStatus.UNPAID,
+            subtotal_amount=Decimal('200.00'),
+            discount_amount=Decimal('10.00'),
+            tax_amount=Decimal('0.00'),
+            shipping_amount=Decimal('60.00'),
+            total_amount=Decimal('250.00'),
+            shipping_address_snapshot={
+                'first_name': 'Rina', 'last_name': 'Akter',
+                'address_1': '12 Lake Road', 'city': 'Dhaka',
+                'postcode': '1205', 'country': 'BD',
+                'phone': '+8801712345678',
+            },
+            shipping_method_snapshot={'name': 'Standard'},
+            notes='STAFF-ONLY-NOTE',
+            invoice_number=f'INV-T-{uuid.uuid4().hex[:8]}',
+            created_by=self.staff, updated_by=self.staff,
+        )
+        data.update(extra)
+        sale = Sale.objects.create(**data)
+        for index in range(items):
+            variant = self.variant if index == 0 else (
+                ProductVariant.objects.create(
+                    product=self.product, sku=f'INV-SKU-X{index}',
+                )
+            )
+            SaleItem.objects.create(
+                sale=sale, product_variant=variant, quantity=2,
+                unit_price=Decimal('100.00'),
+                line_total=Decimal('200.00'),
+            )
+        return sale
+
+    def _staff_url(self, sale):
+        return f'/api/v1/sales/{sale.pk}/invoice/'
+
+    def _customer_url(self, sale):
+        return f'/api/v1/orders/{sale.pk}/invoice/'
+
+    def test_customer_gets_own_invoice(self):
+        sale = self._sale(status=SaleStatus.DELIVERED)
+        self.client.force_authenticate(self.customer_user)
+        response = self.client.get(self._customer_url(sale))
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response['Content-Type'], 'application/pdf')
+        self.assertIn(
+            f'filename="{sale.invoice_number}.pdf"',
+            response['Content-Disposition'],
+        )
+        body = response.content
+        self.assertTrue(body.startswith(b'%PDF'))
+        self.assertIn(b'Invoice Widget', body)
+        self.assertIn(b'INV-SKU-1', body)
+        self.assertIn(b'12 Lake Road', body)
+        self.assertIn(sale.invoice_number.encode(), body)
+        self.assertIn(b'Same as shipping address', body)
+
+    def test_other_customer_gets_404(self):
+        sale = self._sale()
+        self.client.force_authenticate(self.other_user)
+        self.assertEqual(
+            self.client.get(self._customer_url(sale)).status_code, 404,
+        )
+
+    def test_anonymous_is_refused(self):
+        sale = self._sale()
+        self.assertEqual(
+            self.client.get(self._customer_url(sale)).status_code, 401,
+        )
+        self.assertEqual(
+            self.client.get(self._staff_url(sale)).status_code, 401,
+        )
+
+    def test_staff_needs_view_sale(self):
+        sale = self._sale()
+        self.client.force_authenticate(self.staff)
+        self.assertEqual(
+            self.client.get(self._staff_url(sale)).status_code, 403,
+        )
+        grant(self.staff, 'view_sale')
+        self.client.force_authenticate(User.objects.get(pk=self.staff.pk))
+        response = self.client.get(self._staff_url(sale))
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response['Content-Type'], 'application/pdf')
+
+    def test_customer_cannot_use_staff_endpoint(self):
+        sale = self._sale()
+        self.client.force_authenticate(self.customer_user)
+        self.assertEqual(
+            self.client.get(self._staff_url(sale)).status_code, 403,
+        )
+
+    def test_title_follows_status(self):
+        self.client.force_authenticate(self.customer_user)
+        expected = {
+            SaleStatus.PENDING: b'Order Summary',
+            SaleStatus.CANCELLED: b'Order Summary',
+            SaleStatus.CONFIRMED: b'Invoice',
+            SaleStatus.DELIVERED: b'Invoice',
+            SaleStatus.RETURNED: b'Invoice',
+        }
+        for status, title in expected.items():
+            sale = self._sale(status=status)
+            body = self.client.get(self._customer_url(sale)).content
+            other = (
+                b'Invoice' if title == b'Order Summary'
+                else b'Order Summary'
+            )
+            self.assertIn(b'(' + title + b')', body, status)
+            self.assertNotIn(b'(' + other + b')', body, status)
+
+    def test_internal_data_is_not_printed(self):
+        sale = self._sale()
+        self.client.force_authenticate(self.customer_user)
+        body = self.client.get(self._customer_url(sale)).content
+        self.assertNotIn(b'STAFF-ONLY-NOTE', body)
+
+    def test_staff_order_without_snapshots_prints(self):
+        sale = self._sale(
+            channel=Sale.SaleChannel.WALK_IN,
+            shipping_address_snapshot={},
+            billing_address_snapshot={},
+            shipping_method_snapshot={},
+        )
+        grant(self.staff, 'view_sale')
+        self.client.force_authenticate(User.objects.get(pk=self.staff.pk))
+        response = self.client.get(self._staff_url(sale))
+        self.assertEqual(response.status_code, 200)
+        self.assertIn(b'Rina Akter', response.content)
+
+    def test_many_lines_paginate(self):
+        sale = self._sale(items=80)
+        self.client.force_authenticate(self.customer_user)
+        body = self.client.get(self._customer_url(sale)).content
+        self.assertIn(b'Page 2', body)
+
+    @override_settings(
+        INVOICE_COMPANY_NAME='Acme Shop',
+        INVOICE_TAX_ID='BIN-123', INVOICE_TAX_ID_LABEL='BIN',
+        INVOICE_LOGO_PATH='/nonexistent/logo.png',
+    )
+    def test_seller_details_come_from_settings(self):
+        sale = self._sale()
+        self.client.force_authenticate(self.customer_user)
+        response = self.client.get(self._customer_url(sale))
+        self.assertEqual(response.status_code, 200)
+        self.assertIn(b'Acme Shop', response.content)
+        self.assertIn(b'BIN: BIN-123', response.content)

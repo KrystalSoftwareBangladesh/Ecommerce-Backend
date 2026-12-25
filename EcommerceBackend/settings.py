@@ -45,6 +45,24 @@ EMAIL_FOOTER_COMPANY_NAME = getattr(
 # Configured per deployment in env.py via STORE_CURRENCY_SETTINGS.
 STORE_CURRENCY = getattr(env, "STORE_CURRENCY_SETTINGS", "BDT")
 
+# Seller details printed on the invoice PDF. Every value is optional and
+# configured per deployment in env.py via INVOICE_*_SETTINGS (for example
+# INVOICE_COMPANY_NAME_SETTINGS). The company name falls back to the email
+# footer company name.
+INVOICE_COMPANY_NAME = getattr(
+    env, "INVOICE_COMPANY_NAME_SETTINGS", EMAIL_FOOTER_COMPANY_NAME
+)
+INVOICE_ADDRESS = getattr(env, "INVOICE_ADDRESS_SETTINGS", "")
+INVOICE_PHONE = getattr(env, "INVOICE_PHONE_SETTINGS", "")
+INVOICE_EMAIL = getattr(env, "INVOICE_EMAIL_SETTINGS", "")
+INVOICE_TAX_ID_LABEL = getattr(env, "INVOICE_TAX_ID_LABEL_SETTINGS", "Tax ID")
+INVOICE_TAX_ID = getattr(env, "INVOICE_TAX_ID_SETTINGS", "")
+INVOICE_FOOTER_NOTE = getattr(
+    env, "INVOICE_FOOTER_NOTE_SETTINGS", "Thank you for your order."
+)
+# Absolute path of a PNG/JPEG logo drawn at the top of the invoice.
+INVOICE_LOGO_PATH = getattr(env, "INVOICE_LOGO_PATH_SETTINGS", "")
+
 # Prefix for generated sale invoice numbers
 # (e.g. SALE-20261129-000001). Configured per deployment in
 # env.py via INVOICE_NUMBER_PREFIX_SETTINGS.

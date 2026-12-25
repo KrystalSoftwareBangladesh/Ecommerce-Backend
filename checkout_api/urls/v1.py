@@ -29,4 +29,9 @@ urlpatterns = [
         v1.CustomerOrderCancelView.as_view(),
         name="customer-order-cancel",
     ),
+    path(
+        "orders/<int:pk>/invoice/",
+        v1.CustomerOrderInvoiceView.as_view(),
+        name="customer-order-invoice",
+    ),
 ]
