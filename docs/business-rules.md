@@ -2082,7 +2082,7 @@ endpoint that lets anyone look up an order by its invoice number.
 
 ## Order invoice
 
-`sale_api/invoice.py` renders an order as an A4 PDF (reportlab); it is
+`sale_api/invoice.py` renders an order as an A4 PDF (fpdf2); it is
 the only place that knows the layout, so every storefront and the admin
 panel get the same document (issue #928).
 
