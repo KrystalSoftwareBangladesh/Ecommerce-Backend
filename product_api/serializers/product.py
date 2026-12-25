@@ -323,6 +323,18 @@ class ProductUpdateSerializer(ProductWriteSerializer):
         return instance
 
 
+class ProductPriceHistoryListSerializer(serializers.ModelSerializer):
+    """One price change of a product, for the staff price-history
+    endpoint (issue #944)."""
+
+    changed_by = serializers.StringRelatedField()
+
+    class Meta:
+        model = ProductPriceHistory
+        fields = ['id', 'price', 'changed_at', 'changed_by']
+        read_only_fields = fields
+
+
 class ProductVariantListSerializer(serializers.ModelSerializer):
     product = serializers.StringRelatedField()
     current_stock = serializers.IntegerField(read_only=True)
