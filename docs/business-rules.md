@@ -2100,17 +2100,42 @@ panel get the same document (issue #928).
   address" when no billing snapshot exists), the item table and the
   totals. It never prints order or customer notes, accounting data,
   idempotency fields or internal ids.
-- Seller details are configuration, never code: `INVOICE_COMPANY_NAME`
-  (falls back to `EMAIL_FOOTER_COMPANY_NAME`), `INVOICE_ADDRESS`,
-  `INVOICE_PHONE`, `INVOICE_EMAIL`, `INVOICE_TAX_ID` with
-  `INVOICE_TAX_ID_LABEL`, `INVOICE_FOOTER_NOTE` and `INVOICE_LOGO_PATH`,
-  each read from `INVOICE_*_SETTINGS` in `env.py`. Amounts use
-  `STORE_CURRENCY`. A missing logo never blocks the PDF.
+- Seller details are the company settings (see
+  [Company settings](#company-settings)), with the env values as fallback:
+  `INVOICE_COMPANY_NAME` (falls back to `EMAIL_FOOTER_COMPANY_NAME`),
+  `INVOICE_ADDRESS`, `INVOICE_PHONE`, `INVOICE_EMAIL`, `INVOICE_TAX_ID`
+  with `INVOICE_TAX_ID_LABEL`, `INVOICE_FOOTER_NOTE` and
+  `INVOICE_LOGO_PATH`, each read from `INVOICE_*_SETTINGS` in `env.py`.
+  Amounts use `STORE_CURRENCY`. A missing logo never blocks the PDF.
 - The PDF is set with fpdf2 and text shaping (uharfbuzz) in the bundled
   Noto Sans, with Noto Sans Bengali as the fallback for characters the
   Latin font lacks, so Bengali names, addresses and product names print
   correctly (issue #932). The fonts live in `sale_api/fonts/` (SIL OFL,
   licence file alongside). Other scripts are not bundled.
+
+## Company settings
+
+`meta_api.CompanySettings` (issue #937) keeps the seller's own details in
+the database so authorised staff change them without a deploy: `name`,
+`address`, `phone`, `email`, `website`, `tax_id_label`, `tax_id`,
+`invoice_footer_note` and the `logo`.
+
+- It is a singleton: one row, created empty on first access (`get_solo()`),
+  with a database constraint as the backstop.
+- Each printed value is the database value when set, else the matching env
+  setting (`INVOICE_*`, `EMAIL_FOOTER_COMPANY_NAME`), else the code default
+  (`meta_api.services.get_company_profile`), so existing deployments keep
+  working unchanged. The invoice and the email footer share the name; the
+  footer falls back to `EMAIL_FOOTER_COMPANY_NAME`, the invoice to
+  `INVOICE_COMPANY_NAME`. A database logo wins over `INVOICE_LOGO_PATH`.
+- `GET`/`PATCH /api/v1/company-settings/` (stored values plus the resolved
+  `effective` ones) and `POST`/`DELETE /api/v1/company-settings/logo/`
+  need `meta_api.manage_company_settings`; it is one permission for every
+  operation, as the details appear on legal documents.
+- The logo must be PNG or JPEG, at most 2 MB, and decode as the format its
+  extension claims. Replacing or removing it deletes the old file.
+- `GET /api/v1/company-settings/public/` is anonymous and returns only
+  `name`, `website` and `logo_url`, never address, contact or tax details.
 
 ## System Builder
 

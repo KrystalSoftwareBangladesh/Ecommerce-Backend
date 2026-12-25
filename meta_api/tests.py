@@ -1,5 +1,7 @@
 from datetime import datetime, timezone as dt_timezone
+from unittest import mock
 
+from django.contrib.auth.models import Permission
 from django.utils import timezone
 from rest_framework.test import APITestCase
 
@@ -8,7 +10,8 @@ from category_api.models import Category
 from product_api.models import Brand, Product
 from user_api.models import User
 
-from meta_api.services import get_sitemap_urls
+from meta_api.models import CompanySettings
+from meta_api.services import get_company_profile, get_sitemap_urls
 
 
 SITEMAP_URL = '/api/v1/seo/sitemap-urls/'
@@ -217,3 +220,170 @@ class SitemapUrlsApiTests(APITestCase):
     def test_service_runs_one_query_per_content_type(self):
         with self.assertNumQueries(4):
             get_sitemap_urls()
+
+
+COMPANY_URL = '/api/v1/company-settings/'
+COMPANY_LOGO_URL = '/api/v1/company-settings/logo/'
+COMPANY_PUBLIC_URL = '/api/v1/company-settings/public/'
+
+
+def make_image(name='logo.png', fmt='PNG', size=(40, 20)):
+    import io
+
+    from django.core.files.uploadedfile import SimpleUploadedFile
+    from PIL import Image
+
+    buffer = io.BytesIO()
+    Image.new('RGB', size, 'red').save(buffer, format=fmt)
+    return SimpleUploadedFile(name, buffer.getvalue())
+
+
+class CompanySettingsApiTests(APITestCase):
+    def setUp(self):
+        import shutil
+        import tempfile
+
+        from django.conf import settings as dj_settings
+        from django.test import override_settings
+
+        self.media = tempfile.mkdtemp()
+        override = override_settings(MEDIA_ROOT=self.media)
+        override.enable()
+        self.addCleanup(override.disable)
+        self.addCleanup(shutil.rmtree, self.media, True)
+        self.assertEqual(dj_settings.MEDIA_ROOT, self.media)
+
+        self.manager = User.objects.create_user(
+            username='manager', email='manager@example.com',
+            password='pass-12345', role='STAFF',
+        )
+        self.manager.user_permissions.add(Permission.objects.get(
+            content_type__app_label='meta_api',
+            codename='manage_company_settings',
+        ))
+        self.manager = User.objects.get(pk=self.manager.pk)
+        self.customer = User.objects.create_user(
+            username='cust', email='cust@example.com',
+            password='pass-12345', role='CUSTOMER',
+        )
+
+    def test_unauthenticated_and_customer_are_refused(self):
+        self.assertEqual(self.client.get(COMPANY_URL).status_code, 401)
+        self.client.force_authenticate(self.customer)
+        self.assertEqual(self.client.get(COMPANY_URL).status_code, 403)
+        self.assertEqual(
+            self.client.patch(COMPANY_URL, {'name': 'X'}).status_code, 403)
+        self.assertEqual(
+            self.client.post(
+                COMPANY_LOGO_URL, {'logo': make_image()},
+                format='multipart').status_code, 403)
+
+    def test_get_creates_the_row_and_shows_effective_values(self):
+        self.client.force_authenticate(self.manager)
+        with self.settings(INVOICE_COMPANY_NAME='Env Shop'):
+            response = self.client.get(COMPANY_URL)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data['name'], '')
+        self.assertEqual(response.data['effective']['name'], 'Env Shop')
+        self.assertEqual(CompanySettings.objects.count(), 1)
+
+    def test_patch_saves_and_stamps_the_user(self):
+        self.client.force_authenticate(self.manager)
+        response = self.client.patch(COMPANY_URL, {
+            'name': 'Best Computer Hub', 'phone': '0171',
+        }, format='json')
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data['effective']['name'],
+                         'Best Computer Hub')
+        row = CompanySettings.objects.get()
+        self.assertEqual(row.updated_by, self.manager)
+        self.assertEqual(row.phone, '0171')
+
+    def test_only_one_row_can_exist(self):
+        from django.db import IntegrityError, transaction
+
+        CompanySettings.objects.create(name='A')
+        with self.assertRaises(IntegrityError), transaction.atomic():
+            CompanySettings.objects.create(name='B')
+        self.assertEqual(CompanySettings.objects.count(), 1)
+        self.assertEqual(CompanySettings.get_solo().name, 'A')
+
+    def test_logo_upload_replace_and_remove(self):
+        import os
+
+        self.client.force_authenticate(self.manager)
+        first = self.client.post(
+            COMPANY_LOGO_URL, {'logo': make_image()}, format='multipart')
+        self.assertEqual(first.status_code, 200)
+        self.assertTrue(first.data['logo_url'].startswith('http'))
+        first_path = CompanySettings.get_solo().logo.path
+        self.assertTrue(os.path.exists(first_path))
+        self.assertTrue(get_company_profile().logo_path.endswith('.png'))
+
+        self.client.post(
+            COMPANY_LOGO_URL,
+            {'logo': make_image('b.jpg', 'JPEG')}, format='multipart')
+        self.assertFalse(os.path.exists(first_path))
+
+        removed = self.client.delete(COMPANY_LOGO_URL)
+        self.assertEqual(removed.status_code, 200)
+        self.assertIsNone(removed.data['logo_url'])
+        self.assertFalse(CompanySettings.get_solo().logo)
+
+    def test_logo_validation(self):
+        from django.core.files.uploadedfile import SimpleUploadedFile
+
+        self.client.force_authenticate(self.manager)
+
+        def upload(file):
+            return self.client.post(
+                COMPANY_LOGO_URL, {'logo': file}, format='multipart')
+
+        fake = SimpleUploadedFile('logo.png', b'not an image')
+        self.assertEqual(upload(fake).status_code, 400)
+        # A JPEG renamed to .png does not match its extension.
+        self.assertEqual(
+            upload(make_image('x.png', 'JPEG')).status_code, 400)
+        self.assertEqual(
+            upload(make_image('x.gif', 'GIF')).status_code, 400)
+        with mock.patch('meta_api.services.company.LOGO_MAX_BYTES', 10):
+            self.assertEqual(upload(make_image()).status_code, 400)
+        self.assertFalse(CompanySettings.get_solo().logo)
+
+    def test_public_read_exposes_only_name_website_and_logo(self):
+        CompanySettings.objects.create(
+            name='Best Computer Hub', website='https://example.com',
+            address='Secret street', phone='0171', tax_id='BIN-1',
+        )
+        response = self.client.get(COMPANY_PUBLIC_URL)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            set(response.data), {'name', 'website', 'logo_url'})
+        self.assertEqual(response.data['name'], 'Best Computer Hub')
+        self.assertIsNone(response.data['logo_url'])
+
+
+class CompanyProfileTests(APITestCase):
+    def test_fallback_order_database_then_env_then_default(self):
+        with self.settings(
+            INVOICE_COMPANY_NAME='Env Invoice',
+            EMAIL_FOOTER_COMPANY_NAME='Env Footer',
+            INVOICE_ADDRESS='Env address',
+            INVOICE_LOGO_PATH='/env/logo.png',
+        ):
+            profile = get_company_profile()
+            self.assertEqual(profile.name, 'Env Invoice')
+            self.assertEqual(profile.email_footer_name, 'Env Footer')
+            self.assertEqual(profile.address, 'Env address')
+            self.assertEqual(profile.logo_path, '/env/logo.png')
+
+            CompanySettings.objects.create(
+                name='Database Name', address='')
+            profile = get_company_profile()
+            self.assertEqual(profile.name, 'Database Name')
+            self.assertEqual(profile.email_footer_name, 'Database Name')
+            self.assertEqual(profile.address, 'Env address')
+
+    def test_reading_the_profile_does_not_create_a_row(self):
+        get_company_profile()
+        self.assertEqual(CompanySettings.objects.count(), 0)
