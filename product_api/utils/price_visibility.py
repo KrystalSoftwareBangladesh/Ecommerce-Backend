@@ -16,16 +16,3 @@ def can_see_upcoming_prices(user):
         and user.is_authenticated
         and user.has_perm('product_api.change_product')
     )
-
-
-def can_see_price_history(user):
-    """
-    Whether ``user`` may read a product's price history (issue #942).
-
-    The history is internal audit data (past prices and the staff member
-    who changed each one), so it follows the same rule as an upcoming
-    price: you can see it iff you can set the price, i.e. you hold
-    ``product_api.change_product``. For everyone else the product detail
-    response leaves ``price_histories`` out altogether.
-    """
-    return can_see_upcoming_prices(user)

@@ -15,10 +15,7 @@ from product_api.serializers.product_image import ProductDefaultImageSerializer
 from product_api.serializers.brand import BrandSummarySerializer
 from origin_api.serializers import OriginSummarySerializer
 from product_api.serializers.attribute import ProductAttributeSerializer
-from product_api.utils.price_visibility import (
-    can_see_price_history,
-    can_see_upcoming_prices,
-)
+from product_api.utils.price_visibility import can_see_upcoming_prices
 from product_api.services.attribute import (
     get_product_attributes,
     set_product_attribute_values,
@@ -50,14 +47,6 @@ class ProductVariantSerializer(serializers.ModelSerializer):
                 "A variant with this SKU already exists."
             )
         return value
-
-
-class ProductPriceHistorySerializer(serializers.ModelSerializer):
-    changed_by = serializers.StringRelatedField()
-
-    class Meta:
-        model = ProductPriceHistory
-        fields = ['price', 'changed_at', 'changed_by']
 
 
 class UpcomingPriceVisibilityMixin:
@@ -122,7 +111,6 @@ class ProductDetailSerializer(
     origin = OriginSummarySerializer(read_only=True)
     brand = BrandSummarySerializer(read_only=True)
     current_selling_price = serializers.SerializerMethodField()
-    price_histories = ProductPriceHistorySerializer(many=True, read_only=True)
     wishlist = serializers.BooleanField(read_only=True)
     in_cart = serializers.BooleanField(read_only=True)
     attributes = serializers.SerializerMethodField()
@@ -141,15 +129,6 @@ class ProductDetailSerializer(
     @extend_schema_field(ProductAttributeSerializer(many=True))
     def get_attributes(self, obj):
         return get_product_attributes(obj)
-
-    def __init__(self, *args, **kwargs):
-        super().__init__(*args, **kwargs)
-        # Price history is internal audit data (issue #942): only a user
-        # who can set the price reads it. Dropping the field, rather
-        # than blanking it, also skips its query for everyone else.
-        request = self.context.get('request')
-        if not can_see_price_history(getattr(request, 'user', None)):
-            self.fields.pop('price_histories', None)
 
 
 class ProductWriteSerializer(serializers.ModelSerializer):
