@@ -3,7 +3,7 @@ import uuid
 
 from django.core.cache import cache
 from django.db import transaction
-from django.db.models import Count, F, Q
+from django.db.models import Count, F, Prefetch, Q
 from django.utils import timezone
 from rest_framework.exceptions import ValidationError
 
@@ -641,3 +641,42 @@ def get_product_image_recalc_run(run_id):
         'failed': failed,
         'completed': processed >= total,
     }
+
+
+def thumbnail_images_prefetch(lookup='images'):
+    """
+    A `Prefetch` of a product's active images, default one first, so
+    `get_product_thumbnail_url` costs no query.
+    """
+    return Prefetch(
+        lookup,
+        queryset=ProductImage.objects.filter(
+            is_active=True, deleted_at__isnull=True,
+        ).order_by('-is_default', 'display_order', 'created_at'),
+    )
+
+
+def get_product_thumbnail_url(product, request=None):
+    """
+    Absolute URL of the product's default image (else its first image),
+    preferring the small derived copy; `None` when it has no image.
+    Reads `product.images`, so prefetch it with `thumbnail_images_prefetch`.
+    """
+    images = [
+        image for image in product.images.all()
+        if image.is_active and image.deleted_at is None
+    ]
+    if not images:
+        return None
+    images.sort(
+        key=lambda image: (
+            not image.is_default, image.display_order, image.created_at,
+        )
+    )
+    file = images[0].image_small or images[0].image
+    if not file:
+        return None
+    url = file.url
+    if request is not None and not url.startswith(('http://', 'https://')):
+        return request.build_absolute_uri(url)
+    return url
