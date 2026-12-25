@@ -15,6 +15,7 @@ from django.conf import settings
 from fpdf import FPDF
 from fpdf.enums import Align, XPos, YPos
 
+from meta_api.services import get_company_profile
 from sale_api.models import SaleStatus
 
 FONTS_DIR = Path(__file__).resolve().parent / 'fonts'
@@ -132,11 +133,11 @@ class _InvoicePDF(FPDF):
         self.set_text_color(0, 0, 0)
 
 
-def _header(pdf, sale):
+def _header(pdf, sale, company):
     top = pdf.get_y()
     left_width = 100
 
-    logo_path = settings.INVOICE_LOGO_PATH
+    logo_path = company.logo_path
     if logo_path:
         try:
             pdf.image(logo_path, x=MARGIN, y=top, h=14)
@@ -146,18 +147,18 @@ def _header(pdf, sale):
             pdf.set_y(top)
     pdf.set_x(MARGIN)
     pdf.text_block(
-        settings.INVOICE_COMPANY_NAME, left_width, size=13, bold=True,
+        company.name, left_width, size=13, bold=True,
         line_height=6)
     for value in (
-        settings.INVOICE_ADDRESS,
-        settings.INVOICE_PHONE,
-        settings.INVOICE_EMAIL,
+        company.address,
+        company.phone,
+        company.email,
     ):
         if value:
             pdf.text_block(value, left_width)
-    if settings.INVOICE_TAX_ID:
+    if company.tax_id:
         pdf.text_block(
-            f'{settings.INVOICE_TAX_ID_LABEL}: {settings.INVOICE_TAX_ID}',
+            f'{company.tax_id_label}: {company.tax_id}',
             left_width)
     left_bottom = pdf.get_y()
 
@@ -291,13 +292,14 @@ def build_invoice_pdf(sale):
     title = f'{get_invoice_title(sale.status)} {sale.invoice_number or ""}'
     pdf.set_title(title.strip())
     pdf.add_page()
-    _header(pdf, sale)
+    company = get_company_profile()
+    _header(pdf, sale, company)
     _parties(pdf, sale)
     _items(pdf, sale)
     _totals(pdf, sale)
-    if settings.INVOICE_FOOTER_NOTE:
+    if company.invoice_footer_note:
         pdf.ln(10)
         pdf.set_x(MARGIN)
         pdf.text_block(
-            settings.INVOICE_FOOTER_NOTE, CONTENT_WIDTH, size=8, grey=True)
+            company.invoice_footer_note, CONTENT_WIDTH, size=8, grey=True)
     return bytes(pdf.output())

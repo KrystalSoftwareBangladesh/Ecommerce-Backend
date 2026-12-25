@@ -21,6 +21,7 @@ from email_api.constants import (
 )
 from email_api.models.email_log import EmailLog
 from email_api.services.attachments import build_attachments
+from meta_api.services import get_company_profile
 
 
 logger = logging.getLogger(__name__)
@@ -117,7 +118,7 @@ class EmailService:
     @staticmethod
     def send(email_log, context=None):
         context = {
-            "footer_company_name": settings.EMAIL_FOOTER_COMPANY_NAME,
+            "footer_company_name": get_company_profile().email_footer_name,
             **(context or {}),
         }
 
