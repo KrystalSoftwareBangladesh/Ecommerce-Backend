@@ -200,7 +200,9 @@ the response is a plain array.
   "customer": { "id": 9, "user": { "id": 15, "username": "jane" } },
   "items": [ { "id": 77,
                "product_variant": { "id": 30, "sku": "WDG-001", "name": null },
-               "product_name": "Widget", "quantity": 2,
+               "product_name": "Widget", "product_slug": "widget",
+               "product_image": "https://shop.example/media/products/images/small/w.webp",
+               "quantity": 2,
                "unit_price": 500.00, "line_total": 1000.00 } ],
   "shipping_address": { "first_name": "Jane", "last_name": "Doe",
                         "company": "", "address_1": "123 Test St",
@@ -244,6 +246,11 @@ Returns the customer's own order as a PDF attachment (`application/pdf`,
 `<invoice number>.pdf`): an invoice, or an "Order Summary" for a pending
 or cancelled order. Another customer's order is `404`; anonymous is `401`.
 See [business-rules.md](business-rules.md#order-invoice).
+
+`product_slug` links the item to its product page. `product_image` is the
+absolute URL of the product's default image (else its first active image),
+the small derived copy when it exists; it is `null` when the product has no
+image (issue #933).
 
 ## 5. Cancel an order — `POST /orders/{id}/cancel/`
 

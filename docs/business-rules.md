@@ -679,6 +679,13 @@ API contract: [checkout-api.md](checkout-api.md).
   refused if that differs from the order total. The collection entry is
   linked as `Sale.collection_transaction`.
 
+Order items carry `product_slug` and `product_image` (issue #933): the
+product's default active image (else its first active image), the small
+derived copy when it exists, as an absolute URL, or `null` without an image.
+The customer order detail and the staff sale detail return both; the image
+is read through a prefetch, so the query count does not grow with the number
+of items.
+
 ### Emails
 
 Order emails are queued after the order commits; a mail failure never
