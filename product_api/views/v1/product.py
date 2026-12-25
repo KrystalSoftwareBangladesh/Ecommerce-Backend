@@ -26,7 +26,7 @@ from EcommerceBackend.core.choices import ModerationStatus
 from category_api.models import Category
 from category_api.services import get_category_descendant_ids
 from product_api.models import (
-    Product, ProductVariant, ProductImage,
+    Product, ProductVariant, ProductImage, ProductPriceHistory,
 )
 from review_api.models import Review
 from product_api.services import (
@@ -52,6 +52,7 @@ from product_api.serializers import (
     ProductCreateSerializer,
     ProductUpdateSerializer,
     ProductVariantListSerializer,
+    ProductPriceHistoryListSerializer,
     ProductVariantDetailSerializer,
     ProductVariantCreateUpdateSerializer,
     ProductImageListSerializer,
@@ -308,6 +309,7 @@ class ProductViewSet(
         "destroy": "delete_product",
         "restock_insight": "view_product",
         "overview": "view_product",
+        "price_history": "view_product",
         "bulk_update_brand": "change_product",
         "bulk_update_warranty": "change_product",
     }
@@ -419,6 +421,31 @@ class ProductViewSet(
             many=True,
             context=self.get_serializer_context(),
         )
+        return Response(serializer.data)
+
+    @extend_schema(
+        tags=["Products"],
+        summary="Product price history (staff)",
+        description=(
+            "Every price change of one product, newest first. Needs "
+            "`product_api.view_product`."
+        ),
+        parameters=[PRODUCT_LOOKUP_PARAMETER],
+        responses=ProductPriceHistoryListSerializer(many=True),
+    )
+    @action(detail=True, methods=['get'], url_path='price-history')
+    def price_history(self, request, id=None):
+        product = self.get_object()
+        queryset = ProductPriceHistory.objects.filter(
+            product=product,
+        ).select_related('changed_by').order_by('-changed_at', '-id')
+
+        page = self.paginate_queryset(queryset)
+        if page is not None:
+            serializer = ProductPriceHistoryListSerializer(page, many=True)
+            return self.get_paginated_response(serializer.data)
+
+        serializer = ProductPriceHistoryListSerializer(queryset, many=True)
         return Response(serializer.data)
 
     @extend_schema(

@@ -1210,6 +1210,102 @@ class ProductPriceHistoryNotExposedTests(TestCase):
         ], [])
 
 
+class ProductPriceHistoryApiTests(TestCase):
+    """Staff read a product's price history through its own endpoint
+    (issue #944)."""
+
+    def setUp(self):
+        self.client = APIClient()
+        user_model = get_user_model()
+        self.customer = user_model.objects.create_user(
+            email='phapi-shopper@example.com', username='phapi-shopper',
+            password='secret123',
+        )
+        self.staff = user_model.objects.create_user(
+            email='phapi-staff@example.com', username='phapi-staff',
+            password='secret123',
+        )
+        self.staff.user_permissions.add(
+            Permission.objects.get(codename='view_product'),
+        )
+        self.product = Product.objects.create(
+            name='History Api Product', current_selling_price='50.00',
+            slug='history-api-product',
+        )
+        self.other = Product.objects.create(
+            name='Other Product', current_selling_price='9.00',
+            slug='other-product',
+        )
+        for price in ('40.00', '45.00', '50.00'):
+            ProductPriceHistory.objects.create(
+                product=self.product, price=price, changed_by=self.staff,
+            )
+        ProductPriceHistory.objects.create(product=self.other, price='9.00')
+        self.url = f'/api/v1/products/{self.product.pk}/price-history/'
+
+    def test_anonymous_is_refused(self):
+        response = self.client.get(self.url)
+        self.assertEqual(response.status_code, status.HTTP_401_UNAUTHORIZED)
+
+    def test_customer_without_permission_is_refused(self):
+        self.client.force_authenticate(user=self.customer)
+        response = self.client.get(self.url)
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+
+    def test_staff_get_newest_first_for_this_product_only(self):
+        self.client.force_authenticate(user=self.staff)
+        response = self.client.get(self.url)
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        rows = response.data['results']
+        self.assertEqual(response.data['count'], 3)
+        self.assertEqual(
+            [str(r['price']) for r in rows], ['50.00', '45.00', '40.00'])
+        self.assertEqual(
+            set(rows[0]), {'id', 'price', 'changed_at', 'changed_by'})
+        self.assertEqual(rows[0]['changed_by'], str(self.staff))
+
+    def test_change_without_a_user_has_null_changed_by(self):
+        self.client.force_authenticate(user=self.staff)
+        url = f'/api/v1/products/{self.other.pk}/price-history/'
+        rows = self.client.get(url).data['results']
+        self.assertEqual(len(rows), 1)
+        self.assertIsNone(rows[0]['changed_by'])
+
+    def test_lookup_by_slug_and_unknown_product(self):
+        self.client.force_authenticate(user=self.staff)
+        response = self.client.get(
+            '/api/v1/products/history-api-product/price-history/')
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data['count'], 3)
+        response = self.client.get(
+            '/api/v1/products/999999/price-history/')
+        self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
+
+    def test_endpoint_is_read_only(self):
+        self.client.force_authenticate(user=self.staff)
+        response = self.client.post(self.url, {}, format='json')
+        self.assertEqual(
+            response.status_code, status.HTTP_405_METHOD_NOT_ALLOWED)
+
+    def test_updating_the_price_adds_a_row_visible_here(self):
+        editor = get_user_model().objects.create_user(
+            email='phapi-editor@example.com', username='phapi-editor',
+            password='secret123',
+        )
+        for codename in ('change_product', 'view_product'):
+            editor.user_permissions.add(
+                Permission.objects.get(codename=codename))
+        self.client.force_authenticate(user=editor)
+        patch = self.client.patch(
+            f'/api/v1/products/{self.product.pk}/',
+            {'current_selling_price': '55.00'}, format='json')
+        self.assertEqual(patch.status_code, status.HTTP_200_OK)
+        data = self.client.get(self.url).data
+        self.assertEqual(data['count'], 4)
+        self.assertEqual(str(data['results'][0]['price']), '55.00')
+        self.assertEqual(data['results'][0]['changed_by'], str(editor))
+
+
 class ProductImageApiTests(TestCase):
     def setUp(self):
         self.client = APIClient()
