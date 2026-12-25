@@ -20,6 +20,7 @@ from email_api.constants import (
     EmailType,
 )
 from email_api.models.email_log import EmailLog
+from email_api.services.attachments import build_attachments
 
 
 logger = logging.getLogger(__name__)
@@ -200,6 +201,11 @@ class EmailService:
             )
 
             email.attach(logo)
+
+            for filename, content, mimetype in build_attachments(
+                email_log
+            ):
+                email.attach(filename, content, mimetype)
 
             try:
                 connection.open()
