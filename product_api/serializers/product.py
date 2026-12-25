@@ -15,7 +15,10 @@ from product_api.serializers.product_image import ProductDefaultImageSerializer
 from product_api.serializers.brand import BrandSummarySerializer
 from origin_api.serializers import OriginSummarySerializer
 from product_api.serializers.attribute import ProductAttributeSerializer
-from product_api.utils.price_visibility import can_see_upcoming_prices
+from product_api.utils.price_visibility import (
+    can_see_price_history,
+    can_see_upcoming_prices,
+)
 from product_api.services.attribute import (
     get_product_attributes,
     set_product_attribute_values,
@@ -139,15 +142,14 @@ class ProductDetailSerializer(
     def get_attributes(self, obj):
         return get_product_attributes(obj)
 
-    def to_representation(self, instance):
-        representation = super().to_representation(instance)
-
-        # Price history is a price too: hide it wherever the
-        # current price is hidden.
-        if not self.upcoming_price_visible(instance):
-            representation['price_histories'] = []
-
-        return representation
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        # Price history is internal audit data (issue #942): only a user
+        # who can set the price reads it. Dropping the field, rather
+        # than blanking it, also skips its query for everyone else.
+        request = self.context.get('request')
+        if not can_see_price_history(getattr(request, 'user', None)):
+            self.fields.pop('price_histories', None)
 
 
 class ProductWriteSerializer(serializers.ModelSerializer):
