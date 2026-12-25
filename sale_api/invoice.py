@@ -133,17 +133,16 @@ class _InvoicePDF(FPDF):
         self.set_text_color(0, 0, 0)
 
 
-def _header(pdf, sale, company):
-    top = pdf.get_y()
-    left_width = 100
-
+def _company_block(pdf, company, top, left_width=100):
+    """Logo, company name and contact lines at the top left. Returns the
+    y position below the block. Shared with the packing slip."""
     logo_path = company.logo_path
     if logo_path:
         try:
             pdf.image(logo_path, x=MARGIN, y=top, h=14)
             pdf.set_y(top + 16)
         except Exception:
-            # A missing or unreadable logo never blocks an invoice.
+            # A missing or unreadable logo never blocks a document.
             pdf.set_y(top)
     pdf.set_x(MARGIN)
     pdf.text_block(
@@ -160,7 +159,13 @@ def _header(pdf, sale, company):
         pdf.text_block(
             f'{company.tax_id_label}: {company.tax_id}',
             left_width)
-    left_bottom = pdf.get_y()
+    return pdf.get_y()
+
+
+def _header(pdf, sale, company):
+    top = pdf.get_y()
+    left_width = 100
+    left_bottom = _company_block(pdf, company, top, left_width)
 
     payment = (
         sale.payment_method.name if sale.payment_method_id else 'Not set'

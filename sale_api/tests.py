@@ -3118,6 +3118,101 @@ class SaleInvoicePdfTests(APITestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response['Content-Type'], 'application/pdf')
 
+    # --- Packing slip (#940) -------------------------------------------
+
+    def _slip_url(self, sale):
+        return f'/api/v1/sales/{sale.pk}/packing-slip/'
+
+    def _slip_text(self, sale):
+        grant(self.staff, 'view_sale')
+        self.client.force_authenticate(User.objects.get(pk=self.staff.pk))
+        response = self.client.get(self._slip_url(sale))
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response['Content-Type'], 'application/pdf')
+        return response, self._text(response.content)
+
+    def test_packing_slip_needs_view_sale_and_refuses_customers(self):
+        sale = self._sale()
+        self.client.force_authenticate(self.staff)
+        self.assertEqual(self.client.get(self._slip_url(sale)).status_code,
+                         403)
+        self.client.force_authenticate(self.customer_user)
+        self.assertEqual(self.client.get(self._slip_url(sale)).status_code,
+                         403)
+        self.client.force_authenticate(None)
+        self.assertEqual(self.client.get(self._slip_url(sale)).status_code,
+                         401)
+
+    def test_packing_slip_lists_items_and_ship_to_without_prices(self):
+        card = PaymentMethod.objects.create(code='CARD', name='Card')
+        sale = self._sale(items=2, payment_method=card)
+        response, text = self._slip_text(sale)
+        self.assertIn('-packing-slip.pdf', response['Content-Disposition'])
+        self.assertEqual(self._pdf_title(response.content),
+                         f'Packing Slip {sale.invoice_number}')
+        self.assertIn('Rina Akter', text)
+        self.assertIn('12 Lake Road', text)
+        self.assertIn('+8801712345678', text)
+        self.assertIn('INV-SKU-1', text)
+        self.assertIn('INV-SKU-X1', text)
+        self.assertIn('Total items: 4', text)
+        self.assertIn('Standard', text)
+        # No prices (not even the total, as the order is not COD), no
+        # notes and no invoice wording.
+        for forbidden in ('100.00', '200.00', '250.00', '60.00',
+                          'Subtotal', 'Discount', 'Tax', 'Bill to',
+                          'STAFF-ONLY-NOTE', 'Cash to collect'):
+            self.assertNotIn(forbidden, text)
+
+    def test_packing_slip_shows_cash_to_collect_for_unpaid_cod_only(self):
+        _, text = self._slip_text(self._sale())
+        self.assertIn('Cash to collect: BDT 250.00', text)
+        # Only the cash line carries money.
+        self.assertNotIn('Subtotal', text)
+        self.assertNotIn('100.00', text)
+
+        collected = self._sale(payment_status=PaymentStatus.COLLECTED)
+        _, text = self._slip_text(collected)
+        self.assertNotIn('Cash to collect', text)
+
+        cancelled = self._sale(status=SaleStatus.CANCELLED)
+        _, text = self._slip_text(cancelled)
+        self.assertNotIn('Cash to collect', text)
+        self.assertIn('Cancelled', text)
+
+    def test_packing_slip_falls_back_to_customer_name_and_phone(self):
+        self.customer_user.phone = '+8801799999999'
+        self.customer_user.save(update_fields=['phone'])
+        sale = self._sale(
+            channel=Sale.SaleChannel.WALK_IN,
+            shipping_address_snapshot={},
+            shipping_method_snapshot={},
+        )
+        _, text = self._slip_text(sale)
+        self.assertIn('Rina Akter', text)
+        self.assertIn('Phone: +8801799999999', text)
+
+    def test_packing_slip_prints_bengali(self):
+        self.product.name = 'কম্পিউটার র\u200dযাম'
+        self.product.save(update_fields=['name'])
+        sale = self._sale(shipping_address_snapshot={
+            'first_name': 'রিনা', 'last_name': 'আক্তার',
+            'address_1': '১২ লেক রোড', 'city': 'ঢাকা',
+            'postcode': '1205', 'country': 'বাংলাদেশ',
+            'phone': '+8801712345678',
+        })
+        response, _ = self._slip_text(sale)
+        self.assertTrue(response.content.startswith(b'%PDF'))
+
+    @override_settings(INVOICE_COMPANY_NAME='Env Shop')
+    def test_packing_slip_uses_the_company_settings_name(self):
+        from meta_api.models import CompanySettings
+
+        CompanySettings.objects.create(name='Best Computer Hub')
+        _, text = self._slip_text(self._sale())
+        self.assertIn('Best Computer Hub', text)
+        self.assertNotIn('Env Shop', text)
+
     def test_customer_cannot_use_staff_endpoint(self):
         sale = self._sale()
         self.client.force_authenticate(self.customer_user)
