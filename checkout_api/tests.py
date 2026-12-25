@@ -7,6 +7,7 @@ from django.core.exceptions import (
     ValidationError as DjangoValidationError,
 )
 from django.db import connection, transaction
+from django.test.utils import CaptureQueriesContext
 from django.test import (
     TestCase,
     TransactionTestCase,
@@ -2035,6 +2036,59 @@ class StorefrontOrderAPITest(OrderCreationTestBase):
             f"/api/v1/orders/{sale.id}/"
         )
         self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
+
+    def _add_image(self, name, **extra):
+        from io import BytesIO
+
+        from django.core.files.uploadedfile import SimpleUploadedFile
+        from PIL import Image as PilImage
+        from product_api.models import ProductImage
+
+        buffer = BytesIO()
+        PilImage.new("RGB", (20, 20), (255, 0, 0)).save(buffer, "PNG")
+        return ProductImage.objects.create(
+            product=self.product,
+            image=SimpleUploadedFile(
+                name, buffer.getvalue(), content_type="image/png"),
+            **extra,
+        )
+
+    def test_order_item_has_product_slug_and_no_image_by_default(self):
+        sale = self._create_order(idempotency_key="item-image-none-001")
+        response = self.client.get(f"/api/v1/orders/{sale.id}/")
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        item = response.data["items"][0]
+        self.assertEqual(item["product_slug"], self.product.slug)
+        self.assertIsNone(item["product_image"])
+
+    def test_order_item_image_is_the_default_one_as_absolute_url(self):
+        sale = self._create_order(idempotency_key="item-image-default-001")
+        self._add_image("first.png", display_order=1)
+        default = self._add_image(
+            "second.png", display_order=2, is_default=True)
+        response = self.client.get(f"/api/v1/orders/{sale.id}/")
+        url = response.data["items"][0]["product_image"]
+        self.assertTrue(url.startswith("http://testserver/"))
+        self.assertIn(default.image.name.rsplit("/", 1)[-1][:6], url)
+
+    def test_order_item_image_ignores_inactive_images(self):
+        sale = self._create_order(idempotency_key="item-image-inactive-001")
+        image = self._add_image("only.png", is_default=True)
+        image.is_active = False
+        image.save(update_fields=["is_active"])
+        response = self.client.get(f"/api/v1/orders/{sale.id}/")
+        self.assertIsNone(response.data["items"][0]["product_image"])
+
+    def test_order_detail_query_count_does_not_grow_with_images(self):
+        sale = self._create_order(idempotency_key="item-image-queries-001")
+        self.client.get(f"/api/v1/orders/{sale.id}/")  # warm caches
+        with CaptureQueriesContext(connection) as before:
+            self.client.get(f"/api/v1/orders/{sale.id}/")
+        for index in range(3):
+            self._add_image(f"extra{index}.png", display_order=index)
+        with CaptureQueriesContext(connection) as after:
+            self.client.get(f"/api/v1/orders/{sale.id}/")
+        self.assertEqual(len(after), len(before))
 
     def test_order_list_only_contains_current_customers_orders(self):
         sale = self._create_order(

@@ -3170,3 +3170,41 @@ class SaleInvoicePdfTests(APITestCase):
         self.assertEqual(response.status_code, 200)
         self.assertIn(b'Acme Shop', response.content)
         self.assertIn(b'BIN: BIN-123', response.content)
+
+
+class SaleItemImageTests(APITestCase):
+    """Staff sale detail items carry `product_image` (#933)."""
+
+    def test_item_product_image_is_null_without_an_image(self):
+        staff = User.objects.create_user(
+            username='img-staff', email='img-staff@example.com',
+            password='test-pass-123', role='STAFF',
+        )
+        customer = CustomerProfile.objects.create(
+            user=User.objects.create_user(
+                username='img-cust', email='img-cust@example.com',
+                password='test-pass-123', role='CUSTOMER',
+            ),
+        )
+        variant = ProductVariant.objects.create(
+            product=Product.objects.create(
+                name='Img Product', current_selling_price=Decimal('10.00'),
+            ),
+            sku='IMG-1',
+        )
+        sale = Sale.objects.create(
+            customer=customer, sale_date=date(2026, 12, 20),
+            subtotal_amount=Decimal('10.00'), total_amount=Decimal('10.00'),
+            invoice_number='IMG-INV-1',
+        )
+        SaleItem.objects.create(
+            sale=sale, product_variant=variant, quantity=1,
+            unit_price=Decimal('10.00'), line_total=Decimal('10.00'),
+        )
+        self.client.force_authenticate(grant(staff, 'view_sale'))
+        response = self.client.get(f'/api/v1/sales/{sale.pk}/')
+        self.assertEqual(response.status_code, 200)
+        item = response.data['items'][0]
+        self.assertIn('product_image', item)
+        self.assertIsNone(item['product_image'])
+        self.assertEqual(item['product_slug'], variant.product.slug)
