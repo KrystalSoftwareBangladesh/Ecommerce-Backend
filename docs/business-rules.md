@@ -293,6 +293,16 @@ It is returned as a string in the product list and detail responses, accepted on
 - `dry_run: true` returns the same report (`to_change` with each product's current warranty, `unchanged`, `updated: 0`) and writes nothing.
 - The changed rows are written in one query in one transaction, setting `warranty`, `updated_by` and `updated_at` together.
 
+### Product price history (not in the API)
+
+`ProductPriceHistory` records every price change (price, time and the
+staff member who made it). It is internal audit data (issue #942), so no
+product endpoint returns it: `GET /api/v1/products/{id}/` has no
+`price_histories` field for anyone, staff included, and the list never
+had it. Recording is unchanged (every price change on create/update
+writes a history row, visible in the Django admin); only the read was
+removed. No permission governs it.
+
 ### Upcoming products (price hidden)
 
 `Product.is_upcoming` (issue #803) marks an upcoming product: it is
@@ -303,8 +313,7 @@ model for staff and is simply never sent to storefront API consumers.
 Price visibility rule: **you can see an upcoming product's price iff
 you can set it** (`product_api.change_product`). For every other
 consumer, `current_selling_price` is serialized as `null` on `GET
-/api/v1/products/` and `GET /api/v1/products/{id}/`, and the detail
-response's `price_histories` is `[]` (price history is a price too).
+/api/v1/products/` and `GET /api/v1/products/{id}/`.
 The product create/update endpoints (permission-gated) keep accepting
 and returning the real price. To keep the price from leaking through
 derived data, `GET /api/v1/categories/{id}/price-range/` excludes
