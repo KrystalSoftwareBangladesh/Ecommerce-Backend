@@ -128,6 +128,16 @@ class EmailFooterTest(EmailTestBase):
         self.assertIn("Zayrah Life. All rights reserved.", html)
         self.assertNotIn("Best Technology BD", html)
 
+    def test_footer_prefers_the_company_settings_name(self):
+        from meta_api.models import CompanySettings
+
+        CompanySettings.objects.create(name="Best Computer Hub")
+        with self.settings(EMAIL_FOOTER_COMPANY_NAME="Zayrah Life"):
+            html = self._html()
+
+        self.assertIn("Best Computer Hub. All rights reserved.", html)
+        self.assertNotIn("Zayrah Life", html)
+
 
 class RecoverStaleEmailLogsTest(EmailTestBase):
     stale = timedelta(hours=1)

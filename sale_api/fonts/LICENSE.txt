@@ -1,0 +1,9 @@
+Noto Sans and Noto Sans Bengali (Regular and Bold)
+Copyright 2022 The Noto Project Authors (https://github.com/notofonts/noto-fonts)
+
+These Font Software files are licensed under the SIL Open Font License,
+Version 1.1. They may be used, studied, copied, merged, embedded, modified,
+redistributed and sold, provided that the copyright notice and this licence
+are kept with any copy and the fonts are not sold by themselves.
+
+The full licence text and FAQ: https://openfontlicense.org

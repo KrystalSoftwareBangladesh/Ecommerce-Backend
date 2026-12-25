@@ -6,6 +6,7 @@ from EcommerceBackend.core.phone import is_valid_phone
 
 from account_api.models import AccountType, ChartOfAccount
 from product_api.models import ProductVariant
+from product_api.services.product_image import get_product_thumbnail_url
 from sale_api.models import (
     PaymentMethod,
     Sale,
@@ -85,11 +86,20 @@ class SaleItemSerializer(serializers.ModelSerializer):
         read_only=True,
     )
 
+    product_image = serializers.SerializerMethodField()
+
     class Meta:
         model = SaleItem
         fields = ['id', 'product_variant', 'product_variant_id',
-                  'product_slug', 'quantity', 'unit_price', 'line_total']
+                  'product_slug', 'product_image', 'quantity',
+                  'unit_price', 'line_total']
         read_only_fields = ['line_total']
+
+    @extend_schema_field(serializers.URLField(allow_null=True))
+    def get_product_image(self, obj):
+        return get_product_thumbnail_url(
+            obj.product_variant.product, self.context.get('request'),
+        )
 
     def validate(self, data):
         if data['quantity'] <= 0:

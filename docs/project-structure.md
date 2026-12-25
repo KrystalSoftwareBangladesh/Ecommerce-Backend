@@ -241,13 +241,14 @@ Ecommerce-Backend/
 │   └── tests.py
 │
 ├── meta_api/
-│   ├── models.py                    # no models defined
-│   ├── serializers/{moderation_status.py,sitemap.py}
-│   ├── services/{moderation_status.py,sitemap.py}
-│   ├── views/v1/{moderation_status.py,sitemap.py}
+│   ├── models.py                    # CompanySettings singleton
+│   ├── serializers/{company.py,moderation_status.py,sitemap.py}
+│   ├── services/{company.py,moderation_status.py,sitemap.py}
+│   ├── views/v1/{company.py,moderation_status.py,sitemap.py}
 │   ├── urls/{__init__.py,v1.py}
+│   ├── migrations/0001_initial.py
 │   ├── admin.py
-│   └── tests.py                     # sitemap endpoint tests
+│   └── tests.py                     # sitemap and company settings tests
 │
 ├── origin_api/
 │   ├── models/origin.py
@@ -387,7 +388,8 @@ Ecommerce-Backend/
 │   ├── views/v1/{sale.py,payment_method.py}
 │   ├── urls/{__init__.py,v1.py}
 │   ├── services.py
-│   ├── invoice.py          # invoice / order summary PDF (reportlab)
+│   ├── invoice.py          # invoice / order summary PDF (fpdf2)
+│   ├── fonts/              # Noto Sans + Noto Sans Bengali (OFL) for the invoice
 │   ├── admin.py
 │   └── tests.py
 │

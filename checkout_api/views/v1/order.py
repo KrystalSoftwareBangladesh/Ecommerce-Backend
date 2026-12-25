@@ -53,7 +53,9 @@ class CheckoutConfirmView(APIView):
             **serializer.validated_data,
         )
         return Response(
-            OrderDetailSerializer(order).data,
+            OrderDetailSerializer(
+                order, context={"request": request}
+            ).data,
             status=status.HTTP_201_CREATED,
         )
 
@@ -79,7 +81,9 @@ class CustomerOrderDetailView(APIView):
 
     def get(self, request, pk):
         order = get_object_or_404(_customer_orders(request.user), pk=pk)
-        return Response(OrderDetailSerializer(order).data)
+        return Response(OrderDetailSerializer(
+                order, context={"request": request}
+            ).data)
 
 
 @extend_schema(
