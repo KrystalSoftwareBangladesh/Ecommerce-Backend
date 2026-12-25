@@ -1118,7 +1118,7 @@ class ProductUpcomingPriceVisibilityTests(TestCase):
         )
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.assertIsNone(response.data['current_selling_price'])
-        self.assertEqual(response.data['price_histories'], [])
+        self.assertNotIn('price_histories', response.data)
 
     def test_anonymous_sees_no_price_for_upcoming_product(self):
         self.client.force_authenticate(user=None)
@@ -1146,6 +1146,85 @@ class ProductUpcomingPriceVisibilityTests(TestCase):
             str(response.data['current_selling_price']), '125.00'
         )
         self.assertEqual(len(response.data['price_histories']), 1)
+
+
+class ProductPriceHistoryVisibilityTests(TestCase):
+    """The price history is internal audit data: only a user holding
+    product_api.change_product reads it (issue #942)."""
+
+    def setUp(self):
+        self.client = APIClient()
+        user_model = get_user_model()
+        self.customer = user_model.objects.create_user(
+            email='ph-shopper@example.com', username='ph-shopper',
+            password='secret123',
+        )
+        self.editor = user_model.objects.create_user(
+            email='ph-editor@example.com', username='ph-editor',
+            password='secret123',
+        )
+        self.editor.user_permissions.add(
+            Permission.objects.get(codename='change_product'),
+        )
+        self.product = Product.objects.create(
+            name='History Product', current_selling_price='50.00',
+            slug='history-product',
+        )
+        ProductPriceHistory.objects.create(
+            product=self.product, price='45.00', changed_by=self.editor,
+        )
+        self.url = f'/api/v1/products/{self.product.pk}/'
+
+    def test_anonymous_and_customer_get_no_price_history(self):
+        for user in (None, self.customer):
+            self.client.force_authenticate(user=user)
+            response = self.client.get(self.url)
+            self.assertEqual(response.status_code, status.HTTP_200_OK)
+            self.assertNotIn('price_histories', response.data)
+            self.assertEqual(
+                str(response.data['current_selling_price']), '50.00')
+            self.assertNotIn('ph-editor', str(response.data))
+
+    def test_editor_still_gets_the_price_history(self):
+        self.client.force_authenticate(user=self.editor)
+        response = self.client.get(self.url)
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        history = response.data['price_histories']
+        self.assertEqual(len(history), 1)
+        self.assertEqual(str(history[0]['price']), '45.00')
+        self.assertEqual(history[0]['changed_by'], str(self.editor))
+
+    def test_history_is_still_recorded_on_price_change(self):
+        self.client.force_authenticate(user=self.editor)
+        before = self.product.price_histories.count()
+        response = self.client.patch(
+            self.url, {'current_selling_price': '55.00'}, format='json')
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(self.product.price_histories.count(), before + 1)
+
+    def test_list_response_never_carries_price_history(self):
+        self.client.force_authenticate(user=self.editor)
+        response = self.client.get('/api/v1/products/')
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        for row in response.data['results']:
+            self.assertNotIn('price_histories', row)
+
+    def test_hidden_history_skips_its_query(self):
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+
+        def history_queries():
+            with CaptureQueriesContext(connection) as queries:
+                self.client.get(self.url)
+            return [
+                q for q in queries.captured_queries
+                if 'productpricehistory' in q['sql'].lower()
+            ]
+
+        self.client.force_authenticate(user=self.customer)
+        self.assertEqual(history_queries(), [])
+        self.client.force_authenticate(user=self.editor)
+        self.assertTrue(history_queries())
 
 
 class ProductImageApiTests(TestCase):
