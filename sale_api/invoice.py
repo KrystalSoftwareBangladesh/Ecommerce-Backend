@@ -4,20 +4,22 @@
 Pure rendering: takes a Sale and returns PDF bytes. Which orders a caller
 may fetch is decided by the views, never here. Only customer-safe data is
 printed (no notes, accounting data, idempotency fields or internal ids).
+
+Text is shaped (fpdf2 + uharfbuzz) and set in Noto Sans, with Noto Sans
+Bengali as the fallback for characters the Latin font lacks, so Bengali
+names, addresses and product names print correctly.
 """
-from io import BytesIO
-from xml.sax.saxutils import escape
+from pathlib import Path
 
 from django.conf import settings
-from reportlab.lib import colors
-from reportlab.lib.pagesizes import A4
-from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
-from reportlab.lib.units import mm
-from reportlab.platypus import (
-    Image, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle,
-)
+from fpdf import FPDF
+from fpdf.enums import Align, XPos, YPos
 
 from sale_api.models import SaleStatus
+
+FONTS_DIR = Path(__file__).resolve().parent / 'fonts'
+FONT = 'NotoSans'
+FALLBACK_FONT = 'NotoSansBengali'
 
 # A pending or cancelled order never became a sale, so it is printed as an
 # order summary. Every other status is an invoice (a returned order stays
@@ -29,6 +31,11 @@ ORDER_SUMMARY_STATUSES = frozenset({
 
 TITLE_INVOICE = 'Invoice'
 TITLE_ORDER_SUMMARY = 'Order Summary'
+
+MARGIN = 15
+PAGE_WIDTH = 210
+CONTENT_WIDTH = PAGE_WIDTH - 2 * MARGIN
+GREY = (110, 110, 110)
 
 
 def get_invoice_title(status):
@@ -45,10 +52,6 @@ def get_invoice_filename(sale):
 
 def _money(value):
     return f'{settings.STORE_CURRENCY} {value:,.2f}'
-
-
-def _p(text, style):
-    return Paragraph(escape(str(text)).replace('\n', '<br/>'), style)
 
 
 def _address_lines(snapshot):
@@ -96,63 +99,68 @@ def _item_name(item):
     return f'{name} ({detail})' if detail else name
 
 
-def _styles():
-    base = getSampleStyleSheet()['Normal']
-    return {
-        'body': ParagraphStyle('body', parent=base, fontSize=9, leading=12),
-        'small': ParagraphStyle(
-            'small', parent=base, fontSize=8, leading=10,
-            textColor=colors.grey,
-        ),
-        'bold': ParagraphStyle(
-            'bold', parent=base, fontSize=9, leading=12,
-            fontName='Helvetica-Bold',
-        ),
-        'title': ParagraphStyle(
-            'title', parent=base, fontSize=20, leading=24,
-            fontName='Helvetica-Bold', alignment=2,
-        ),
-        'right': ParagraphStyle(
-            'right', parent=base, fontSize=9, leading=12, alignment=2,
-        ),
-        'company': ParagraphStyle(
-            'company', parent=base, fontSize=13, leading=16,
-            fontName='Helvetica-Bold',
-        ),
-    }
+class _InvoicePDF(FPDF):
+    def __init__(self):
+        super().__init__(format='A4', unit='mm')
+        self.set_margins(MARGIN, MARGIN, MARGIN)
+        self.set_auto_page_break(True, margin=18)
+        for style, suffix in (('', 'Regular'), ('B', 'Bold')):
+            self.add_font(
+                FONT, style, str(FONTS_DIR / f'NotoSans-{suffix}.ttf'))
+            self.add_font(
+                FALLBACK_FONT, style,
+                str(FONTS_DIR / f'NotoSansBengali-{suffix}.ttf'))
+        self.set_fallback_fonts([FALLBACK_FONT])
+        self.set_text_shaping(True)
+        self.set_font(FONT, size=9)
+
+    def footer(self):
+        self.set_y(-12)
+        self.set_font(FONT, size=8)
+        self.set_text_color(*GREY)
+        self.cell(0, 5, f'Page {self.page_no()}', align=Align.R)
+        self.set_text_color(0, 0, 0)
+
+    def text_block(self, text, width, *, size=9, bold=False, grey=False,
+                   align=Align.L, line_height=4.6):
+        self.set_font(FONT, 'B' if bold else '', size)
+        self.set_text_color(*(GREY if grey else (0, 0, 0)))
+        self.multi_cell(
+            width, line_height, text, align=align,
+            new_x=XPos.LEFT, new_y=YPos.NEXT,
+        )
+        self.set_text_color(0, 0, 0)
 
 
-def _seller_block(st):
-    parts = []
+def _header(pdf, sale):
+    top = pdf.get_y()
+    left_width = 100
+
     logo_path = settings.INVOICE_LOGO_PATH
     if logo_path:
         try:
-            logo = Image(logo_path)
-            ratio = logo.imageWidth / float(logo.imageHeight)
-            logo.drawHeight = 14 * mm
-            logo.drawWidth = 14 * mm * ratio
-            logo.hAlign = 'LEFT'
-            parts.append(logo)
+            pdf.image(logo_path, x=MARGIN, y=top, h=14)
+            pdf.set_y(top + 16)
         except Exception:
             # A missing or unreadable logo never blocks an invoice.
-            pass
-    parts.append(_p(settings.INVOICE_COMPANY_NAME, st['company']))
+            pdf.set_y(top)
+    pdf.set_x(MARGIN)
+    pdf.text_block(
+        settings.INVOICE_COMPANY_NAME, left_width, size=13, bold=True,
+        line_height=6)
     for value in (
         settings.INVOICE_ADDRESS,
         settings.INVOICE_PHONE,
         settings.INVOICE_EMAIL,
     ):
         if value:
-            parts.append(_p(value, st['body']))
+            pdf.text_block(value, left_width)
     if settings.INVOICE_TAX_ID:
-        parts.append(_p(
+        pdf.text_block(
             f'{settings.INVOICE_TAX_ID_LABEL}: {settings.INVOICE_TAX_ID}',
-            st['body'],
-        ))
-    return parts
+            left_width)
+    left_bottom = pdf.get_y()
 
-
-def _meta_block(sale, st):
     payment = (
         sale.payment_method.name if sale.payment_method_id else 'Not set'
     )
@@ -166,17 +174,29 @@ def _meta_block(sale, st):
     ]
     if shipping:
         rows.append(('Shipping method', shipping))
-    return [
-        _p(get_invoice_title(sale.status), st['title']),
-        Spacer(1, 3 * mm),
-        Table(
-            [[_p(k, st['small']), _p(v, st['right'])] for k, v in rows],
-            colWidths=[30 * mm, 50 * mm],
-        ),
-    ]
+
+    right_x = MARGIN + left_width + 5
+    right_width = PAGE_WIDTH - MARGIN - right_x
+    pdf.set_xy(right_x, top)
+    pdf.set_font(FONT, 'B', 20)
+    pdf.cell(
+        right_width, 10, get_invoice_title(sale.status), align=Align.R,
+        new_x=XPos.LEFT, new_y=YPos.NEXT)
+    pdf.ln(1)
+    label_width = 30
+    for label, value in rows:
+        pdf.set_x(right_x)
+        pdf.set_font(FONT, size=8)
+        pdf.set_text_color(*GREY)
+        pdf.cell(label_width, 5, label)
+        pdf.set_text_color(0, 0, 0)
+        pdf.set_font(FONT, size=9)
+        pdf.cell(right_width - label_width, 5, str(value), align=Align.R,
+                 new_x=XPos.LEFT, new_y=YPos.NEXT)
+    pdf.set_y(max(left_bottom, pdf.get_y()) + 8)
 
 
-def _party_table(sale, st):
+def _parties(pdf, sale):
     shipping_lines = _address_lines(sale.shipping_address_snapshot)
     billing_lines = _address_lines(sale.billing_address_snapshot)
     customer = _customer_name(sale)
@@ -187,63 +207,78 @@ def _party_table(sale, st):
     else:
         bill = [customer]
     ship = shipping_lines or [customer]
-    table = Table(
-        [
-            [_p('Bill to', st['small']), _p('Ship to', st['small'])],
-            [_p('\n'.join(bill), st['body']),
-             _p('\n'.join(ship), st['body'])],
-        ],
-        colWidths=[90 * mm, 90 * mm],
-    )
-    table.setStyle(TableStyle([('VALIGN', (0, 0), (-1, -1), 'TOP')]))
-    return table
+
+    top = pdf.get_y()
+    half = CONTENT_WIDTH / 2
+    bottoms = []
+    for index, (label, lines) in enumerate(
+        (('Bill to', bill), ('Ship to', ship))
+    ):
+        pdf.set_xy(MARGIN + index * half, top)
+        pdf.text_block(label, half - 5, size=8, grey=True)
+        pdf.set_x(MARGIN + index * half)
+        pdf.text_block('\n'.join(lines), half - 5)
+        bottoms.append(pdf.get_y())
+    pdf.set_xy(MARGIN, max(bottoms) + 8)
 
 
-def _items_table(sale, st):
-    header = ['Item', 'SKU', 'Qty', 'Unit price', 'Total']
-    data = [[_p(h, st['bold']) for h in header]]
-    for item in sale.items.all():
-        data.append([
-            _p(_item_name(item), st['body']),
-            _p(item.product_variant.sku, st['body']),
-            _p(item.quantity, st['right']),
-            _p(_money(item.unit_price), st['right']),
-            _p(_money(item.line_total), st['right']),
-        ])
-    table = Table(
-        data,
-        colWidths=[78 * mm, 30 * mm, 12 * mm, 30 * mm, 30 * mm],
-        repeatRows=1,
-    )
-    table.setStyle(TableStyle([
-        ('LINEBELOW', (0, 0), (-1, 0), 0.8, colors.black),
-        ('LINEBELOW', (0, 1), (-1, -1), 0.25, colors.lightgrey),
-        ('VALIGN', (0, 0), (-1, -1), 'TOP'),
-    ]))
-    return table
+def _items(pdf, sale):
+    widths = (76, 32, 12, 30, 30)
+    pdf.set_font(FONT, size=9)
+    with pdf.table(
+        col_widths=widths,
+        width=CONTENT_WIDTH,
+        text_align=('LEFT', 'LEFT', 'RIGHT', 'RIGHT', 'RIGHT'),
+        borders_layout='HORIZONTAL_LINES',
+        line_height=5,
+        padding=1.2,
+        headings_style=_heading_style(),
+    ) as table:
+        header = table.row()
+        for title in ('Item', 'SKU', 'Qty', 'Unit price', 'Total'):
+            header.cell(title)
+        for item in sale.items.all():
+            row = table.row()
+            row.cell(_item_name(item))
+            row.cell(item.product_variant.sku)
+            row.cell(str(item.quantity))
+            row.cell(_money(item.unit_price))
+            row.cell(_money(item.line_total))
+    pdf.ln(4)
 
 
-def _totals_table(sale, st):
+def _heading_style():
+    from fpdf.fonts import FontFace
+    return FontFace(emphasis='BOLD')
+
+
+def _totals(pdf, sale):
     rows = [
         ('Subtotal', sale.subtotal_amount),
         ('Shipping', sale.shipping_amount),
         ('Discount', -sale.discount_amount),
         ('Tax', sale.tax_amount),
     ]
-    data = [
-        [_p(label, st['body']), _p(_money(value), st['right'])]
-        for label, value in rows
-    ]
-    data.append([
-        _p('Grand total', st['bold']),
-        _p(_money(sale.total_amount), st['bold']),
-    ])
-    table = Table(data, colWidths=[40 * mm, 35 * mm], hAlign='RIGHT')
-    table.setStyle(TableStyle([
-        ('LINEABOVE', (0, -1), (-1, -1), 0.8, colors.black),
-        ('ALIGN', (1, 0), (1, -1), 'RIGHT'),
-    ]))
-    return table
+    label_width, value_width = 40, 35
+    x = PAGE_WIDTH - MARGIN - label_width - value_width
+    if pdf.get_y() > 297 - 18 - 40:
+        pdf.add_page()
+    for label, value in rows:
+        pdf.set_x(x)
+        pdf.set_font(FONT, size=9)
+        pdf.cell(label_width, 5.5, label)
+        pdf.cell(value_width, 5.5, _money(value), align=Align.R,
+                 new_x=XPos.LEFT, new_y=YPos.NEXT)
+    pdf.set_x(x)
+    pdf.set_draw_color(0, 0, 0)
+    pdf.line(x, pdf.get_y() + 0.5, x + label_width + value_width,
+             pdf.get_y() + 0.5)
+    pdf.ln(1.5)
+    pdf.set_x(x)
+    pdf.set_font(FONT, 'B', 9)
+    pdf.cell(label_width, 6, 'Grand total')
+    pdf.cell(value_width, 6, _money(sale.total_amount), align=Align.R,
+             new_x=XPos.LEFT, new_y=YPos.NEXT)
 
 
 def build_invoice_pdf(sale):
@@ -252,40 +287,17 @@ def build_invoice_pdf(sale):
     `sale` should come with `customer__user`, `payment_method` and
     `items__product_variant__product` loaded.
     """
-    st = _styles()
-    buffer = BytesIO()
+    pdf = _InvoicePDF()
     title = f'{get_invoice_title(sale.status)} {sale.invoice_number or ""}'
-    doc = SimpleDocTemplate(
-        buffer, pagesize=A4, title=title.strip(),
-        leftMargin=15 * mm, rightMargin=15 * mm,
-        topMargin=15 * mm, bottomMargin=18 * mm,
-    )
-    header = Table(
-        [[_seller_block(st), _meta_block(sale, st)]],
-        colWidths=[100 * mm, 80 * mm],
-    )
-    header.setStyle(TableStyle([('VALIGN', (0, 0), (-1, -1), 'TOP')]))
-
-    story = [
-        header, Spacer(1, 8 * mm),
-        _party_table(sale, st), Spacer(1, 8 * mm),
-        _items_table(sale, st), Spacer(1, 5 * mm),
-        _totals_table(sale, st),
-    ]
+    pdf.set_title(title.strip())
+    pdf.add_page()
+    _header(pdf, sale)
+    _parties(pdf, sale)
+    _items(pdf, sale)
+    _totals(pdf, sale)
     if settings.INVOICE_FOOTER_NOTE:
-        story += [
-            Spacer(1, 12 * mm),
-            _p(settings.INVOICE_FOOTER_NOTE, st['small']),
-        ]
-
-    def footer(canvas, document):
-        canvas.saveState()
-        canvas.setFont('Helvetica', 8)
-        canvas.setFillColor(colors.grey)
-        canvas.drawRightString(
-            A4[0] - 15 * mm, 10 * mm, f'Page {document.page}',
-        )
-        canvas.restoreState()
-
-    doc.build(story, onFirstPage=footer, onLaterPages=footer)
-    return buffer.getvalue()
+        pdf.ln(10)
+        pdf.set_x(MARGIN)
+        pdf.text_block(
+            settings.INVOICE_FOOTER_NOTE, CONTENT_WIDTH, size=8, grey=True)
+    return bytes(pdf.output())

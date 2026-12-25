@@ -2082,7 +2082,7 @@ endpoint that lets anyone look up an order by its invoice number.
 
 ## Order invoice
 
-`sale_api/invoice.py` renders an order as an A4 PDF (reportlab); it is
+`sale_api/invoice.py` renders an order as an A4 PDF (fpdf2); it is
 the only place that knows the layout, so every storefront and the admin
 panel get the same document (issue #928).
 
@@ -2106,8 +2106,11 @@ panel get the same document (issue #928).
   `INVOICE_TAX_ID_LABEL`, `INVOICE_FOOTER_NOTE` and `INVOICE_LOGO_PATH`,
   each read from `INVOICE_*_SETTINGS` in `env.py`. Amounts use
   `STORE_CURRENCY`. A missing logo never blocks the PDF.
-- Known limitation: the PDF uses the built-in Latin font, so Bengali or
-  other non-Latin text in names and addresses does not render.
+- The PDF is set with fpdf2 and text shaping (uharfbuzz) in the bundled
+  Noto Sans, with Noto Sans Bengali as the fallback for characters the
+  Latin font lacks, so Bengali names, addresses and product names print
+  correctly (issue #932). The fonts live in `sale_api/fonts/` (SIL OFL,
+  licence file alongside). Other scripts are not bundled.
 
 ## System Builder
 

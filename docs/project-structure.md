@@ -387,7 +387,8 @@ Ecommerce-Backend/
 │   ├── views/v1/{sale.py,payment_method.py}
 │   ├── urls/{__init__.py,v1.py}
 │   ├── services.py
-│   ├── invoice.py          # invoice / order summary PDF (reportlab)
+│   ├── invoice.py          # invoice / order summary PDF (fpdf2)
+│   ├── fonts/              # Noto Sans + Noto Sans Bengali (OFL) for the invoice
 │   ├── admin.py
 │   └── tests.py
 │

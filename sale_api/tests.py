@@ -2981,14 +2981,6 @@ class SaleInvoicePdfTests(APITestCase):
     """GET /sales/{id}/invoice/ and GET /orders/{id}/invoice/ (#928)."""
 
     def setUp(self):
-        from reportlab import rl_config
-        # Plain-text PDF streams so the tests can read what was printed.
-        patcher = mock.patch.multiple(
-            rl_config, pageCompression=0, useA85=0,
-        )
-        patcher.start()
-        self.addCleanup(patcher.stop)
-
         self.staff = User.objects.create_user(
             username='inv-staff', email='inv-staff@example.com',
             password='test-pass-123', role='STAFF',
@@ -3055,6 +3047,25 @@ class SaleInvoicePdfTests(APITestCase):
             )
         return sale
 
+    @staticmethod
+    def _text(content):
+        """The text printed on every page of a PDF, one line per row."""
+        from io import BytesIO
+
+        from pypdf import PdfReader
+        text = '\n'.join(
+            page.extract_text() for page in PdfReader(BytesIO(content)).pages
+        )
+        # Shaped Indic glyphs extract with stray control characters.
+        return ''.join(c for c in text if c == '\n' or ord(c) >= 32)
+
+    @staticmethod
+    def _pdf_title(content):
+        from io import BytesIO
+
+        from pypdf import PdfReader
+        return PdfReader(BytesIO(content)).metadata.title
+
     def _staff_url(self, sale):
         return f'/api/v1/sales/{sale.pk}/invoice/'
 
@@ -3071,13 +3082,13 @@ class SaleInvoicePdfTests(APITestCase):
             f'filename="{sale.invoice_number}.pdf"',
             response['Content-Disposition'],
         )
-        body = response.content
-        self.assertTrue(body.startswith(b'%PDF'))
-        self.assertIn(b'Invoice Widget', body)
-        self.assertIn(b'INV-SKU-1', body)
-        self.assertIn(b'12 Lake Road', body)
-        self.assertIn(sale.invoice_number.encode(), body)
-        self.assertIn(b'Same as shipping address', body)
+        self.assertTrue(response.content.startswith(b'%PDF'))
+        text = self._text(response.content)
+        self.assertIn('Invoice Widget', text)
+        self.assertIn('INV-SKU-1', text)
+        self.assertIn('12 Lake Road', text)
+        self.assertIn(sale.invoice_number, text)
+        self.assertIn('Same as shipping address', text)
 
     def test_other_customer_gets_404(self):
         sale = self._sale()
@@ -3117,27 +3128,29 @@ class SaleInvoicePdfTests(APITestCase):
     def test_title_follows_status(self):
         self.client.force_authenticate(self.customer_user)
         expected = {
-            SaleStatus.PENDING: b'Order Summary',
-            SaleStatus.CANCELLED: b'Order Summary',
-            SaleStatus.CONFIRMED: b'Invoice',
-            SaleStatus.DELIVERED: b'Invoice',
-            SaleStatus.RETURNED: b'Invoice',
+            SaleStatus.PENDING: 'Order Summary',
+            SaleStatus.CANCELLED: 'Order Summary',
+            SaleStatus.CONFIRMED: 'Invoice',
+            SaleStatus.DELIVERED: 'Invoice',
+            SaleStatus.RETURNED: 'Invoice',
         }
         for status, title in expected.items():
             sale = self._sale(status=status)
-            body = self.client.get(self._customer_url(sale)).content
-            other = (
-                b'Invoice' if title == b'Order Summary'
-                else b'Order Summary'
-            )
-            self.assertIn(b'(' + title + b')', body, status)
-            self.assertNotIn(b'(' + other + b')', body, status)
+            content = self.client.get(self._customer_url(sale)).content
+            text = self._text(content)
+            self.assertTrue(
+                self._pdf_title(content).startswith(title), status)
+            # The heading is printed, and the other title is not.
+            self.assertEqual(
+                'Order Summary' in text, title == 'Order Summary', status)
+            if title == 'Invoice':
+                self.assertRegex(text, r'Invoice\nNumber', status)
 
     def test_internal_data_is_not_printed(self):
         sale = self._sale()
         self.client.force_authenticate(self.customer_user)
         body = self.client.get(self._customer_url(sale)).content
-        self.assertNotIn(b'STAFF-ONLY-NOTE', body)
+        self.assertNotIn('STAFF-ONLY-NOTE', self._text(body))
 
     def test_staff_order_without_snapshots_prints(self):
         sale = self._sale(
@@ -3150,13 +3163,14 @@ class SaleInvoicePdfTests(APITestCase):
         self.client.force_authenticate(User.objects.get(pk=self.staff.pk))
         response = self.client.get(self._staff_url(sale))
         self.assertEqual(response.status_code, 200)
-        self.assertIn(b'Rina Akter', response.content)
+        self.assertIn('Rina Akter', self._text(response.content))
 
     def test_many_lines_paginate(self):
         sale = self._sale(items=80)
         self.client.force_authenticate(self.customer_user)
-        body = self.client.get(self._customer_url(sale)).content
-        self.assertIn(b'Page 2', body)
+        text = self._text(self.client.get(self._customer_url(sale)).content)
+        self.assertIn('Page 2', text)
+        self.assertIn('INV-SKU-X79', text)
 
     @override_settings(
         INVOICE_COMPANY_NAME='Acme Shop',
@@ -3168,8 +3182,33 @@ class SaleInvoicePdfTests(APITestCase):
         self.client.force_authenticate(self.customer_user)
         response = self.client.get(self._customer_url(sale))
         self.assertEqual(response.status_code, 200)
-        self.assertIn(b'Acme Shop', response.content)
-        self.assertIn(b'BIN: BIN-123', response.content)
+        text = self._text(response.content)
+        self.assertIn('Acme Shop', text)
+        self.assertIn('BIN: BIN-123', text)
+
+    def test_bengali_text_is_embedded_and_extractable(self):
+        user = self.customer_user
+        user.first_name, user.last_name = 'রিনা', 'আক্তার'
+        user.save(update_fields=['first_name', 'last_name'])
+        self.product.name = 'কম্পিউটার র‍্যাম'
+        self.product.save(update_fields=['name'])
+        sale = self._sale(
+            shipping_address_snapshot={
+                'first_name': 'রিনা', 'last_name': 'আক্তার',
+                'address_1': '১২ লেক রোড', 'city': 'ঢাকা',
+                'postcode': '1205', 'country': 'বাংলাদেশ',
+            },
+        )
+        self.client.force_authenticate(self.customer_user)
+        response = self.client.get(self._customer_url(sale))
+        self.assertEqual(response.status_code, 200)
+        text = self._text(response.content)
+        self.assertIn('ঢাকা', text)
+        self.assertIn('রিনা', text)
+        self.assertIn('১২ লেক রোড', text)
+        self.assertIn('কম্পিউটার', text)
+        # Latin text still prints beside it.
+        self.assertIn('INV-SKU-1', text)
 
 
 class SaleItemImageTests(APITestCase):
