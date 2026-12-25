@@ -354,6 +354,17 @@ condition is reported first.
 
 ---
 
+### Product price history endpoint
+
+Staff read the price changes of one product through
+`GET /api/v1/products/{id or slug}/price-history/` (issue #944), behind
+the existing `product_api.view_product` permission (no new permission).
+The response is paginated, newest first, one row per recorded change:
+`id`, `price`, `changed_at` and `changed_by` (the staff member's name,
+or `null` for a change with no user). It is read-only; rows are still
+written only when a price changes on product create/update. The
+product detail response does not carry the history.
+
 ## Product reviews
 
 - A customer reviews a product with `POST /api/v1/reviews/` (`product`,
