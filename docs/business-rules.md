@@ -693,6 +693,16 @@ setting `EMAIL_FOOTER_COMPANY_NAME` (`EMAIL_FOOTER_COMPANY_NAME_SETTINGS`
 in `env.py`, default `Best Technology BD` so existing deployments do not
 change); it is passed to the templates as `footer_company_name`.
 
+The order confirmation email carries the order's invoice PDF (an "Order
+Summary" while the order is still pending; see
+[Order invoice](#order-invoice)), issue #929. The file is built from the
+order when the email is sent, never stored on the log, so a retry never
+reuses stale bytes and the no-duplicate rules are unchanged. If the PDF
+cannot be built the email is sent without it and the failure is logged.
+Attachments are registered per email type in
+`email_api/services/attachments.py`; internal order notification emails
+carry none.
+
 ### Order notifications
 
 Internal recipients (`OrderNotificationRecipient`, managed at
