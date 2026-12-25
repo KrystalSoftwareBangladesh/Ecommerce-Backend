@@ -5,6 +5,7 @@ from checkout_api.views.v1.order import (
     CustomerOrderListView,
     CustomerOrderDetailView,
     CustomerOrderCancelView,
+    CustomerOrderInvoiceView,
 )
 
 __all__ = [
@@ -13,4 +14,5 @@ __all__ = [
     "CustomerOrderListView",
     "CustomerOrderDetailView",
     "CustomerOrderCancelView",
+    "CustomerOrderInvoiceView",
 ]
