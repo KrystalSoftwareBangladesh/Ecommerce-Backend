@@ -2113,6 +2113,26 @@ panel get the same document (issue #928).
   correctly (issue #932). The fonts live in `sale_api/fonts/` (SIL OFL,
   licence file alongside). Other scripts are not bundled.
 
+## Packing slip
+
+`sale_api/packing_slip.py` renders the list of what is in the box as an A4
+PDF for staff to pack and hand to the courier (issue #940). It reuses the
+invoice renderer's PDF base, fonts, address and item helpers and company
+header, so Bengali text and the company logo work the same way.
+
+- `GET /api/v1/sales/{id}/packing-slip/` needs `sale_api.view_sale`, the
+  same permission as the staff invoice; there is no customer endpoint and
+  no new permission. It works for every order status, and the status is
+  printed.
+- It prints the company header, order number, date, status, delivery method,
+  the ship-to name, address and phone (the customer's `User.phone` when the
+  snapshot has none), and an item table of name and variant, SKU, quantity
+  and a "Packed" box, with the total item count.
+- It never prints prices, discounts, tax, notes, the billing address or
+  accounting data. The one amount it can print is **Cash to collect**, the
+  order total, and only for a `COD` order whose payment status is `UNPAID`
+  and whose status is not `CANCELLED` or `RETURNED`.
+
 ## Company settings
 
 `meta_api.CompanySettings` (issue #937) keeps the seller's own details in

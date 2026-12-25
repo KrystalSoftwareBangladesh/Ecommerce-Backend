@@ -389,6 +389,7 @@ Ecommerce-Backend/
 │   ├── urls/{__init__.py,v1.py}
 │   ├── services.py
 │   ├── invoice.py          # invoice / order summary PDF (fpdf2)
+│   ├── packing_slip.py     # packing slip PDF (reuses the invoice PDF base)
 │   ├── fonts/              # Noto Sans + Noto Sans Bengali (OFL) for the invoice
 │   ├── admin.py
 │   └── tests.py
