@@ -21,6 +21,7 @@ from drf_spectacular.utils import (
 import django_filters
 import logging
 
+from product_api.services.product_image import thumbnail_images_prefetch
 from sale_api.invoice import build_invoice_pdf, get_invoice_filename
 from sale_api.models import (
     Sale, SaleItem, SaleStatus, get_next_sale_statuses,
@@ -126,6 +127,10 @@ class SaleViewSet(CustomPermissionAccessMixin, viewsets.ModelViewSet):
                 'items',
                 queryset=SaleItem.objects.select_related(
                     'product_variant__product'
+                ).prefetch_related(
+                    thumbnail_images_prefetch(
+                        'product_variant__product__images'
+                    ),
                 ),
             )
         )

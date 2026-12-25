@@ -10,6 +10,10 @@ from rest_framework import serializers
 
 from drf_spectacular.utils import extend_schema_field
 
+from product_api.services.product_image import (
+    get_product_thumbnail_url,
+    thumbnail_images_prefetch,
+)
 from sale_api.serializers import SaleStatusOptionSerializer
 
 
@@ -75,6 +79,8 @@ class OrderItemSerializer(serializers.Serializer):
     id = serializers.IntegerField()
     product_variant = OrderItemVariantSerializer()
     product_name = serializers.CharField()
+    product_slug = serializers.CharField(allow_null=True)
+    product_image = serializers.URLField(allow_null=True)
     quantity = serializers.IntegerField()
     unit_price = serializers.DecimalField(
         max_digits=15, decimal_places=2
@@ -180,10 +186,13 @@ class OrderDetailSerializer(serializers.Serializer):
         OrderItemSerializer(many=True)
     )
     def get_items(self, obj):
+        request = self.context.get('request')
         sale_items = obj.items.select_related(
             'product_variant',
             'product_variant__product',
-        ).all()
+        ).prefetch_related(
+            thumbnail_images_prefetch('product_variant__product__images'),
+        )
         result = []
         for item in sale_items:
             variant = item.product_variant
@@ -196,6 +205,10 @@ class OrderDetailSerializer(serializers.Serializer):
                 },
                 'product_name': (
                     variant.product.name
+                ),
+                'product_slug': variant.product.slug,
+                'product_image': get_product_thumbnail_url(
+                    variant.product, request,
                 ),
                 'quantity': item.quantity,
                 'unit_price': item.unit_price,
