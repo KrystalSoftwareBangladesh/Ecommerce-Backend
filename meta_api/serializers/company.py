@@ -1,4 +1,5 @@
 # meta_api/serializers/company.py
+from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
 
 from meta_api.models import CompanySettings
@@ -28,9 +29,11 @@ class CompanySettingsSerializer(serializers.ModelSerializer):
         ]
         read_only_fields = ['updated_at']
 
+    @extend_schema_field(serializers.CharField(allow_null=True))
     def get_logo_url(self, obj):
         return _logo_url(self.context.get('request'), obj)
 
+    @extend_schema_field(serializers.DictField())
     def get_effective(self, obj):
         profile = get_company_profile(obj)
         return {

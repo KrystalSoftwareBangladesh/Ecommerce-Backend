@@ -3186,6 +3186,22 @@ class SaleInvoicePdfTests(APITestCase):
         self.assertIn('Acme Shop', text)
         self.assertIn('BIN: BIN-123', text)
 
+    @override_settings(INVOICE_COMPANY_NAME='Env Shop', INVOICE_PHONE='111')
+    def test_company_settings_override_the_env_values(self):
+        from meta_api.models import CompanySettings
+
+        CompanySettings.objects.create(
+            name='Best Computer Hub', tax_id_label='BIN', tax_id='BIN-9',
+        )
+        sale = self._sale()
+        self.client.force_authenticate(self.customer_user)
+        text = self._text(self.client.get(self._customer_url(sale)).content)
+        self.assertIn('Best Computer Hub', text)
+        self.assertNotIn('Env Shop', text)
+        self.assertIn('BIN: BIN-9', text)
+        # A blank database field still falls back to the env value.
+        self.assertIn('111', text)
+
     def test_bengali_text_is_embedded_and_extractable(self):
         user = self.customer_user
         user.first_name, user.last_name = 'রিনা', 'আক্তার'
