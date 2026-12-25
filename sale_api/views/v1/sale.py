@@ -23,6 +23,10 @@ import logging
 
 from product_api.services.product_image import thumbnail_images_prefetch
 from sale_api.invoice import build_invoice_pdf, get_invoice_filename
+from sale_api.packing_slip import (
+    build_packing_slip_pdf,
+    get_packing_slip_filename,
+)
 from sale_api.models import (
     Sale, SaleItem, SaleStatus, get_next_sale_statuses,
 )
@@ -682,6 +686,35 @@ class SaleViewSet(CustomPermissionAccessMixin, viewsets.ModelViewSet):
         )
         response['Content-Disposition'] = (
             f'attachment; filename="{get_invoice_filename(sale)}"'
+        )
+        return response
+
+    @extend_schema(
+        tags=["Sales"],
+        summary="Download the packing slip PDF of an order",
+        description=(
+            "Staff only; requires `sale_api.view_sale`. Lists the items, "
+            "ship-to details and, for an unpaid Cash on Delivery order, "
+            "the cash to collect. It never prints prices, notes, billing "
+            "or accounting data."
+        ),
+        request=None,
+        responses={(200, 'application/pdf'): OpenApiTypes.BINARY},
+    )
+    @action(
+        detail=True,
+        methods=['get'],
+        url_path='packing-slip',
+        filter_backends=[],
+        pagination_class=None,
+    )
+    def packing_slip(self, request, pk=None):
+        sale = self.get_object()
+        response = HttpResponse(
+            build_packing_slip_pdf(sale), content_type='application/pdf',
+        )
+        response['Content-Disposition'] = (
+            f'attachment; filename="{get_packing_slip_filename(sale)}"'
         )
         return response
 

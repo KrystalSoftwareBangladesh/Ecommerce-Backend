@@ -49,14 +49,6 @@ class ProductVariantSerializer(serializers.ModelSerializer):
         return value
 
 
-class ProductPriceHistorySerializer(serializers.ModelSerializer):
-    changed_by = serializers.StringRelatedField()
-
-    class Meta:
-        model = ProductPriceHistory
-        fields = ['price', 'changed_at', 'changed_by']
-
-
 class UpcomingPriceVisibilityMixin:
     """
     Hides an upcoming product's price from consumers who cannot edit
@@ -119,7 +111,6 @@ class ProductDetailSerializer(
     origin = OriginSummarySerializer(read_only=True)
     brand = BrandSummarySerializer(read_only=True)
     current_selling_price = serializers.SerializerMethodField()
-    price_histories = ProductPriceHistorySerializer(many=True, read_only=True)
     wishlist = serializers.BooleanField(read_only=True)
     in_cart = serializers.BooleanField(read_only=True)
     attributes = serializers.SerializerMethodField()
@@ -138,16 +129,6 @@ class ProductDetailSerializer(
     @extend_schema_field(ProductAttributeSerializer(many=True))
     def get_attributes(self, obj):
         return get_product_attributes(obj)
-
-    def to_representation(self, instance):
-        representation = super().to_representation(instance)
-
-        # Price history is a price too: hide it wherever the
-        # current price is hidden.
-        if not self.upcoming_price_visible(instance):
-            representation['price_histories'] = []
-
-        return representation
 
 
 class ProductWriteSerializer(serializers.ModelSerializer):
@@ -340,6 +321,18 @@ class ProductUpdateSerializer(ProductWriteSerializer):
             )
 
         return instance
+
+
+class ProductPriceHistoryListSerializer(serializers.ModelSerializer):
+    """One price change of a product, for the staff price-history
+    endpoint (issue #944)."""
+
+    changed_by = serializers.StringRelatedField()
+
+    class Meta:
+        model = ProductPriceHistory
+        fields = ['id', 'price', 'changed_at', 'changed_by']
+        read_only_fields = fields
 
 
 class ProductVariantListSerializer(serializers.ModelSerializer):

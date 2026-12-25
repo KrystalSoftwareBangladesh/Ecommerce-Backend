@@ -1,6 +1,5 @@
 # product_api/serializers/__init__.py
 from .product import (
-    ProductPriceHistorySerializer,
     ProductListSerializer,
     ProductDetailSerializer,
     ProductCreateSerializer,
@@ -8,6 +7,7 @@ from .product import (
     ProductVariantListSerializer,
     ProductVariantDetailSerializer,
     ProductVariantCreateUpdateSerializer,
+    ProductPriceHistoryListSerializer,
     TopSellingProductsQuerySerializer,
     TopSellingProductSerializer,
     TopSellingProductsPeriodSerializer,
@@ -65,13 +65,13 @@ from .attribute import (
 )
 
 __all__ = [
-    "ProductPriceHistorySerializer",
     "ProductListSerializer",
     "ProductDetailSerializer",
     "ProductCreateSerializer",
     "ProductUpdateSerializer",
     "ProductImageProductSummarySerializer",
     "ProductVariantListSerializer",
+    "ProductPriceHistoryListSerializer",
     "ProductVariantDetailSerializer",
     "ProductVariantCreateUpdateSerializer",
     "TopSellingProductsQuerySerializer",

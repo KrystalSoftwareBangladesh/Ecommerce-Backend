@@ -293,6 +293,16 @@ It is returned as a string in the product list and detail responses, accepted on
 - `dry_run: true` returns the same report (`to_change` with each product's current warranty, `unchanged`, `updated: 0`) and writes nothing.
 - The changed rows are written in one query in one transaction, setting `warranty`, `updated_by` and `updated_at` together.
 
+### Product price history (not in the API)
+
+`ProductPriceHistory` records every price change (price, time and the
+staff member who made it). It is internal audit data (issue #942), so no
+product endpoint returns it: `GET /api/v1/products/{id}/` has no
+`price_histories` field for anyone, staff included, and the list never
+had it. Recording is unchanged (every price change on create/update
+writes a history row, visible in the Django admin); only the read was
+removed. No permission governs it.
+
 ### Upcoming products (price hidden)
 
 `Product.is_upcoming` (issue #803) marks an upcoming product: it is
@@ -303,8 +313,7 @@ model for staff and is simply never sent to storefront API consumers.
 Price visibility rule: **you can see an upcoming product's price iff
 you can set it** (`product_api.change_product`). For every other
 consumer, `current_selling_price` is serialized as `null` on `GET
-/api/v1/products/` and `GET /api/v1/products/{id}/`, and the detail
-response's `price_histories` is `[]` (price history is a price too).
+/api/v1/products/` and `GET /api/v1/products/{id}/`.
 The product create/update endpoints (permission-gated) keep accepting
 and returning the real price. To keep the price from leaking through
 derived data, `GET /api/v1/categories/{id}/price-range/` excludes
@@ -344,6 +353,17 @@ settable via the product create/update endpoints; filterable with
 condition is reported first.
 
 ---
+
+### Product price history endpoint
+
+Staff read the price changes of one product through
+`GET /api/v1/products/{id or slug}/price-history/` (issue #944), behind
+the existing `product_api.view_product` permission (no new permission).
+The response is paginated, newest first, one row per recorded change:
+`id`, `price`, `changed_at` and `changed_by` (the staff member's name,
+or `null` for a change with no user). It is read-only; rows are still
+written only when a price changes on product create/update. The
+product detail response does not carry the history.
 
 ## Product reviews
 
@@ -2112,6 +2132,26 @@ panel get the same document (issue #928).
   Latin font lacks, so Bengali names, addresses and product names print
   correctly (issue #932). The fonts live in `sale_api/fonts/` (SIL OFL,
   licence file alongside). Other scripts are not bundled.
+
+## Packing slip
+
+`sale_api/packing_slip.py` renders the list of what is in the box as an A4
+PDF for staff to pack and hand to the courier (issue #940). It reuses the
+invoice renderer's PDF base, fonts, address and item helpers and company
+header, so Bengali text and the company logo work the same way.
+
+- `GET /api/v1/sales/{id}/packing-slip/` needs `sale_api.view_sale`, the
+  same permission as the staff invoice; there is no customer endpoint and
+  no new permission. It works for every order status, and the status is
+  printed.
+- It prints the company header, order number, date, status, delivery method,
+  the ship-to name, address and phone (the customer's `User.phone` when the
+  snapshot has none), and an item table of name and variant, SKU, quantity
+  and a "Packed" box, with the total item count.
+- It never prints prices, discounts, tax, notes, the billing address or
+  accounting data. The one amount it can print is **Cash to collect**, the
+  order total, and only for a `COD` order whose payment status is `UNPAID`
+  and whose status is not `CANCELLED` or `RETURNED`.
 
 ## Company settings
 
