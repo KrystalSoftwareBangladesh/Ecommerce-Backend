@@ -2113,3 +2113,102 @@ class OrderNotificationRecipientMigrationTest(TransactionTestCase):
         self.assertTrue(
             Recipient.objects.get(pk=later.pk).deleted_at is not None
         )
+
+
+class OrderConfirmationInvoiceAttachmentTest(EmailTestBase):
+    """The confirmation email carries the order's invoice PDF (#929)."""
+
+    def setUp(self):
+        from datetime import date
+
+        from customer_api.models import CustomerProfile
+        from product_api.models import Product, ProductVariant
+        from sale_api.models import (
+            PaymentMethod, Sale, SaleItem, SaleStatus,
+        )
+        from user_api.models import User
+
+        user = User.objects.create_user(
+            username="mail-cust", email="mail-cust@example.com",
+            password="test-pass-123", role="CUSTOMER",
+        )
+        customer = CustomerProfile.objects.create(user=user)
+        method = PaymentMethod.objects.get_or_create(
+            code="COD", defaults={"name": "Cash on Delivery"},
+        )[0]
+        self.sale = Sale.objects.create(
+            customer=customer, payment_method=method,
+            sale_date=date(2026, 12, 20), status=SaleStatus.PENDING,
+            subtotal_amount=Decimal("100.00"),
+            total_amount=Decimal("100.00"),
+            invoice_number="MAIL-INV-1",
+        )
+        variant = ProductVariant.objects.create(
+            product=Product.objects.create(
+                name="Mail Widget",
+                current_selling_price=Decimal("100.00"),
+            ),
+            sku="MAIL-SKU",
+        )
+        SaleItem.objects.create(
+            sale=self.sale, product_variant=variant, quantity=1,
+            unit_price=Decimal("100.00"), line_total=Decimal("100.00"),
+        )
+
+    def _send(self, email_type=EmailType.ORDER_CONFIRMATION, **metadata):
+        from django.core import mail
+
+        email_log = self._log(metadata=metadata)
+        email_log.email_type = email_type
+        email_log.save(update_fields=["email_type"])
+        EmailService.send(
+            email_log, {"customer_name": "Karim", "invoice_number": "X"},
+        )
+        return email_log, mail.outbox[-1]
+
+    @staticmethod
+    def _pdfs(message):
+        return [
+            a for a in message.attachments
+            if isinstance(a, tuple) and a[2] == "application/pdf"
+        ]
+
+    def test_confirmation_email_carries_one_invoice_pdf(self):
+        email_log, message = self._send(sale_id=self.sale.id)
+        pdfs = self._pdfs(message)
+        self.assertEqual(len(pdfs), 1)
+        self.assertEqual(pdfs[0][0], "MAIL-INV-1.pdf")
+        self.assertTrue(pdfs[0][1].startswith(b"%PDF"))
+        email_log.refresh_from_db()
+        self.assertEqual(email_log.status, EmailStatus.SENT)
+
+    def test_other_email_types_carry_no_pdf(self):
+        _, message = self._send(
+            email_type=EmailType.ORDER_PLACED_NOTIFICATION,
+            sale_id=self.sale.id,
+        )
+        self.assertEqual(self._pdfs(message), [])
+
+    def test_missing_sale_still_sends_the_email(self):
+        email_log, message = self._send(sale_id=999999)
+        self.assertEqual(self._pdfs(message), [])
+        email_log.refresh_from_db()
+        self.assertEqual(email_log.status, EmailStatus.SENT)
+
+    def test_pdf_failure_still_sends_the_email(self):
+        with mock.patch(
+            "sale_api.invoice.build_invoice_pdf",
+            side_effect=RuntimeError("boom"),
+        ):
+            email_log, message = self._send(sale_id=self.sale.id)
+        self.assertEqual(self._pdfs(message), [])
+        email_log.refresh_from_db()
+        self.assertEqual(email_log.status, EmailStatus.SENT)
+
+    def test_resend_builds_a_fresh_pdf_without_duplicating(self):
+        from django.core import mail
+
+        email_log, _ = self._send(sale_id=self.sale.id)
+        before = len(mail.outbox)
+        send_email_task.apply(args=(email_log.id, {}))
+        self.assertEqual(len(mail.outbox), before)

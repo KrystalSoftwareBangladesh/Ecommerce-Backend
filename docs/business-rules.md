@@ -693,6 +693,16 @@ setting `EMAIL_FOOTER_COMPANY_NAME` (`EMAIL_FOOTER_COMPANY_NAME_SETTINGS`
 in `env.py`, default `Best Technology BD` so existing deployments do not
 change); it is passed to the templates as `footer_company_name`.
 
+The order confirmation email carries the order's invoice PDF (an "Order
+Summary" while the order is still pending; see
+[Order invoice](#order-invoice)), issue #929. The file is built from the
+order when the email is sent, never stored on the log, so a retry never
+reuses stale bytes and the no-duplicate rules are unchanged. If the PDF
+cannot be built the email is sent without it and the failure is logged.
+Attachments are registered per email type in
+`email_api/services/attachments.py`; internal order notification emails
+carry none.
+
 ### Order notifications
 
 Internal recipients (`OrderNotificationRecipient`, managed at
@@ -2062,6 +2072,35 @@ endpoint that lets anyone look up an order by its invoice number.
   button linking to the frontend route
   `/track-order/?invoice_number={invoice_number}` (built from
   `FRONTEND_BASE_URL`).
+
+## Order invoice
+
+`sale_api/invoice.py` renders an order as an A4 PDF (reportlab); it is
+the only place that knows the layout, so every storefront and the admin
+panel get the same document (issue #928).
+
+- `GET /api/v1/orders/{id}/invoice/` returns the signed-in customer's own
+  website order (same lookup as the order detail; another customer's order
+  is 404). `GET /api/v1/sales/{id}/invoice/` is for staff and needs
+  `sale_api.view_sale`. Both answer `application/pdf` as an attachment
+  named after the invoice number.
+- The title is **Order Summary** for `PENDING` and `CANCELLED` orders (they
+  never became a sale) and **Invoice** for every other status, including
+  `RETURNED`; the order status is printed on the document. The rule is the
+  `ORDER_SUMMARY_STATUSES` constant.
+- It prints the seller block, number, date, status, payment status and
+  method, bill-to and ship-to (from the order snapshots; "Same as shipping
+  address" when no billing snapshot exists), the item table and the
+  totals. It never prints order or customer notes, accounting data,
+  idempotency fields or internal ids.
+- Seller details are configuration, never code: `INVOICE_COMPANY_NAME`
+  (falls back to `EMAIL_FOOTER_COMPANY_NAME`), `INVOICE_ADDRESS`,
+  `INVOICE_PHONE`, `INVOICE_EMAIL`, `INVOICE_TAX_ID` with
+  `INVOICE_TAX_ID_LABEL`, `INVOICE_FOOTER_NOTE` and `INVOICE_LOGO_PATH`,
+  each read from `INVOICE_*_SETTINGS` in `env.py`. Amounts use
+  `STORE_CURRENCY`. A missing logo never blocks the PDF.
+- Known limitation: the PDF uses the built-in Latin font, so Bengali or
+  other non-Latin text in names and addresses does not render.
 
 ## System Builder
 

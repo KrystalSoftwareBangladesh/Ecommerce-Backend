@@ -238,6 +238,13 @@ customer, by staff, or automatically on reservation expiry).
 `payment_status`: `UNPAID` → `COLLECTED` (recorded by staff after cash is
 collected on delivery).
 
+## 4b. Order invoice — `GET /orders/{id}/invoice/`
+
+Returns the customer's own order as a PDF attachment (`application/pdf`,
+`<invoice number>.pdf`): an invoice, or an "Order Summary" for a pending
+or cancelled order. Another customer's order is `404`; anonymous is `401`.
+See [business-rules.md](business-rules.md#order-invoice).
+
 ## 5. Cancel an order — `POST /orders/{id}/cancel/`
 
 No request body. Only `PENDING` orders can be cancelled; the stock is

@@ -96,7 +96,7 @@ Ecommerce-Backend/
 │   │                                 # email_campaign.py: EmailCampaign, EmailCampaignRecipient
 │   │                                 # email_contact.py: EmailContactList, EmailContact, EmailDoNotMessage
 │   ├── serializers/{email_campaign.py,email_contact.py,email_log.py,email_template.py,email_verification.py,order_notification_recipient.py}
-│   ├── services/{campaign.py,campaign_health.py,contacts.py,email.py,email_verification.py,order_notification.py,summary.py,templates.py,unsubscribe.py}
+│   ├── services/{attachments.py,campaign.py,campaign_health.py,contacts.py,email.py,email_verification.py,order_notification.py,summary.py,templates.py,unsubscribe.py}
 │   ├── views/v1/{email_campaign.py,email_contact.py,email_log.py,email_template.py,order_notification_recipient.py,unsubscribe.py}
 │   ├── urls/{__init__.py,v1.py}        # /api/v1/email-templates/, /email-do-not-message/, /email-contact-lists/, /email-logs/, /email-campaigns/, /email/unsubscribe/
 │   ├── filters.py                   # EmailLogFilter (status=, email_type, provider, campaign)
@@ -387,6 +387,7 @@ Ecommerce-Backend/
 │   ├── views/v1/{sale.py,payment_method.py}
 │   ├── urls/{__init__.py,v1.py}
 │   ├── services.py
+│   ├── invoice.py          # invoice / order summary PDF (reportlab)
 │   ├── admin.py
 │   └── tests.py
 │

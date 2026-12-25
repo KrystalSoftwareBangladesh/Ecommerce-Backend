@@ -1,6 +1,8 @@
 # checkout_api/views/v1/order.py
 
+from django.http import HttpResponse
 from django.shortcuts import get_object_or_404
+from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import extend_schema
 from rest_framework import status
 from rest_framework.permissions import IsAuthenticated
@@ -14,6 +16,7 @@ from checkout_api.serializers import (
     OrderCancelResponseSerializer,
 )
 from checkout_api.services import create_order, cancel_order
+from sale_api.invoice import build_invoice_pdf, get_invoice_filename
 from sale_api.models import Sale, SaleStatus
 
 
@@ -102,3 +105,28 @@ class CustomerOrderCancelView(APIView):
             "status": order.status,
             "message": "Order cancelled successfully.",
         })
+
+
+@extend_schema(
+    tags=["Checkout"],
+    responses={(200, "application/pdf"): OpenApiTypes.BINARY},
+    description=(
+        "The signed-in customer's own order as an invoice PDF (an order "
+        "summary for a pending or cancelled order)."
+    ),
+)
+class CustomerOrderInvoiceView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, pk):
+        order = get_object_or_404(
+            _customer_orders(request.user).select_related("payment_method"),
+            pk=pk,
+        )
+        response = HttpResponse(
+            build_invoice_pdf(order), content_type="application/pdf",
+        )
+        response["Content-Disposition"] = (
+            f'attachment; filename="{get_invoice_filename(order)}"'
+        )
+        return response
