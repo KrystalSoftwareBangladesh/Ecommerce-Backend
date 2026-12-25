@@ -293,6 +293,20 @@ It is returned as a string in the product list and detail responses, accepted on
 - `dry_run: true` returns the same report (`to_change` with each product's current warranty, `unchanged`, `updated: 0`) and writes nothing.
 - The changed rows are written in one query in one transaction, setting `warranty`, `updated_by` and `updated_at` together.
 
+### Product price history (staff only)
+
+`ProductPriceHistory` records every price change (price, time and the
+staff member who made it). It is internal audit data (issue #942):
+`GET /api/v1/products/{id}/` includes `price_histories` only for a user
+holding `product_api.change_product`, the same "you can see it iff you
+can set the price" rule as upcoming prices
+(`product_api.utils.price_visibility.can_see_price_history`). For
+everyone else, including anonymous visitors and customers, the field is
+left out of the response (not an empty list) and its query is skipped,
+so the staff names are never exposed. The list response never carried
+it. Recording is unchanged: every price change on create/update still
+writes a history row, and the admin product screens still read it.
+
 ### Upcoming products (price hidden)
 
 `Product.is_upcoming` (issue #803) marks an upcoming product: it is
@@ -303,8 +317,7 @@ model for staff and is simply never sent to storefront API consumers.
 Price visibility rule: **you can see an upcoming product's price iff
 you can set it** (`product_api.change_product`). For every other
 consumer, `current_selling_price` is serialized as `null` on `GET
-/api/v1/products/` and `GET /api/v1/products/{id}/`, and the detail
-response's `price_histories` is `[]` (price history is a price too).
+/api/v1/products/` and `GET /api/v1/products/{id}/`.
 The product create/update endpoints (permission-gated) keep accepting
 and returning the real price. To keep the price from leaking through
 derived data, `GET /api/v1/categories/{id}/price-range/` excludes
