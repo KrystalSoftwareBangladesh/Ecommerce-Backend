@@ -200,6 +200,62 @@ class BlogPostCrudTests(BlogPostApiTestCase):
         self.assertEqual(response.data['seo_title'], 'New search title')
         self.assertEqual(post.tags.count(), 1)
 
+    def test_summary_defaults_to_empty_and_is_in_list_and_detail(self):
+        self.authenticate()
+        post = factories.post(title='No summary')
+
+        detail = self.client.get(detail_url(post))
+        listing = self.client.get(POSTS_URL)
+
+        self.assertEqual(detail.status_code, 200)
+        self.assertEqual(detail.data['summary'], '')
+        self.assertEqual(listing.status_code, 200)
+        self.assertEqual(listing.data['results'][0]['summary'], '')
+
+    def test_summary_can_be_set_and_is_trimmed(self):
+        self.authenticate()
+        post = factories.post(title='With summary')
+
+        response = self.client.patch(
+            detail_url(post),
+            {'summary': '  A short card summary.  '},
+            format='json',
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data['summary'], 'A short card summary.')
+        post.refresh_from_db()
+        self.assertEqual(post.summary, 'A short card summary.')
+
+    def test_summary_longer_than_160_characters_is_rejected(self):
+        self.authenticate()
+        post = factories.post(title='Too long')
+
+        response = self.client.patch(
+            detail_url(post),
+            {'summary': 'x' * 161},
+            format='json',
+        )
+
+        self.assertEqual(response.status_code, 400)
+        self.assertIn('summary', response.data['errors'])
+        ok = self.client.patch(
+            detail_url(post), {'summary': 'x' * 160}, format='json',
+        )
+        self.assertEqual(ok.status_code, 200)
+
+    def test_summary_update_requires_the_change_permission(self):
+        self.authenticate(self.outsider)
+        post = factories.post()
+
+        response = self.client.patch(
+            detail_url(post), {'summary': 'Nope'}, format='json',
+        )
+
+        self.assertIn(response.status_code, (401, 403))
+        post.refresh_from_db()
+        self.assertEqual(post.summary, '')
+
     def test_update_requires_the_change_permission(self):
         self.authenticate(self.outsider)
         post = factories.post()

@@ -1683,6 +1683,26 @@ posts count, so the lists never reveal what is attached to a draft.
   `view_count`.
 - It is paginated in the project's standard shape.
 
+### Post summary
+
+- `BlogPost.summary` is an optional short text (160 characters at most,
+  blank by default, surrounding whitespace trimmed) shown on the blog list
+  cards of a storefront. It is plain text, not HTML.
+- It is writable through the post create and update endpoints under the
+  existing blog permissions (no separate permission) and is returned by the
+  list and detail responses. A value over 160 characters is a 400.
+- The list response (not the detail) also carries a read-only
+  `card_summary`, the text a card shows: the post's `summary`, or when it
+  is empty the first 160 characters of the content with tags removed
+  (each tag becomes a space), entities decoded and whitespace collapsed,
+  cut at a word boundary with an ellipsis. It is computed per response and
+  never stored; the list reads only the first 4,000 characters of each
+  post's content to build it, and still does not return `content`.
+  Existing posts are not backfilled.
+- `summary` stays the raw editable value, so an editor sees an empty field
+  for a post that has none. Storefronts show `card_summary` on the list
+  card only, not on the post page.
+
 ### SEO variables
 
 - Posts imported from WordPress keep Rank Math variables in `seo_title`
