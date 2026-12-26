@@ -1,5 +1,6 @@
 from decimal import Decimal
 
+from django.contrib.auth.models import Permission
 from rest_framework.test import APITestCase
 
 from account_api.models import AccountType, ChartOfAccount
@@ -20,6 +21,14 @@ class PurchaseAccountingApiTests(APITestCase):
             role='STAFF',
         )
         self.client.force_authenticate(user=self.user)
+        self.user.user_permissions.add(*Permission.objects.filter(
+            codename__in=[
+                'view_purchase',
+                'add_purchase',
+                'change_purchase',
+                'delete_purchase',
+            ],
+        ))
 
         self.supplier = Supplier.objects.create(
             name='Demo Supplier',
@@ -282,3 +291,96 @@ class PurchaseAccountingApiTests(APITestCase):
             response.data['account_id'][0],
             'Purchase account must be an asset or liability account.',
         )
+
+
+class PurchaseAuthorizationTests(APITestCase):
+    """Purchases need model permissions, not just authentication."""
+
+    def setUp(self):
+        self.customer = User.objects.create_user(
+            username='purchase-customer',
+            email='purchase-customer@example.com',
+            password='test-pass-123',
+            role='CUSTOMER',
+        )
+        self.staff = User.objects.create_user(
+            username='purchase-viewer',
+            email='purchase-viewer@example.com',
+            password='test-pass-123',
+            role='STAFF',
+        )
+        self.supplier = Supplier.objects.create(
+            name='Auth Supplier',
+            payment_type=PaymentType.CREDIT,
+            credit_days=30,
+        )
+        self.purchase = Purchase.objects.create(
+            supplier=self.supplier,
+            purchase_date='2026-12-01',
+            status=PurchaseStatus.DRAFT,
+        )
+
+    def _grant(self, *codenames):
+        self.staff.user_permissions.add(
+            *Permission.objects.filter(codename__in=codenames)
+        )
+
+    def test_anonymous_gets_401(self):
+        self.assertEqual(self.client.get('/api/v1/purchases/').status_code, 401)
+
+    def test_customer_cannot_reach_any_purchase_endpoint(self):
+        self.client.force_authenticate(user=self.customer)
+        base = f'/api/v1/purchases/{self.purchase.id}/'
+        self.assertEqual(self.client.get('/api/v1/purchases/').status_code, 403)
+        self.assertEqual(self.client.get(base).status_code, 403)
+        self.assertEqual(
+            self.client.post('/api/v1/purchases/', {}, format='json')
+            .status_code, 403)
+        self.assertEqual(
+            self.client.patch(base, {}, format='json').status_code, 403)
+        self.assertEqual(self.client.delete(base).status_code, 403)
+        self.assertEqual(
+            self.client.post(base + 'confirm/', {}, format='json')
+            .status_code, 403)
+        self.assertEqual(
+            self.client.post(base + 'cancel/', {}, format='json')
+            .status_code, 403)
+
+    def test_view_permission_allows_reads_only(self):
+        self._grant('view_purchase')
+        self.client.force_authenticate(user=self.staff)
+        base = f'/api/v1/purchases/{self.purchase.id}/'
+        self.assertEqual(self.client.get('/api/v1/purchases/').status_code, 200)
+        self.assertEqual(self.client.get(base).status_code, 200)
+        self.assertEqual(self.client.delete(base).status_code, 403)
+        self.assertEqual(
+            self.client.post(base + 'confirm/', {}, format='json')
+            .status_code, 403)
+
+    def test_confirm_and_cancel_need_change_permission(self):
+        base = f'/api/v1/purchases/{self.purchase.id}/'
+        self._grant('view_purchase', 'add_purchase', 'delete_purchase')
+        self.client.force_authenticate(user=self.staff)
+        self.assertEqual(
+            self.client.post(base + 'confirm/', {}, format='json')
+            .status_code, 403)
+        self.assertEqual(
+            self.client.post(base + 'cancel/', {}, format='json')
+            .status_code, 403)
+        self._grant('change_purchase')
+        staff = User.objects.get(pk=self.staff.pk)
+        self.client.force_authenticate(user=staff)
+        # Permission passes; the business rules answer (not 403).
+        self.assertNotEqual(
+            self.client.post(base + 'confirm/', {}, format='json')
+            .status_code, 403)
+        self.assertNotEqual(
+            self.client.post(base + 'cancel/', {}, format='json')
+            .status_code, 403)
+
+    def test_delete_permission_allows_deleting_a_draft(self):
+        self._grant('delete_purchase', 'view_purchase')
+        self.client.force_authenticate(user=self.staff)
+        response = self.client.delete(
+            f'/api/v1/purchases/{self.purchase.id}/')
+        self.assertEqual(response.status_code, 204)
