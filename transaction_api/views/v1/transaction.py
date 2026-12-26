@@ -8,9 +8,9 @@ from drf_spectacular.utils import extend_schema, extend_schema_view
 
 from rest_framework import filters, status, viewsets
 from rest_framework.decorators import action
-from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
+from EcommerceBackend.core.permission import ModelPermissionAccess
 from transaction_api.models import (
     AccountingTransaction,
     AccountingTransactionLine,
@@ -76,7 +76,12 @@ class AccountingTransactionFilter(django_filters.FilterSet):
 @extend_schema(tags=["Transactions"])
 class AccountingTransactionViewSet(viewsets.ModelViewSet):
     queryset = AccountingTransaction.objects.none()
-    permission_classes = [IsAuthenticated]
+    permission_classes = [ModelPermissionAccess]
+    # Posting changes an existing transaction, so it needs
+    # change_accountingtransaction rather than the POST default (add).
+    custom_permissions = {
+        'post_entry': 'change_accountingtransaction',
+    }
     filter_backends = [
         DjangoFilterBackend,
         filters.SearchFilter,

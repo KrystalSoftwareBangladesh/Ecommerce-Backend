@@ -1,11 +1,16 @@
 from datetime import date
 from decimal import Decimal
 
+from django.contrib.auth.models import Permission
 from django.utils.dateparse import parse_datetime
 from rest_framework.test import APITestCase
 
 from account_api.models import AccountType, ChartOfAccount
-from transaction_api.models import TransactionStatus, TransactionType
+from transaction_api.models import (
+    AccountingTransaction,
+    TransactionStatus,
+    TransactionType,
+)
 from transaction_api.services import create_transaction
 from user_api.models import User
 
@@ -19,6 +24,14 @@ class AccountingTransactionApiTests(APITestCase):
             role='STAFF',
         )
         self.client.force_authenticate(user=self.user)
+        self.user.user_permissions.add(*Permission.objects.filter(
+            codename__in=[
+                'view_accountingtransaction',
+                'add_accountingtransaction',
+                'change_accountingtransaction',
+                'delete_accountingtransaction',
+            ],
+        ))
         self.cash_account = ChartOfAccount.objects.create(
             name='Cash',
             account_type=AccountType.ASSET,
@@ -448,3 +461,89 @@ class AccountingTransactionApiTests(APITestCase):
             [item['value'] for item in response.data['types']],
             [value for value, _ in TransactionType.choices],
         )
+
+
+class AccountingTransactionAuthorizationTests(APITestCase):
+    """Transactions need model permissions, not just authentication."""
+
+    def setUp(self):
+        self.customer = User.objects.create_user(
+            username='txn-customer',
+            email='txn-customer@example.com',
+            password='test-pass-123',
+            role='CUSTOMER',
+        )
+        self.staff = User.objects.create_user(
+            username='txn-viewer',
+            email='txn-viewer@example.com',
+            password='test-pass-123',
+            role='STAFF',
+        )
+        self.transaction = AccountingTransaction.objects.create(
+            transaction_type=TransactionType.JOURNAL,
+            transaction_date=date(2026, 12, 1),
+            description='Auth check',
+        )
+        self.url = '/api/v1/transactions/'
+        self.detail = f'{self.url}{self.transaction.id}/'
+
+    def _grant(self, *codenames):
+        self.staff.user_permissions.add(
+            *Permission.objects.filter(codename__in=codenames)
+        )
+
+    def test_anonymous_gets_401(self):
+        self.assertEqual(self.client.get(self.url).status_code, 401)
+
+    def test_customer_cannot_reach_any_transaction_endpoint(self):
+        self.client.force_authenticate(user=self.customer)
+        for path in (
+            self.url, self.detail, self.url + 'statuses/',
+            self.url + 'types/',
+        ):
+            self.assertEqual(self.client.get(path).status_code, 403, path)
+        self.assertEqual(
+            self.client.post(self.url, {}, format='json').status_code, 403)
+        self.assertEqual(
+            self.client.patch(self.detail, {}, format='json').status_code,
+            403)
+        self.assertEqual(self.client.delete(self.detail).status_code, 403)
+        self.assertEqual(
+            self.client.post(self.detail + 'post/', {}, format='json')
+            .status_code, 403)
+
+    def test_view_permission_allows_reads_only(self):
+        self._grant('view_accountingtransaction')
+        self.client.force_authenticate(user=self.staff)
+        for path in (
+            self.url, self.detail, self.url + 'statuses/',
+            self.url + 'types/',
+        ):
+            self.assertEqual(self.client.get(path).status_code, 200, path)
+        self.assertEqual(self.client.delete(self.detail).status_code, 403)
+        self.assertEqual(
+            self.client.post(self.detail + 'post/', {}, format='json')
+            .status_code, 403)
+
+    def test_posting_needs_change_permission(self):
+        self._grant(
+            'view_accountingtransaction',
+            'add_accountingtransaction',
+            'delete_accountingtransaction',
+        )
+        self.client.force_authenticate(user=self.staff)
+        self.assertEqual(
+            self.client.post(self.detail + 'post/', {}, format='json')
+            .status_code, 403)
+        self._grant('change_accountingtransaction')
+        staff = User.objects.get(pk=self.staff.pk)
+        self.client.force_authenticate(user=staff)
+        # Permission passes; the posting rules answer (not 403).
+        self.assertNotEqual(
+            self.client.post(self.detail + 'post/', {}, format='json')
+            .status_code, 403)
+
+    def test_delete_permission_allows_deleting_a_draft(self):
+        self._grant('delete_accountingtransaction', 'view_accountingtransaction')
+        self.client.force_authenticate(user=self.staff)
+        self.assertEqual(self.client.delete(self.detail).status_code, 204)

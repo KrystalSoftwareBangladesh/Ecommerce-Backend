@@ -15,6 +15,7 @@ from .blog_post import (
     add_blog_post_tags,
     remove_blog_post_tag,
 )
+from .seo_variables import resolve_seo_variables
 from .blog_tag import (
     create_blog_tag,
     delete_blog_tag,
@@ -31,6 +32,7 @@ from .blog_tag import (
 
 
 __all__ = [
+    'resolve_seo_variables',
     'create_blog_post',
     'delete_blog_post',
     'get_blog_categories_with_post_counts',

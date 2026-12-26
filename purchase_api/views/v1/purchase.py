@@ -4,12 +4,12 @@ from rest_framework import viewsets, status
 from rest_framework.decorators import action
 from rest_framework.exceptions import ValidationError as DRFValidationError
 from rest_framework.response import Response
-from rest_framework.permissions import IsAuthenticated
 from django_filters.rest_framework import DjangoFilterBackend
 from drf_spectacular.utils import extend_schema
 import django_filters
 from django_filters import rest_framework as filters
 
+from EcommerceBackend.core.permission import ModelPermissionAccess
 from purchase_api.models import Purchase, PurchaseStatus
 from purchase_api.serializers import (
     PurchaseListSerializer, PurchaseDetailSerializer,
@@ -47,7 +47,13 @@ class PurchaseFilter(django_filters.FilterSet):
 
 @extend_schema(tags=["Purchases"])
 class PurchaseViewSet(viewsets.ModelViewSet):
-    permission_classes = [IsAuthenticated]
+    permission_classes = [ModelPermissionAccess]
+    # confirm and cancel change an existing purchase, so they need
+    # change_purchase rather than the POST default of add_purchase.
+    custom_permissions = {
+        'confirm': 'change_purchase',
+        'cancel': 'change_purchase',
+    }
     filter_backends = [DjangoFilterBackend]
     filterset_class = PurchaseFilter
     search_fields = ['invoice_number']

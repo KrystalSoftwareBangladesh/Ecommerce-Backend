@@ -1683,6 +1683,43 @@ posts count, so the lists never reveal what is attached to a draft.
   `view_count`.
 - It is paginated in the project's standard shape.
 
+### Post summary
+
+- `BlogPost.summary` is an optional short text (160 characters at most,
+  blank by default, surrounding whitespace trimmed) shown on the blog list
+  cards of a storefront. It is plain text, not HTML.
+- It is writable through the post create and update endpoints under the
+  existing blog permissions (no separate permission) and is returned by the
+  list and detail responses. A value over 160 characters is a 400.
+- The list response (not the detail) also carries a read-only
+  `card_summary`, the text a card shows: the post's `summary`, or when it
+  is empty the first 160 characters of the content with tags removed
+  (each tag becomes a space), entities decoded and whitespace collapsed,
+  cut at a word boundary with an ellipsis. It is computed per response and
+  never stored; the list reads only the first 4,000 characters of each
+  post's content to build it, and still does not return `content`.
+  Existing posts are not backfilled.
+- `summary` stays the raw editable value, so an editor sees an empty field
+  for a post that has none. Storefronts show `card_summary` on the list
+  card only, not on the post page.
+
+### SEO variables
+
+- Posts imported from WordPress keep Rank Math variables in `seo_title`
+  and `seo_description`. The blog post detail response resolves them when
+  serving; the stored text is never rewritten, so the list endpoint (which
+  has no SEO fields) is unaffected.
+- `%sitename%` is the company name from Company Settings (else the existing
+  `INVOICE_COMPANY_NAME` fallback), `%sep%` is a dash, and `%currentyear%`
+  is the current year in the project time zone. The two misspellings found
+  in the imported data, `%surrentyear%` and `%curentyear%`, resolve like
+  `%currentyear%`.
+- Repeated spaces are collapsed and the result is trimmed. Any other
+  `%variable%` is left exactly as written, and text without a variable is
+  returned unchanged.
+- Staff who open a post in an editor see the resolved text; saving a field
+  stores what was submitted.
+
 ### Blog categories
 
 - `GET /api/v1/blog/posts/categories/` is public and lists the
@@ -2833,3 +2870,30 @@ cannot reach them:
   `partial_update`/`destroy` require the matching model permission;
   `available` (the checkout zone picker) stays `IsAuthenticated` only, as
   any customer must be able to call it.
+
+Purchases and accounting transactions (issue #927) were missed by #626 and
+also fell back to plain `IsAuthenticated`. They now use `ModelPermissionAccess`
+too, with no new permission:
+
+- `purchase_api.Purchase` (`/api/v1/purchases/`): `list`/`retrieve` need
+  `view_purchase`, `create` `add_purchase`, `update`/`partial_update`
+  `change_purchase`, `destroy` `delete_purchase`. The `confirm` and `cancel`
+  actions are mapped through `custom_permissions` to `change_purchase`
+  (they change an existing purchase, not add one).
+- `transaction_api.AccountingTransaction` (`/api/v1/transactions/`): the same
+  view/add/change/delete mapping on `view_`/`add_`/`change_`/`delete_`
+  `accountingtransaction`; the `post` action (posting a draft) requires
+  `change_accountingtransaction`; `statuses` and `types` are reads and need
+  `view_accountingtransaction`.
+- Staff roles (groups) that used these endpoints without holding these
+  permissions must be granted them when this ships.
+
+Payment methods (issue #950) were also missed by #626 and fell back to plain
+`IsAuthenticated`, so a self-registered customer could create, edit and delete
+them. `sale_api.PaymentMethod` (`/api/v1/payment-methods/`) now uses
+`ModelPermissionAccess`, with no new permission: `list`/`retrieve` need
+`view_paymentmethod`, `create` `add_paymentmethod`, `update`/`partial_update`
+`change_paymentmethod`, `destroy` `delete_paymentmethod`. No storefront or
+checkout flow reads this endpoint (checkout creates the COD method through
+services), so reads are staff-only too. Staff roles (groups) that manage
+payment methods must be granted these permissions when this ships.

@@ -7,7 +7,12 @@ from category_api.models import Category
 from category_api.serializers import CategorySummarySerializer
 
 from blog_api.models import BlogPost, BlogTag
-from blog_api.services import create_blog_post, update_blog_post
+from blog_api.services.blog_summary import build_card_summary
+from blog_api.services import (
+    create_blog_post,
+    resolve_seo_variables,
+    update_blog_post,
+)
 
 
 CATEGORY_QUERYSET = Category.objects.filter(
@@ -23,6 +28,17 @@ TAG_QUERYSET = BlogTag.objects.filter(
 class BlogPostListSerializer(serializers.ModelSerializer):
     categories = CategorySummarySerializer(many=True, read_only=True)
     featured_image = AbsoluteImageField(read_only=True)
+    card_summary = serializers.SerializerMethodField()
+
+    def get_card_summary(self, obj):
+        # The list view annotates ``content_head`` so the full content of
+        # every post is not read just to build a preview.
+        content = (
+            obj.content_head
+            if hasattr(obj, 'content_head')
+            else obj.content
+        )
+        return build_card_summary(obj.summary, content)
 
     class Meta:
         model = BlogPost
@@ -30,6 +46,8 @@ class BlogPostListSerializer(serializers.ModelSerializer):
             'id',
             'title',
             'slug',
+            'summary',
+            'card_summary',
             'status',
             'published_at',
             'featured_image',
@@ -51,6 +69,7 @@ class BlogPostDetailSerializer(serializers.ModelSerializer):
             'id',
             'title',
             'slug',
+            'summary',
             'content',
             'status',
             'published_at',
@@ -70,6 +89,14 @@ class BlogPostDetailSerializer(serializers.ModelSerializer):
             'created_by',
             'updated_by',
         ]
+
+    def to_representation(self, instance):
+        # Migrated posts keep Rank Math variables; resolve them when
+        # serving and leave the stored text as written.
+        data = super().to_representation(instance)
+        for field in ('seo_title', 'seo_description'):
+            data[field] = resolve_seo_variables(data[field])
+        return data
 
 
 class BlogPostCreateSerializer(serializers.ModelSerializer):
@@ -97,6 +124,7 @@ class BlogPostCreateSerializer(serializers.ModelSerializer):
             'id',
             'title',
             'slug',
+            'summary',
             'content',
             'author',
             'featured_image',
@@ -145,6 +173,7 @@ class BlogPostUpdateSerializer(serializers.ModelSerializer):
             'id',
             'title',
             'slug',
+            'summary',
             'content',
             'author',
             'featured_image',

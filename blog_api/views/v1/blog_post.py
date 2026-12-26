@@ -1,4 +1,5 @@
 # blog_api/views/v1/blog_post.py
+from django.db.models.functions import Substr
 from django.shortcuts import get_object_or_404
 
 from django_filters.rest_framework import DjangoFilterBackend
@@ -23,6 +24,7 @@ from EcommerceBackend.core.permission import (
 
 from blog_api.filters import BlogPostFilter
 from blog_api.models import BlogPost, BlogPostStatus
+from blog_api.services.blog_summary import CONTENT_HEAD_LENGTH
 from blog_api.serializers import (
     BlogCategoryCountSerializer,
     BlogPostCreateSerializer,
@@ -159,7 +161,9 @@ class BlogPostViewSet(
         queryset = queryset.prefetch_related('categories')
 
         if self.action == 'list':
-            return queryset
+            return queryset.annotate(
+                content_head=Substr('content', 1, CONTENT_HEAD_LENGTH),
+            )
 
         return queryset.select_related(
             'created_by',

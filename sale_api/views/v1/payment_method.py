@@ -1,8 +1,8 @@
 from django_filters.rest_framework import DjangoFilterBackend
 from drf_spectacular.utils import extend_schema
 from rest_framework import filters, viewsets
-from rest_framework.permissions import IsAuthenticated
 
+from EcommerceBackend.core.permission import ModelPermissionAccess
 from sale_api.models import PaymentMethod
 from sale_api.serializers import (
     PaymentMethodCreateUpdateSerializer,
@@ -14,7 +14,7 @@ from sale_api.serializers import (
 @extend_schema(tags=["Sale Payment Methods"])
 class PaymentMethodViewSet(viewsets.ModelViewSet):
     queryset = PaymentMethod.objects.none()
-    permission_classes = [IsAuthenticated]
+    permission_classes = [ModelPermissionAccess]
     filter_backends = [
         DjangoFilterBackend,
         filters.SearchFilter,
