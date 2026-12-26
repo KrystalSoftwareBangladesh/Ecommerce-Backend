@@ -351,7 +351,7 @@ class SaleStatusApiTests(APITestCase):
                 }
             ]
         })
-        self.staff_user = grant(self.staff_user, 'view_sale', 'add_sale', 'change_sale', 'delete_sale')
+        self.staff_user = grant(self.staff_user, 'view_sale', 'add_sale', 'change_sale', 'delete_sale', 'view_paymentmethod')
         self.client.force_authenticate(user=self.staff_user)
 
     def test_statuses_endpoint_returns_frontend_contract(self):
@@ -3358,3 +3358,71 @@ class SaleItemImageTests(APITestCase):
         self.assertIn('product_image', item)
         self.assertIsNone(item['product_image'])
         self.assertEqual(item['product_slug'], variant.product.slug)
+
+
+class PaymentMethodAuthorizationTests(APITestCase):
+    """Payment methods need model permissions, not just authentication."""
+
+    def setUp(self):
+        self.customer = User.objects.create_user(
+            username='pm-customer', email='pm-customer@example.com',
+            password='test-pass-123', role='CUSTOMER')
+        self.staff = User.objects.create_user(
+            username='pm-staff', email='pm-staff@example.com',
+            password='test-pass-123', role='STAFF')
+        self.method = PaymentMethod.objects.create(code='PMX', name='PM X')
+        self.base = f'/api/v1/payment-methods/{self.method.id}/'
+
+    def test_anonymous_gets_401(self):
+        self.assertEqual(
+            self.client.get('/api/v1/payment-methods/').status_code, 401)
+
+    def test_customer_cannot_reach_any_endpoint(self):
+        self.client.force_authenticate(user=self.customer)
+        self.assertEqual(
+            self.client.get('/api/v1/payment-methods/').status_code, 403)
+        self.assertEqual(self.client.get(self.base).status_code, 403)
+        self.assertEqual(
+            self.client.post(
+                '/api/v1/payment-methods/',
+                {'code': 'NEW', 'name': 'New'}, format='json',
+            ).status_code, 403)
+        self.assertEqual(
+            self.client.patch(
+                self.base, {'name': 'Hacked'}, format='json').status_code,
+            403)
+        self.assertEqual(self.client.delete(self.base).status_code, 403)
+        self.method.refresh_from_db()
+        self.assertEqual(self.method.name, 'PM X')
+        self.assertIsNone(self.method.deleted_at)
+
+    def test_view_permission_allows_reads_only(self):
+        self.staff = grant(self.staff, 'view_paymentmethod')
+        self.client.force_authenticate(user=self.staff)
+        self.assertEqual(
+            self.client.get('/api/v1/payment-methods/').status_code, 200)
+        self.assertEqual(self.client.get(self.base).status_code, 200)
+        self.assertEqual(
+            self.client.post(
+                '/api/v1/payment-methods/',
+                {'code': 'NEW', 'name': 'New'}, format='json',
+            ).status_code, 403)
+        self.assertEqual(
+            self.client.patch(
+                self.base, {'name': 'X'}, format='json').status_code, 403)
+        self.assertEqual(self.client.delete(self.base).status_code, 403)
+
+    def test_model_permissions_allow_writes(self):
+        self.staff = grant(
+            self.staff, 'view_paymentmethod', 'add_paymentmethod',
+            'change_paymentmethod', 'delete_paymentmethod')
+        self.client.force_authenticate(user=self.staff)
+        created = self.client.post(
+            '/api/v1/payment-methods/',
+            {'code': 'NEW', 'name': 'New'}, format='json')
+        self.assertEqual(created.status_code, 201)
+        self.assertEqual(
+            self.client.patch(
+                self.base, {'name': 'Renamed'}, format='json').status_code,
+            200)
+        self.assertEqual(self.client.delete(self.base).status_code, 204)
