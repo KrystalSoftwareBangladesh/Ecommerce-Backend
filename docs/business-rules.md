@@ -2850,3 +2850,20 @@ cannot reach them:
   `partial_update`/`destroy` require the matching model permission;
   `available` (the checkout zone picker) stays `IsAuthenticated` only, as
   any customer must be able to call it.
+
+Purchases and accounting transactions (issue #927) were missed by #626 and
+also fell back to plain `IsAuthenticated`. They now use `ModelPermissionAccess`
+too, with no new permission:
+
+- `purchase_api.Purchase` (`/api/v1/purchases/`): `list`/`retrieve` need
+  `view_purchase`, `create` `add_purchase`, `update`/`partial_update`
+  `change_purchase`, `destroy` `delete_purchase`. The `confirm` and `cancel`
+  actions are mapped through `custom_permissions` to `change_purchase`
+  (they change an existing purchase, not add one).
+- `transaction_api.AccountingTransaction` (`/api/v1/transactions/`): the same
+  view/add/change/delete mapping on `view_`/`add_`/`change_`/`delete_`
+  `accountingtransaction`; the `post` action (posting a draft) requires
+  `change_accountingtransaction`; `statuses` and `types` are reads and need
+  `view_accountingtransaction`.
+- Staff roles (groups) that used these endpoints without holding these
+  permissions must be granted them when this ships.
