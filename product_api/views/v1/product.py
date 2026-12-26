@@ -45,6 +45,7 @@ from product_api.services import (
     parse_attribute_selections,
 )
 from product_api.filters import ProductAttributeFilterBackend
+from product_api.services.pricing import effective_price_expression
 from product_api.utils.price_visibility import can_see_upcoming_prices
 from product_api.serializers import (
     ProductListSerializer,
@@ -239,7 +240,9 @@ class ProductOrderingFilter(filters.BaseFilterBackend):
     def _order_by_price(self, request, queryset, descending):
         if can_see_upcoming_prices(request.user):
             prefix = "-" if descending else ""
-            return queryset.order_by(f"{prefix}current_selling_price", "id")
+            return queryset.annotate(
+                price_sort_key=effective_price_expression(),
+            ).order_by(f"{prefix}price_sort_key", "id")
 
         # An upcoming product's price is hidden from this user, so it
         # must not decide where the product lands either (issue #817):
@@ -250,7 +253,7 @@ class ProductOrderingFilter(filters.BaseFilterBackend):
         return queryset.annotate(
             visible_price_sort_key=Case(
                 When(is_upcoming=True, then=Value(None)),
-                default=F("current_selling_price"),
+                default=effective_price_expression(),
                 output_field=price_field,
             ),
         ).order_by(

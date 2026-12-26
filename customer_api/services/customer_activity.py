@@ -3,9 +3,11 @@
 from decimal import Decimal
 
 from django.db.models import Prefetch
+from django.utils import timezone
 
 from cart_api.services.cart import get_active_cart
 from product_api.models import ProductImage
+from product_api.services.pricing import effective_price
 from wishlist_api.models import Wishlist
 
 
@@ -35,10 +37,10 @@ def get_customer_cart(customer):
             .prefetch_related(_default_image_prefetch("product__images"))
             .order_by("created_at", "id")
         )
+    now = timezone.now()
     for item in items:
-        item.line_total = (
-            item.product.current_selling_price * item.quantity
-        )
+        item.unit_price = effective_price(item.product, now)
+        item.line_total = item.unit_price * item.quantity
 
     return {
         "id": cart.id if cart else None,
