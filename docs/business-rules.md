@@ -379,9 +379,10 @@ revealed early.
 - `POST /api/v1/products/bulk-set-discount/` and `.../bulk-remove-discount/`
   take 1-100 product ids and optional `dry_run`. They are all-or-nothing in
   one transaction; any product that cannot take the change makes the request
-  a 400 that lists each product with its reason (`UPCOMING`, `OUT_OF_STOCK`,
-  `AMOUNT_NOT_BELOW_PRICE`, ...), and `dry_run` returns the same report
-  without writing.
+  a 400 whose `errors.blocked` lists each product with its `reason`
+  (`UPCOMING`, `OUT_OF_STOCK`, `AMOUNT_NOT_BELOW_PRICE`, `NO_EFFECT`), and
+  `dry_run` returns the same report as a 200 without writing. Bulk remove
+  lists products without a discount under `unchanged`.
 - `GET /api/v1/products/?on_sale=true|false` filters by whether a discount is
   applying now.
 
@@ -2795,6 +2796,7 @@ Customer profile (`customer_api.CustomerProfile`):
 
 Product (`product_api.Product`):
 
+- `set_product_discount` - required by every product discount endpoint (`PUT`/`DELETE /api/v1/products/{id}/discount/`, `POST .../bulk-set-discount/` and `.../bulk-remove-discount/`, issue #955) and the only way to see a product's raw discount settings. `change_product` does not grant it and the normal product update ignores the discount fields.
 - `view_product` - required by `GET /api/v1/products/reports/restock-insight/` (issue #873). The report shows stock on hand and units sold, and used to need only a signed-in user, so a self-registered customer could read it.
 
 Analytics (`analytics_api.VisitorHeartbeat`):
