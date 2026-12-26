@@ -1,10 +1,8 @@
 # cart_api/services/cart.py
 from django.db import transaction
-from django.db.models import (
-    Count, DecimalField, ExpressionWrapper, F, Q, Sum,
-    Value,
-)
+from django.db.models import Count, Q, Sum, Value
 from django.db.models.functions import Coalesce
+from django.utils import timezone
 
 from rest_framework.exceptions import ValidationError
 
@@ -12,6 +10,7 @@ import decimal
 
 from EcommerceBackend.core.choices import CartStatus
 from cart_api.models import Cart
+from product_api.services.pricing import effective_price
 
 
 def get_active_cart(*, user):
@@ -53,7 +52,7 @@ def get_or_create_active_cart(
     if not with_summary:
         return cart
 
-    return (
+    summary = (
         Cart.objects.filter(pk=cart.pk)
         .annotate(
             total_items=Count(
@@ -68,30 +67,29 @@ def get_or_create_active_cart(
                 # 0,
                 Value(0)
             ),
-            subtotal=Coalesce(
-                Sum(
-                    ExpressionWrapper(
-                        F("cart_items__quantity")
-                        * F("cart_items__product__current_selling_price"),
-                        output_field=DecimalField(
-                            max_digits=12,
-                            decimal_places=2,
-                        ),
-                    ),
-                    filter=Q(cart_items__is_active=True),
-                ),
-                # 0,
-                Value(
-                    decimal.Decimal("0.00"),
-                    output_field=DecimalField(
-                        max_digits=12,
-                        decimal_places=2,
-                    ),
-                )
-            ),
         )
         .first()
     )
+    summary.subtotal = get_cart_subtotal(summary)
+    return summary
+
+
+def get_cart_subtotal(cart, now=None):
+    """
+    The merchandise subtotal of ``cart``'s active items at each product's
+    effective price (issue #955): a discount that applies now is charged.
+    Worked out in Python with the same rule checkout uses, so a cart and
+    the order made from it cannot differ by a rounding step.
+    """
+    now = now or timezone.now()
+    subtotal = decimal.Decimal("0.00")
+    for item in cart.cart_items.filter(is_active=True).select_related(
+        "product"
+    ):
+        subtotal += (
+            effective_price(item.product, now) * item.quantity
+        )
+    return subtotal
 
 
 @transaction.atomic

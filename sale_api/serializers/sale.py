@@ -92,8 +92,8 @@ class SaleItemSerializer(serializers.ModelSerializer):
         model = SaleItem
         fields = ['id', 'product_variant', 'product_variant_id',
                   'product_slug', 'product_image', 'quantity',
-                  'unit_price', 'line_total']
-        read_only_fields = ['line_total']
+                  'unit_price', 'original_unit_price', 'line_total']
+        read_only_fields = ['line_total', 'original_unit_price']
 
     @extend_schema_field(serializers.URLField(allow_null=True))
     def get_product_image(self, obj):
