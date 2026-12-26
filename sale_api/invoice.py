@@ -248,9 +248,24 @@ def _items(pdf, sale):
             row.cell(_item_name(item))
             row.cell(item.product_variant.sku)
             row.cell(str(item.quantity))
-            row.cell(_money(item.unit_price))
+            row.cell(_unit_price_text(item))
             row.cell(_money(item.line_total))
     pdf.ln(4)
+
+
+def _item_saving(item):
+    """What the customer saved on one line through a product discount."""
+    original = item.original_unit_price
+    if original is None or original <= item.unit_price:
+        return 0
+    return (original - item.unit_price) * item.quantity
+
+
+def _unit_price_text(item):
+    text = _money(item.unit_price)
+    if _item_saving(item):
+        text += f'\n(was {_money(item.original_unit_price)})'
+    return text
 
 
 def _heading_style():
@@ -285,6 +300,14 @@ def _totals(pdf, sale):
     pdf.cell(label_width, 6, 'Grand total')
     pdf.cell(value_width, 6, _money(sale.total_amount), align=Align.R,
              new_x=XPos.LEFT, new_y=YPos.NEXT)
+    saved = sum(_item_saving(item) for item in sale.items.all())
+    if saved:
+        # Information only: the totals above already use the paid prices.
+        pdf.set_x(x)
+        pdf.set_font(FONT, size=8)
+        pdf.cell(label_width, 5.5, 'You saved')
+        pdf.cell(value_width, 5.5, _money(saved), align=Align.R,
+                 new_x=XPos.LEFT, new_y=YPos.NEXT)
 
 
 def build_invoice_pdf(sale):
