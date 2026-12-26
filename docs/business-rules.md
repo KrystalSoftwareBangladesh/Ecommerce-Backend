@@ -303,6 +303,88 @@ had it. Recording is unchanged (every price change on create/update
 writes a history row, visible in the Django admin); only the read was
 removed. No permission governs it.
 
+### Product discount prices
+
+Issue #955. A product can carry one discount, as a flat amount or a
+percentage, permanent or scheduled. `current_selling_price` stays the
+**regular** price; the price a customer sees and pays is the **effective
+price**, worked out by the backend on every request.
+
+**Data.** `Product.discount_type` (`FLAT` / `PERCENTAGE`, empty = no
+discount), `discount_value`, and optional `discount_starts_at` /
+`discount_ends_at`. A discount with no dates is *permanent*; a *scheduled*
+one has both dates, and the end must be after the start. Times are stored
+in UTC like every other timestamp; the admin form sends the browser's
+local time with its offset. Nothing about a discount is ever written to the
+price history, which records only changes to the regular price.
+
+**Effective price.** One rule, in `product_api/services/pricing.py`
+(a Python function for single products and a matching database expression
+for sorting, filters and ranges):
+
+- The discount applies when it is set, `starts_at <= now < ends_at` (a
+  missing date is open on that side), the product is not upcoming and not
+  flagged out of stock.
+- Flat: `price - value`. Percentage: `price - price * value / 100`. The
+  result is rounded to 2 decimals, half up.
+- If the result is not above 0 or not below the regular price (for example
+  staff lowered the regular price under a flat amount), the discount is
+  treated as not applying and the product sells at its regular price. It is
+  never an error at checkout.
+- Expiry needs no background job: the clock is checked on every request, so
+  a discount ends exactly at its end time.
+
+**Limits when setting.** A percentage is above 0 and below 100. A flat
+amount is above 0 and below the current regular price. A product that is
+upcoming or out of stock cannot be given a discount (400). A discount is
+per product, never per variant, and applies to every customer.
+
+**Keeping the flags honest.** If a discounted product is later flagged
+upcoming or out of stock, the stored discount is kept but not applied or
+shown; clearing the flag brings it back if it has not expired.
+
+**Where the effective price is used.** Product list and detail
+(`effective_price`, `discount_percent`, `discount_ends_at`, `is_on_sale`
+next to the unchanged `current_selling_price`), the cart (lines and
+subtotal), checkout validation and order creation, the shipping free-shipping
+threshold subtotal, the category price range, price sorting, System Builder
+lists, the customer activity report and the price watch comparison. The
+`is_zero` filter and the products overview's zero-price count stay on the
+regular price: they are data-quality checks. `discount_percent` is the saving
+as a whole percent, rounded down. For a consumer who cannot see an upcoming
+product's price (see [Upcoming products](#upcoming-products-price-hidden)),
+`effective_price`, `discount_percent`, `discount_ends_at` and `is_on_sale`
+carry nothing.
+
+**Orders.** `SaleItem.unit_price` is the price actually paid (the effective
+price when the order was placed) and the new nullable
+`SaleItem.original_unit_price` is the regular price at that moment. Order
+totals, `discount_amount` (reserved for order-level discounts) and accounting
+are unchanged and use the paid price. Orders placed before this feature, and
+staff-created orders, have no original price. The invoice shows the original
+price struck through and a "You saved" line when an item has one, as
+information only. Staff replacing the items of an existing order supply their
+own prices and drop the original.
+
+**Who can change it.** Only holders of the new
+`product_api.set_product_discount` permission, through dedicated endpoints;
+the normal product create/update ignores the discount fields.
+`GET /api/v1/products/{id}/` returns the raw discount settings
+(`discount_type`, `discount_value`, `discount_starts_at`,
+`discount_ends_at`) only to such a user, so a scheduled sale is never
+revealed early.
+
+- `PUT /api/v1/products/{id}/discount/` sets or replaces it;
+  `DELETE` on the same URL removes it.
+- `POST /api/v1/products/bulk-set-discount/` and `.../bulk-remove-discount/`
+  take 1-100 product ids and optional `dry_run`. They are all-or-nothing in
+  one transaction; any product that cannot take the change makes the request
+  a 400 that lists each product with its reason (`UPCOMING`, `OUT_OF_STOCK`,
+  `AMOUNT_NOT_BELOW_PRICE`, ...), and `dry_run` returns the same report
+  without writing.
+- `GET /api/v1/products/?on_sale=true|false` filters by whether a discount is
+  applying now.
+
 ### Upcoming products (price hidden)
 
 `Product.is_upcoming` (issue #803) marks an upcoming product: it is
