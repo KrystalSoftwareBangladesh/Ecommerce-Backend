@@ -1691,11 +1691,17 @@ posts count, so the lists never reveal what is attached to a draft.
 - It is writable through the post create and update endpoints under the
   existing blog permissions (no separate permission) and is returned by the
   list and detail responses. A value over 160 characters is a 400.
-- When it is empty, clients fall back to the first 160 characters of the
-  post content with the HTML removed, cut at a word boundary with an
-  ellipsis. The backend does not compute the fallback and existing posts
-  are not backfilled.
-- Storefronts show it on the list card only, not on the post page.
+- The list response (not the detail) also carries a read-only
+  `card_summary`, the text a card shows: the post's `summary`, or when it
+  is empty the first 160 characters of the content with tags removed
+  (each tag becomes a space), entities decoded and whitespace collapsed,
+  cut at a word boundary with an ellipsis. It is computed per response and
+  never stored; the list reads only the first 4,000 characters of each
+  post's content to build it, and still does not return `content`.
+  Existing posts are not backfilled.
+- `summary` stays the raw editable value, so an editor sees an empty field
+  for a post that has none. Storefronts show `card_summary` on the list
+  card only, not on the post page.
 
 ### SEO variables
 
