@@ -7,7 +7,11 @@ from category_api.models import Category
 from category_api.serializers import CategorySummarySerializer
 
 from blog_api.models import BlogPost, BlogTag
-from blog_api.services import create_blog_post, update_blog_post
+from blog_api.services import (
+    create_blog_post,
+    resolve_seo_variables,
+    update_blog_post,
+)
 
 
 CATEGORY_QUERYSET = Category.objects.filter(
@@ -70,6 +74,14 @@ class BlogPostDetailSerializer(serializers.ModelSerializer):
             'created_by',
             'updated_by',
         ]
+
+    def to_representation(self, instance):
+        # Migrated posts keep Rank Math variables; resolve them when
+        # serving and leave the stored text as written.
+        data = super().to_representation(instance)
+        for field in ('seo_title', 'seo_description'):
+            data[field] = resolve_seo_variables(data[field])
+        return data
 
 
 class BlogPostCreateSerializer(serializers.ModelSerializer):

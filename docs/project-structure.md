@@ -81,14 +81,14 @@ Ecommerce-Backend/
 ├── blog_api/
 │   ├── models/{choices.py,blog_post.py,blog_tag.py}
 │   ├── serializers/{blog_post.py,blog_tag.py}
-│   ├── services/{blog_post.py,blog_tag.py}
+│   ├── services/{blog_post.py,blog_tag.py,seo_variables.py}
 │   ├── views/v1/{blog_post.py,blog_tag.py}
 │   ├── urls/{__init__.py,v1.py}
 │   ├── filters.py
 │   ├── admin.py
 │   └── tests/                       # package, not a flat tests.py
 │       ├── factories.py
-│       ├── {test_models.py,test_services.py}
+│       ├── {test_models.py,test_seo_variables.py,test_services.py}
 │       └── {test_admin_blog_tag.py,test_api_blog_post.py,test_api_blog_tag.py}
 │
 ├── email_api/                        # email log, verification, order notifications, templates, contact lists, campaigns
