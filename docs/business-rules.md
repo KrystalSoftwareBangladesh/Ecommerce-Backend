@@ -2867,3 +2867,13 @@ too, with no new permission:
   `view_accountingtransaction`.
 - Staff roles (groups) that used these endpoints without holding these
   permissions must be granted them when this ships.
+
+Payment methods (issue #950) were also missed by #626 and fell back to plain
+`IsAuthenticated`, so a self-registered customer could create, edit and delete
+them. `sale_api.PaymentMethod` (`/api/v1/payment-methods/`) now uses
+`ModelPermissionAccess`, with no new permission: `list`/`retrieve` need
+`view_paymentmethod`, `create` `add_paymentmethod`, `update`/`partial_update`
+`change_paymentmethod`, `destroy` `delete_paymentmethod`. No storefront or
+checkout flow reads this endpoint (checkout creates the COD method through
+services), so reads are staff-only too. Staff roles (groups) that manage
+payment methods must be granted these permissions when this ships.
