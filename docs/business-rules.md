@@ -1683,6 +1683,23 @@ posts count, so the lists never reveal what is attached to a draft.
   `view_count`.
 - It is paginated in the project's standard shape.
 
+### SEO variables
+
+- Posts imported from WordPress keep Rank Math variables in `seo_title`
+  and `seo_description`. The blog post detail response resolves them when
+  serving; the stored text is never rewritten, so the list endpoint (which
+  has no SEO fields) is unaffected.
+- `%sitename%` is the company name from Company Settings (else the existing
+  `INVOICE_COMPANY_NAME` fallback), `%sep%` is a dash, and `%currentyear%`
+  is the current year in the project time zone. The two misspellings found
+  in the imported data, `%surrentyear%` and `%curentyear%`, resolve like
+  `%currentyear%`.
+- Repeated spaces are collapsed and the result is trimmed. Any other
+  `%variable%` is left exactly as written, and text without a variable is
+  returned unchanged.
+- Staff who open a post in an editor see the resolved text; saving a field
+  stores what was submitted.
+
 ### Blog categories
 
 - `GET /api/v1/blog/posts/categories/` is public and lists the
