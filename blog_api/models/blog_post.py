@@ -31,6 +31,14 @@ class BlogPost(TimeStampedModel, UserStampedModel, SoftDeleteModel):
         default='',
         help_text='Post body as HTML.',
     )
+    summary = models.CharField(
+        max_length=160,
+        blank=True,
+        default='',
+        help_text='Short text shown on blog list cards (160 characters '
+                  'at most). Clients fall back to the start of the '
+                  'content when empty.',
+    )
     author = models.ForeignKey(
         User,
         on_delete=models.SET_NULL,

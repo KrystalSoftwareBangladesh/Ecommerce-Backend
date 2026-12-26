@@ -169,6 +169,9 @@ class BlogPostAdmin(admin.ModelAdmin):
                            'through the publish and unpublish endpoints '
                            'so the two stay consistent.',
         }),
+        ('Summary', {
+            'fields': ('summary',),
+        }),
         ('Featured image', {
             'fields': (
                 'featured_image',
