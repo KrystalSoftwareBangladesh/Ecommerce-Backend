@@ -10,7 +10,9 @@ import decimal
 
 from EcommerceBackend.core.choices import CartStatus
 from cart_api.models import Cart
-from product_api.services.pricing import effective_price
+from product_api.services.pricing import (
+    effective_price, live_campaign_rows_prefetch,
+)
 
 
 def get_active_cart(*, user):
@@ -85,7 +87,7 @@ def get_cart_subtotal(cart, now=None):
     subtotal = decimal.Decimal("0.00")
     for item in cart.cart_items.filter(is_active=True).select_related(
         "product"
-    ):
+    ).prefetch_related(live_campaign_rows_prefetch(now, "product__")):
         subtotal += (
             effective_price(item.product, now) * item.quantity
         )

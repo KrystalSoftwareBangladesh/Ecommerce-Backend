@@ -245,12 +245,20 @@ def _items(pdf, sale):
             header.cell(title)
         for item in sale.items.all():
             row = table.row()
-            row.cell(_item_name(item))
+            row.cell(_invoice_item_name(item))
             row.cell(item.product_variant.sku)
             row.cell(str(item.quantity))
             row.cell(_unit_price_text(item))
             row.cell(_money(item.line_total))
     pdf.ln(4)
+
+
+def _invoice_item_name(item):
+    """The item name, with the campaign it was sold under (if any)."""
+    name = _item_name(item)
+    if item.campaign_name:
+        name += f'\nCampaign: {item.campaign_name}'
+    return name
 
 
 def _item_saving(item):
