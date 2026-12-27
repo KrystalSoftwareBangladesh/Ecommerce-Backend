@@ -105,6 +105,44 @@ def create_campaign(*, validated_data, user):
     return campaign
 
 
+def _unlink_finished(campaign, validated_data, phase, user):
+    """
+    The one edit an ended or cancelled campaign still takes: removing its
+    banner and page links, so a page it points at can be deleted. Nothing
+    else changes, and nothing can be linked.
+    """
+    refusal = (
+        f'A {phase.lower()} campaign cannot be edited, except to unlink '
+        f'its banners and page. Clone it to run it again.'
+    )
+    data = dict(validated_data)
+    banners = data.pop('banners', None)
+    has_page = 'cms_page' in data
+    page = data.pop('cms_page', None)
+    if data or (banners is None and not has_page):
+        raise ValidationError(refusal)
+    if banners is not None and not (
+        {banner.pk for banner in banners}
+        <= set(campaign.banners.values_list('pk', flat=True))
+    ):
+        raise ValidationError(
+            {'banners': 'A finished campaign can only lose banners, '
+                        'not gain them.'}
+        )
+    if has_page and page is not None and page != campaign.cms_page:
+        raise ValidationError(
+            {'cms_page': 'A finished campaign can only lose its page, '
+                         'not get a new one.'}
+        )
+    if banners is not None:
+        campaign.banners.set(banners)
+    if has_page:
+        campaign.cms_page = page
+    campaign.updated_by = user
+    campaign.save()
+    return campaign, []
+
+
 @transaction.atomic
 def update_campaign(*, campaign, validated_data, user):
     """
@@ -118,10 +156,7 @@ def update_campaign(*, campaign, validated_data, user):
     now = timezone.now()
     phase = campaign_phase(campaign, now)
     if phase in (CampaignPhase.ENDED, CampaignPhase.CANCELLED):
-        raise ValidationError(
-            f'A {phase.lower()} campaign cannot be edited. Clone it '
-            f'to run it again.'
-        )
+        return _unlink_finished(campaign, validated_data, phase, user)
     data = dict(validated_data)
     if phase == CampaignPhase.LIVE:
         blocked = sorted(set(data) - LIVE_EDITABLE_FIELDS)
