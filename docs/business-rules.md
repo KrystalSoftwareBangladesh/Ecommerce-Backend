@@ -366,6 +366,10 @@ price struck through and a "You saved" line when an item has one, as
 information only. Staff replacing the items of an existing order supply their
 own prices and drop the original.
 
+**Campaigns.** A live [sales campaign](#sales-campaigns) takes priority over
+a product's own discount (campaign price, then own discount, then regular
+price). The rules above are unchanged for products outside a live campaign.
+
 **Who can change it.** Only holders of the new
 `product_api.set_product_discount` permission, through dedicated endpoints;
 the normal product create/update ignores the discount fields.
@@ -2991,6 +2995,11 @@ Customer profile (`customer_api.CustomerProfile`):
 
 - `convert_customer_to_staff` - required by `POST /api/v1/customers/{id}/convert-to-staff/`
 - `change_customer_phone` - required (with `view_customerprofile`) by `PATCH /api/v1/customers/{id}/phone/`
+
+Campaign (`campaign_api.Campaign`, planned, issue #957):
+
+- `publish_campaign` - required by `POST /api/v1/campaigns/{id}/publish/` and `.../refresh-products/`
+- `cancel_campaign` - required by `POST /api/v1/campaigns/{id}/cancel/`
 
 Product (`product_api.Product`):
 

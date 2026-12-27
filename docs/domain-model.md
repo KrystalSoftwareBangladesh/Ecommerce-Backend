@@ -35,6 +35,7 @@ repository. Business rules that govern these entities are in
 | `system_builder_api` | PC/CC system builder configuration: named builders, their ordered steps, and each step's mapping onto existing `category_api` categories (issue #604) | `Builder`, `BuilderStepGroup`, `BuilderStep`, `BuilderStepCategory` |
 | `price_watch_api` | Competitor price tracking: competitor product pages linked to our products, background price fetching with rate limits and a per-domain circuit breaker, and the immutable fetch history (issue #808) | `Competitor`, `CompetitorProductLink`, `CompetitorPriceSnapshot` |
 | `analytics_api` | Admin Analytics page support: anonymous visitor presence (for a live-visitor count) and a Google Analytics 4 traffic/conversion/geography report read live from GA4, not stored (issue #832) | `VisitorHeartbeat` |
+| `campaign_api` | Sales campaigns (issue #957, specified, not yet implemented): a named, scheduled promotion that applies one discount rule to many products, with optional banners and a CMS landing page; a stored product list; one published campaign per product at a time | `Campaign`, `CampaignSelection`, `CampaignProduct` |
 
 There is **no `Order` model** — a completed customer purchase is a `Sale`.
 There is **no standalone SEO model**: blog SEO fields live on `BlogPost`
@@ -107,6 +108,15 @@ BlogPost  ──> User      (author, FK, nullable, SET_NULL)
 BlogPost *──* Category  (the shared category tree, reused)
 BlogPost *──* BlogTag
 BlogPost     featured_image is an ImageField on the post itself
+
+Campaign 1──* CampaignSelection ──> Product / Category / Brand
+                                   (kind PRODUCT / CATEGORY / BRAND / EXCLUDE_PRODUCT;
+                                    include_descendants for CATEGORY)
+Campaign 1──* CampaignProduct   ──> Product   (stored list, unique per campaign + product;
+                                   optional per-product override type/value)
+Campaign *──* Banner            (banner_api, shown only while the campaign is LIVE)
+Campaign   ──> CmsPage          (cms_api, FK nullable, PROTECT: a linked page cannot be deleted)
+SaleItem   ──> Campaign         (campaign, FK nullable, SET_NULL) + campaign_name (copy of the name)
 ```
 
 **Note on `Brand`:** `Brand` has a full model, serializer set, ViewSet and
@@ -127,6 +137,17 @@ carries the identifier from the system the content was migrated from and is
 never client input. `view_count` on `BlogPost` is a lifetime view counter
 incremented on every post-detail read, kept for future popular-post,
 -category and -tag ranking.
+
+**Note on sales campaigns:** a campaign's stored state is `DRAFT`,
+`PUBLISHED` or `CANCELLED`; whether it is scheduled, live or ended is worked
+out from `start_at` / `end_at` on every request, never stored, so nothing
+runs in the background. A product is in at most one published campaign whose
+dates overlap, enforced in the service under a row lock (not by a database
+range constraint, since the tests run on SQLite). `CampaignProduct` is the
+stored result of the selection at publish or refresh time; products that are
+upcoming, out of stock, or whose price the rule would not lower stay in it and
+are skipped when the price is worked out. See
+[business-rules.md](business-rules.md#sales-campaigns).
 
 **Note on System Builder:** `Builder 1──* BuilderStep 1──* BuilderStepCategory
 *──> Category` (`PROTECT` - a category in use by an active mapping cannot be
@@ -188,6 +209,10 @@ rule types are separate models.
 | `SmsStatus` | `sms_api/constants.py` | `PENDING`, `PROCESSING`, `SENT` (accepted by the gateway), `FAILED` |
 | `SmsType` | `sms_api/constants.py` | `TEST`, `PHONE_VERIFICATION`, `WELCOME` |
 | `SenderType` | `sms_api/constants.py` | `MASKED`, `NON_MASKED` (on `SmsCampaign` and `SmsLog`) |
+| `SalesCampaignState` | `campaign_api/constants.py` (planned) | stored: `DRAFT`, `PUBLISHED`, `CANCELLED` (not the SMS `CampaignStatus`) |
+| `SalesCampaignPhase` | `campaign_api/constants.py` (planned) | computed, never stored: `DRAFT`, `SCHEDULED`, `LIVE`, `ENDED`, `CANCELLED` |
+| `CampaignSelectionKind` | `campaign_api/constants.py` (planned) | `PRODUCT`, `CATEGORY`, `BRAND`, `EXCLUDE_PRODUCT` |
+| `CampaignSkipReason` | `campaign_api/constants.py` (planned) | `UPCOMING`, `OUT_OF_STOCK`, `AMOUNT_NOT_BELOW_PRICE`, `IN_OTHER_CAMPAIGN` (reported by the preview) |
 
 Enums surfaced in the OpenAPI schema are named via `ENUM_NAME_OVERRIDES` in
 `EcommerceBackend/settings.py`. Add an entry there when introducing a new
@@ -214,6 +239,8 @@ Declared in `Meta.permissions` and shipped with a migration:
   `unpublish_cms_section`, `archive_cms_section`
 - `cms_api.CmsPage` — `publish_cms_page`, `unpublish_cms_page`,
   `archive_cms_page`
+- `campaign_api.Campaign` — `publish_campaign`, `cancel_campaign` (planned,
+  issue #957)
 
 See [business-rules.md](business-rules.md#custom-model-permissions) for how
 they are applied.
