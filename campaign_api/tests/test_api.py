@@ -494,6 +494,19 @@ class UpdateRulesTests(APITestCase):
                 self.patch(campaign, banners=[]).status_code, 200)
             self.assertEqual(campaign.banners.count(), 0)
 
+    def test_a_deleted_banner_is_not_listed_and_the_wording_is_right(self):
+        campaign, keep, drop = self._finished_with_links()
+        drop.soft_delete()
+        shown = self.client.get(f'{URL}{campaign.pk}/').data['banners']
+        self.assertEqual([b['id'] for b in shown], [keep.pk])
+        text = str(self.patch(campaign, name='x').data)
+        self.assertIn('A cancelled campaign', text)
+        ended = make_campaign(
+            name='Ended', start=self.now - 3 * HOUR, end=self.now - HOUR,
+            state=CampaignState.PUBLISHED)
+        self.assertIn(
+            'An ended campaign', str(self.patch(ended, name='x').data))
+
     def test_a_finished_campaign_cannot_gain_a_banner_or_change_more(self):
         from campaign_api.tests.test_integration import make_banner
         campaign, keep, drop = self._finished_with_links()
