@@ -254,11 +254,19 @@ def publish(*, campaign, user, start_now=False):
     now = timezone.now()
     if start_now:
         campaign.start_at = now
-    if campaign.start_at is None or campaign.end_at is None:
-        raise ValidationError(
-            'A campaign needs a start and an end to be published '
-            '(or publish it with start_now).'
+    missing = [
+        label for label, value in (
+            ('a start', campaign.start_at), ('an end', campaign.end_at),
+        ) if value is None
+    ]
+    if missing:
+        message = (
+            f'This campaign needs {" and ".join(missing)} before it can '
+            'be published.'
         )
+        if campaign.start_at is None:
+            message += ' Set a start time, or choose "Start now".'
+        raise ValidationError(message)
     if campaign.end_at <= now:
         raise ValidationError({'end_at': 'The end must be in the future.'})
     if campaign.end_at <= campaign.start_at:

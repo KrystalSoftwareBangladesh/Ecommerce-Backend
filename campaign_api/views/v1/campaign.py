@@ -22,6 +22,7 @@ from campaign_api.serializers import (
 from campaign_api.services import campaign as campaign_service
 from campaign_api.services import publishing
 from campaign_api.services.status import live_campaigns
+from product_api.services.pricing import campaign_discounted_count_expression
 
 
 def _detail(campaign, request):
@@ -34,6 +35,7 @@ def _detail(campaign, request):
 def _queryset():
     return Campaign.objects.filter(is_active=True).annotate(
         product_count=Count('campaign_products', distinct=True),
+        discounted_count=campaign_discounted_count_expression(),
     ).select_related('cms_page').prefetch_related(
         'banners', 'selections__product', 'selections__category',
         'selections__brand',

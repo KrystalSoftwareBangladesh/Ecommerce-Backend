@@ -255,6 +255,20 @@ class PreviewAndPublishTests(APITestCase):
         self.assertEqual(response.status_code, 200, response.data)
         self.assertEqual(response.data['campaign']['phase'], 'LIVE')
 
+    def test_the_missing_dates_message_names_what_is_missing(self):
+        campaign = make_campaign(products=[make_product()])
+        response = self.client.post(f'{URL}{campaign.pk}/publish/')
+        self.assertEqual(response.status_code, 400)
+        text = str(response.data)
+        self.assertIn('a start and an end', text)
+        self.assertIn('Start now', text)
+        self.assertNotIn('start_now', text)
+        campaign.start_at = self.now + HOUR
+        campaign.save()
+        text = str(self.client.post(f'{URL}{campaign.pk}/publish/').data)
+        self.assertIn('an end', text)
+        self.assertNotIn('a start', text)
+
     def test_publish_refuses_a_past_end_and_a_campaign_with_nothing(self):
         product = make_product(is_upcoming=True)
         campaign = self.draft([product])
@@ -559,3 +573,48 @@ class ProductApiTests(APITestCase):
             self.client.get('/api/v1/products/')
         self.assertEqual(len(small), len(large))
         self.assertEqual(Product.objects.count(), 8)
+
+
+class DiscountedCountTests(APITestCase):
+    def setUp(self):
+        self.client.force_authenticate(make_user('viewer', 'view_campaign'))
+        self.now = timezone.now()
+
+    def test_the_list_and_detail_count_only_discounted_products(self):
+        products = [
+            make_product('Plain'),
+            make_product('Cheap', price='5.00'),
+            make_product('Upcoming', is_upcoming=True),
+            make_product('Sold out', is_out_of_stock=True),
+        ]
+        campaign = make_live(products, rule='FLAT', value='10')
+        row = self.client.get(URL).data['results'][0]
+        self.assertEqual(row['product_count'], 4)
+        self.assertEqual(row['discounted_count'], 1)
+        detail = self.client.get(f'{URL}{campaign.pk}/').data
+        self.assertEqual(detail['discounted_count'], 1)
+
+    def test_an_override_is_judged_on_its_own(self):
+        product = make_product('Mouse', price='100.00')
+        campaign = make_live([product], rule='FLAT', value='500')
+        self.assertEqual(
+            self.client.get(URL).data['results'][0]['discounted_count'], 0)
+        CampaignProduct.objects.filter(campaign=campaign).update(
+            override_type='FLAT', override_value=D('10'))
+        self.assertEqual(
+            self.client.get(URL).data['results'][0]['discounted_count'], 1)
+
+    def test_a_campaign_without_products_counts_zero(self):
+        make_campaign()
+        row = self.client.get(URL).data['results'][0]
+        self.assertEqual(row['discounted_count'], 0)
+
+    def test_the_count_matches_the_product_list(self):
+        products = [make_product(f'P{i}', price=str(5 + i * 10))
+                    for i in range(5)]
+        campaign = make_live(products, rule='FLAT', value='30')
+        counted = self.client.get(
+            f'{URL}{campaign.pk}/').data['discounted_count']
+        listed = self.client.get(
+            f'/api/v1/products/?campaign={campaign.slug}').data['count']
+        self.assertEqual(counted, listed)

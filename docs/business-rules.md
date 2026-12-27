@@ -358,10 +358,11 @@ carry nothing.
 
 **Orders.** `SaleItem.unit_price` is the price actually paid (the effective
 price when the order was placed) and the new nullable
-`SaleItem.original_unit_price` is the regular price at that moment. Order
-totals, `discount_amount` (reserved for order-level discounts) and accounting
-are unchanged and use the paid price. Orders placed before this feature, and
-staff-created orders, have no original price. The invoice shows the original
+`SaleItem.original_unit_price` is the regular price at that moment, recorded
+on every storefront order line (equal to `unit_price` when nothing was
+discounted). Order totals, `discount_amount` (reserved for order-level
+discounts) and accounting are unchanged and use the paid price. Orders placed
+before this feature, and staff-created orders, have no original price. The invoice shows the original
 price struck through and a "You saved" line when an item has one, as
 information only. Staff replacing the items of an existing order supply their
 own prices and drop the original.
