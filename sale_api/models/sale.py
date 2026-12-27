@@ -238,6 +238,22 @@ class SaleItem(models.Model):
             "product discount can be shown. Empty for orders without one."
         ),
     )
+    campaign = models.ForeignKey(
+        'campaign_api.Campaign',
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name='sale_items',
+    )
+    campaign_name = models.CharField(
+        max_length=200,
+        blank=True,
+        default='',
+        help_text=(
+            "Name of the sales campaign whose price this line was sold "
+            "at, copied when the order was placed. Empty otherwise."
+        ),
+    )
     line_total = models.DecimalField(max_digits=15, decimal_places=2)
 
     class Meta:
