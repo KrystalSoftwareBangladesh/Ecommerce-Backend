@@ -2391,6 +2391,20 @@ nothing, never the whole catalogue.
   Campaign slugs are lowercase, unique case-insensitively (deleted ones
   included) and never `live` or `public`.
 
+### Campaign counts
+
+The campaign list and detail return two counts: `product_count`, every
+product the selection matched and stored, and `discounted_count`, how many of
+those the campaign actually discounts (not upcoming, not out of stock, and a
+price the rule or the product's override lowers above zero). It is the same
+rule as the price itself, so it equals the size of
+`GET /api/v1/products/?campaign=<slug>` while the campaign is live. The admin
+shows `discounted_count` as the headline number.
+
+A campaign that cannot be published because of missing dates is told which
+date is missing, in words a staff user sees in the dialog ("Start now"), not
+the API field name.
+
 ### Orders and invoices
 
 `SaleItem` gets nullable `campaign` (`SET_NULL`) and `campaign_name` (a copy
