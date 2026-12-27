@@ -358,10 +358,11 @@ carry nothing.
 
 **Orders.** `SaleItem.unit_price` is the price actually paid (the effective
 price when the order was placed) and the new nullable
-`SaleItem.original_unit_price` is the regular price at that moment. Order
-totals, `discount_amount` (reserved for order-level discounts) and accounting
-are unchanged and use the paid price. Orders placed before this feature, and
-staff-created orders, have no original price. The invoice shows the original
+`SaleItem.original_unit_price` is the regular price at that moment, recorded
+on every storefront order line (equal to `unit_price` when nothing was
+discounted). Order totals, `discount_amount` (reserved for order-level
+discounts) and accounting are unchanged and use the paid price. Orders placed
+before this feature, and staff-created orders, have no original price. The invoice shows the original
 price struck through and a "You saved" line when an item has one, as
 information only. Staff replacing the items of an existing order supply their
 own prices and drop the original.
@@ -2389,6 +2390,20 @@ nothing, never the whole catalogue.
   cannot be acknowledged. Deleting a draft campaign clears its page link.
   Campaign slugs are lowercase, unique case-insensitively (deleted ones
   included) and never `live` or `public`.
+
+### Campaign counts
+
+The campaign list and detail return two counts: `product_count`, every
+product the selection matched and stored, and `discounted_count`, how many of
+those the campaign actually discounts (not upcoming, not out of stock, and a
+price the rule or the product's override lowers above zero). It is the same
+rule as the price itself, so it equals the size of
+`GET /api/v1/products/?campaign=<slug>` while the campaign is live. The admin
+shows `discounted_count` as the headline number.
+
+A campaign that cannot be published because of missing dates is told which
+date is missing, in words a staff user sees in the dialog ("Start now"), not
+the API field name.
 
 ### Orders and invoices
 

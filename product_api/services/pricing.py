@@ -39,8 +39,8 @@ import decimal
 
 from django.apps import apps
 from django.db.models import (
-    Case, DecimalField, Exists, ExpressionWrapper, F, OuterRef, Prefetch, Q,
-    Subquery, Value, When,
+    Case, Count, DecimalField, Exists, ExpressionWrapper, F, IntegerField,
+    OuterRef, Prefetch, Q, Subquery, Value, When,
 )
 from django.db.models.functions import Coalesce, Round
 from django.db.models.lookups import Exact, GreaterThan, LessThan
@@ -294,15 +294,13 @@ def effective_price_expression(prefix='', now=None):
     )
 
 
-def _campaign_price_expression(prefix, now):
+def _campaign_row_price(regular):
     """
-    The live campaign price of the product as a correlated subquery
-    (``NULL`` when none applies), so a product is never duplicated the
-    way a join would. A product in a published campaign that has not
-    started, has ended or is cancelled has no row here.
+    The price one ``CampaignProduct`` row gives a product whose regular
+    price is ``regular`` (an ``OuterRef`` or ``F``): the row's own override
+    when it has one, else the campaign's rule. Not yet checked against the
+    regular price or the clock.
     """
-    model = apps.get_model('campaign_api', 'CampaignProduct')
-    regular = OuterRef(prefix + 'current_selling_price')
     value = Case(
         When(
             Q(override_type='') | Q(override_value__isnull=True),
@@ -326,13 +324,24 @@ def _campaign_price_expression(prefix, now):
         ),
         2,
     )
-    price = Case(
+    return Case(
         When(Q(Exact(kind, Value(DiscountType.FLAT))), then=flat),
         When(Q(Exact(kind, Value(DiscountType.PERCENTAGE))),
              then=percentage),
         default=Value(None),
         output_field=_MONEY,
     )
+
+
+def _campaign_price_expression(prefix, now):
+    """
+    The live campaign price of the product as a correlated subquery
+    (``NULL`` when none applies), so a product is never duplicated the
+    way a join would. A product in a published campaign that has not
+    started, has ended or is cancelled has no row here.
+    """
+    model = apps.get_model('campaign_api', 'CampaignProduct')
+    regular = OuterRef(prefix + 'current_selling_price')
     rows = model.objects.filter(
         product_id=OuterRef(prefix + 'pk'),
         campaign__state='PUBLISHED',
@@ -340,7 +349,7 @@ def _campaign_price_expression(prefix, now):
         campaign__start_at__lte=now,
         campaign__end_at__gt=now,
     ).annotate(
-        _campaign_price=price,
+        _campaign_price=_campaign_row_price(regular),
     ).filter(
         _campaign_price__gt=0,
         _campaign_price__lt=regular,
@@ -353,6 +362,33 @@ def _campaign_price_expression(prefix, now):
         ),
         default=Value(None),
         output_field=_MONEY,
+    )
+
+
+def campaign_discounted_count_expression():
+    """
+    How many of a campaign's stored products the campaign discounts, for a
+    queryset of campaigns: the same rule as the price itself (not upcoming,
+    not out of stock, a price above zero and below the regular price), so
+    the number matches what customers see. One correlated subquery, so a
+    page of campaigns costs one query.
+    """
+    model = apps.get_model('campaign_api', 'CampaignProduct')
+    regular = F('product__current_selling_price')
+    rows = model.objects.filter(
+        campaign_id=OuterRef('pk'),
+        product__is_upcoming=False,
+        product__is_out_of_stock=False,
+    ).annotate(
+        _row_price=_campaign_row_price(regular),
+    ).filter(
+        _row_price__gt=0,
+        _row_price__lt=regular,
+    ).order_by().values('campaign_id').annotate(
+        n=Count('pk'),
+    ).values('n')
+    return Coalesce(
+        Subquery(rows, output_field=IntegerField()), Value(0),
     )
 
 

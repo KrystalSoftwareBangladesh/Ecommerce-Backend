@@ -137,13 +137,22 @@ class _PhaseMixin:
 
 class CampaignListSerializer(_PhaseMixin, serializers.ModelSerializer):
     phase = serializers.SerializerMethodField()
-    product_count = serializers.IntegerField(read_only=True)
+    product_count = serializers.IntegerField(
+        read_only=True,
+        help_text='Every product the selection matched and stored.',
+    )
+    discounted_count = serializers.IntegerField(
+        read_only=True,
+        help_text='How many of those the campaign actually discounts: '
+                  'not upcoming, not out of stock, and a price it lowers.',
+    )
 
     class Meta:
         model = Campaign
         fields = [
             'id', 'name', 'slug', 'state', 'phase', 'start_at', 'end_at',
             'discount_type', 'discount_value', 'product_count',
+            'discounted_count',
             'created_at', 'updated_at',
         ]
 

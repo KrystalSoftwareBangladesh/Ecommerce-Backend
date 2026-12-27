@@ -235,7 +235,10 @@ class SaleItem(models.Model):
         help_text=(
             "The product's regular price when a storefront order was "
             "placed, kept next to unit_price (the price paid) so a "
-            "product discount can be shown. Empty for orders without one."
+            "discount can be shown. Recorded on every storefront order "
+            "line, equal to unit_price when nothing was discounted; "
+            "empty for staff-created orders and orders placed before it "
+            "existed."
         ),
     )
     campaign = models.ForeignKey(
