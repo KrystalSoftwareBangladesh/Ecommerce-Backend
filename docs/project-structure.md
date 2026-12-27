@@ -43,6 +43,8 @@ Ecommerce-Backend/
 │   ├── phase-4-implementation-spec.md
 │   ├── phase-4-order-creation-audit.md
 │   ├── project-structure.md
+│   ├── promotions-plan.md             # roadmap: sales campaigns, free shipping,
+│   │                                 # coupons, buy-X-get-Y (issue#957)
 │   └── testing.md
 │
 ├── EcommerceBackend/
@@ -453,6 +455,23 @@ Ecommerce-Backend/
 │   │                                 # builders/{slug}/step-groups
 │   ├── admin.py
 │   └── tests.py
+│
+├── campaign_api/                     # sales campaigns (issue#957; planned, not yet built)
+│   ├── constants.py                  # SalesCampaignState/Phase, selection kind, skip reasons
+│   ├── models/{campaign.py,campaign_selection.py,
+│   │          campaign_product.py}   # Campaign; CampaignSelection; CampaignProduct
+│   ├── serializers/{campaign.py,campaign_selection.py,
+│   │               campaign_preview.py,campaign_public.py}
+│   ├── services/{campaign.py,        # create/update/clone/delete-draft, phase()
+│   │            selection.py,        # resolve selections into products + skip reasons
+│   │            publishing.py,       # preview, publish, refresh, cancel; overlap
+│   │                                 # check under a row lock
+│   │            pricing.py}          # campaign price rule used by product_api pricing
+│   ├── views/v1/{campaign.py,campaign_public.py}
+│   ├── urls/{__init__.py,v1.py}      # /api/v1/campaigns/ (+ /campaigns/public/...)
+│   ├── filters.py                    # campaign list filters
+│   ├── admin.py
+│   └── tests/
 │
 ├── scripts/                         # WooCommerce export, run outside Django
 │   ├── export_woocommerce_categories.py
