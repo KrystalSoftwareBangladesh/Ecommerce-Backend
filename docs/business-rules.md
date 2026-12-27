@@ -2242,7 +2242,8 @@ is needed and a campaign starts and ends exactly on time:
   that only removes banners (a subset of the linked ones) and/or sets
   `cms_page` to `null` is accepted, so a page the campaign points at can be
   deleted. Linking something new or changing any other field is refused
-  (issue #965).
+  (issue #965). A deleted banner is not listed as linked in the campaign
+  detail (issue #967).
 - **Clone** creates a new draft with the same rule, selection and links and
   no dates. To reuse a campaign, clone it or give a draft new dates.
 - **Delete** is a soft delete and is allowed only for a draft. A campaign
