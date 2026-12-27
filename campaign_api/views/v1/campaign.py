@@ -37,7 +37,7 @@ def _queryset():
     ).select_related('cms_page').prefetch_related(
         'banners', 'selections__product', 'selections__category',
         'selections__brand',
-    )
+    ).order_by('-created_at', '-id')
 
 
 @extend_schema(tags=['Sales Campaigns'])
