@@ -32,6 +32,10 @@ from cms_api.services import (
     reorder_navigation_items,
     resolve_navigation_tree,
 )
+from campaign_api.services.visibility import (
+    hidden_cms_page_ids, prune_navigation,
+)
+from cms_api.models import CmsPage
 from cms_api.services import cache as cms_cache
 
 
@@ -187,7 +191,7 @@ class CmsNavigationPublicView(APIView):
     def get(self, request, key):
         generation, cached = cms_cache.get_navigation(key)
         if cached is not None:
-            return Response(cached)
+            return Response(self._without_hidden(cached))
         menu = CmsNavigationMenu.objects.filter(
             key=key, is_active=True,
         ).first()
@@ -201,4 +205,17 @@ class CmsNavigationPublicView(APIView):
         tree = resolve_navigation_tree(menu)
         data = CmsNavigationPublicNodeSerializer(tree, many=True).data
         cms_cache.set_navigation(generation, key, data)
-        return Response(data)
+        return Response(self._without_hidden(data))
+
+    @staticmethod
+    def _without_hidden(data):
+        """Drop links to pages of a campaign that is not live (checked
+        after the cache read, since the clock does not invalidate it)."""
+        hidden = hidden_cms_page_ids()
+        if not hidden:
+            return data
+        slugs = set(
+            CmsPage.objects.filter(pk__in=hidden).values_list(
+                "slug", flat=True)
+        )
+        return prune_navigation(data, slugs)

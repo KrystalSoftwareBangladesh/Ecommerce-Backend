@@ -164,6 +164,23 @@ def nav_item_dependencies(page):
     ]
 
 
+def campaign_dependencies(page):
+    """Sales campaigns whose landing page is ``page`` or a page in its
+    subtree - a hard dependency of deleting it (``Campaign.cms_page`` is
+    a ``PROTECT`` foreign key). Reused by the ``before_delete_page`` admin
+    hook (issue #959)."""
+    from campaign_api.models import Campaign
+    subtree = [page] + list(page.get_descendants())
+    return [
+        {
+            "model": campaign._meta.label,
+            "object_id": campaign.pk,
+            "object": str(campaign),
+        }
+        for campaign in Campaign.objects.filter(cms_page__in=subtree)
+    ]
+
+
 @transaction.atomic
 def delete_page(*, page, user, acknowledge=False):
     """Permanent, dependency-guarded page deletion (spec 5.1).
@@ -189,6 +206,17 @@ def delete_page(*, page, user, acknowledge=False):
                 "repoint them before deleting this page."
             ),
             "dependencies": nav_dependencies,
+        })
+    campaign_deps = campaign_dependencies(page)
+    if campaign_deps:
+        raise ValidationError({
+            "detail": (
+                "Page or one of its descendant pages is the landing "
+                "page of a sales campaign. Unlink it from the campaign "
+                "(or delete the draft campaign) before deleting this "
+                "page."
+            ),
+            "dependencies": campaign_deps,
         })
     dependencies = []
     for child in page.get_children().specific():

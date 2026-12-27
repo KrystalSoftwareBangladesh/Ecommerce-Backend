@@ -26,6 +26,7 @@ from cms_api.forms import CmsPageForm, format_validation_error
 from cms_api.models import CmsPage, CmsSection
 from cms_api.services.pages import (
     _validate_reserved_path,
+    campaign_dependencies,
     nav_item_dependencies,
 )
 from cms_api.wagtail_permissions import CmsSectionSnippetViewSet
@@ -134,6 +135,16 @@ def guard_nav_referenced_pages_on_delete(request, page):
             "Cannot delete this page: it or its subtree is "
             "referenced by navigation items (%s). Remove or "
             "repoint them first." % items,
+        )
+        return redirect("wagtailadmin_pages:edit", page.id)
+    campaign_deps = campaign_dependencies(page)
+    if campaign_deps:
+        names = ", ".join(dep["object"] for dep in campaign_deps)
+        messages.error(
+            request,
+            "Cannot delete this page: it or its subtree is the "
+            "landing page of a sales campaign (%s). Unlink it first."
+            % names,
         )
         return redirect("wagtailadmin_pages:edit", page.id)
     return None
