@@ -170,9 +170,16 @@ class CampaignPageSerializer(serializers.ModelSerializer):
 
 
 class CampaignDetailSerializer(CampaignListSerializer):
-    banners = CampaignBannerSerializer(many=True, read_only=True)
+    banners = serializers.SerializerMethodField()
     cms_page = CampaignPageSerializer(read_only=True)
     selections = SelectionReadSerializer(many=True, read_only=True)
+
+    @extend_schema_field(CampaignBannerSerializer(many=True))
+    def get_banners(self, campaign):
+        """The linked banners that still exist (a deleted one is not shown)."""
+        return CampaignBannerSerializer(
+            [b for b in campaign.banners.all() if b.is_active], many=True,
+        ).data
 
     class Meta(CampaignListSerializer.Meta):
         fields = CampaignListSerializer.Meta.fields + [

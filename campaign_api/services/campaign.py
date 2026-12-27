@@ -111,9 +111,10 @@ def _unlink_finished(campaign, validated_data, phase, user):
     banner and page links, so a page it points at can be deleted. Nothing
     else changes, and nothing can be linked.
     """
+    article = 'An' if phase == CampaignPhase.ENDED else 'A'
     refusal = (
-        f'A {phase.lower()} campaign cannot be edited, except to unlink '
-        f'its banners and page. Clone it to run it again.'
+        f'{article} {phase.lower()} campaign cannot be edited, except to '
+        f'unlink its banners and page. Clone it to run it again.'
     )
     data = dict(validated_data)
     banners = data.pop('banners', None)
