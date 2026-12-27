@@ -227,6 +227,17 @@ class SaleItem(models.Model):
     )
     quantity = models.PositiveIntegerField()
     unit_price = models.DecimalField(max_digits=15, decimal_places=2)
+    original_unit_price = models.DecimalField(
+        max_digits=15,
+        decimal_places=2,
+        null=True,
+        blank=True,
+        help_text=(
+            "The product's regular price when a storefront order was "
+            "placed, kept next to unit_price (the price paid) so a "
+            "product discount can be shown. Empty for orders without one."
+        ),
+    )
     line_total = models.DecimalField(max_digits=15, decimal_places=2)
 
     class Meta:

@@ -58,6 +58,9 @@ Product   ──> Origin            (FK, nullable)
 Product 1──* ProductVariant     (sku; a product with none gets a default `P-<id>` variant at its first storefront sale)
 Product 1──* ProductImage       (stores width/height resolution, set at write time)
 Product 1──* ProductPriceHistory
+Product          (carries one optional discount: discount_type, discount_value,
+                  discount_starts_at, discount_ends_at; effective price is
+                  computed, never stored)
 Product 1──* ProductAttributeValue *──1 AttributeValue *──1 Attribute
 
 Competitor 1──* CompetitorProductLink ──> Product  (one active link per
@@ -83,7 +86,7 @@ Sale      ──> ChartOfAccount
 Sale      ──> AccountingTransaction        (accounting_transaction)
 Sale      ──> AccountingTransaction        (return_transaction)
 Sale      ──> AccountingTransaction        (collection_transaction — storefront COD collection)
-Sale   1──* SaleItem ──> ProductVariant
+Sale   1──* SaleItem ──> ProductVariant   (unit_price = paid, original_unit_price = regular, nullable)
 
 InventoryMovement ──> ProductVariant       (+ movement_type, reference_type, reference_id)
 

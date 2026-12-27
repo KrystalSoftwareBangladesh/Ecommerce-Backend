@@ -9,6 +9,7 @@ from rest_framework.exceptions import ValidationError
 
 from category_api.models import Category
 from product_api.models import Product
+from product_api.services.pricing import effective_price_expression
 from blog_api.models import BlogPost
 from supplier_api.models import Supplier
 
@@ -428,8 +429,8 @@ def get_category_price_range(category):
         is_upcoming=False,
         categories__id__in=category_ids,
     ).aggregate(
-        min_price=Min("current_selling_price"),
-        max_price=Max("current_selling_price"),
+        min_price=Min(effective_price_expression()),
+        max_price=Max(effective_price_expression()),
     )
 
     return {

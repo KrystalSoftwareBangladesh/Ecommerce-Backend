@@ -140,6 +140,7 @@ Ecommerce-Backend/
 │   ├── tasks.py                       # expire_pending_orders_task (Beat)
 │   ├── management/commands/expire_pending_orders.py
 │   ├── serializers/{checkout.py,order.py}
+│   ├── test_discount.py               # discount price through checkout
 │   ├── views/v1/{checkout.py,order.py}
 │   ├── urls/{__init__.py,v1.py}
 │   └── tests.py
@@ -259,8 +260,10 @@ Ecommerce-Backend/
 │
 ├── product_api/
 │   ├── models/{product.py,product_image.py,brand.py,attribute.py}
-│   ├── serializers/{product.py,product_image.py,brand.py,attribute.py}
-│   ├── services/{product.py,brand.py,attribute.py,attribute_import.py}
+│   ├── serializers/{product.py,product_image.py,brand.py,attribute.py,
+│   │                  product_discount.py}
+│   ├── services/{product.py,brand.py,attribute.py,attribute_import.py,
+│   │              pricing.py,product_discount.py}
 │   ├── views/v1/{product.py,product_image.py,brand.py,attribute.py}
 │   ├── filters.py                   # ProductAttributeFilterBackend (attr_*)
 │   ├── management/commands/{import_products.py,import_product_categories.py,
@@ -268,7 +271,8 @@ Ecommerce-Backend/
 │   ├── urls/{__init__.py,v1.py}
 │   ├── tasks.py                     # Celery batch image-resolution recalc
 │   ├── admin.py
-│   └── tests.py
+│   ├── tests.py
+│   └── {test_pricing.py,test_discount_api.py}   # discount price tests
 │
 ├── purchase_api/
 │   ├── models/purchase.py

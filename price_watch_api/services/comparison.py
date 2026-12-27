@@ -12,6 +12,7 @@ from django.conf import settings
 from django.utils import timezone
 
 from price_watch_api.models import FetchStatus
+from product_api.services.pricing import effective_price
 from price_watch_api.services.refresh import get_domain_paused_until
 
 
@@ -46,7 +47,7 @@ def _link_row(link, product):
     difference, percent = (None, None)
     if latest is not None and latest.status == FetchStatus.OK:
         difference, percent = _delta(
-            latest.price, product.current_selling_price
+            latest.price, effective_price(product)
         )
 
     fetched_at = latest.fetched_at if latest else None
@@ -91,6 +92,6 @@ def get_product_price_comparison(product):
         'product_id': product.pk,
         'product_name': product.name,
         'product_slug': product.slug,
-        'our_price': product.current_selling_price,
+        'our_price': effective_price(product),
         'competitors': [_link_row(link, product) for link in links],
     }

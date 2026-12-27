@@ -45,6 +45,23 @@ from product_api.services import (
     parse_attribute_selections,
 )
 from product_api.filters import ProductAttributeFilterBackend
+from product_api.services.pricing import (
+    effective_price_expression, filter_on_sale,
+)
+from product_api.services.product_discount import (
+    BulkDiscountBlocked,
+    bulk_remove_product_discount,
+    bulk_set_product_discount,
+    remove_product_discount,
+    set_product_discount,
+)
+from product_api.serializers.product_discount import (
+    ProductBulkDiscountRemoveResultSerializer,
+    ProductBulkDiscountResultSerializer,
+    ProductBulkDiscountSerializer,
+    ProductDiscountSerializer,
+    ProductIdsSerializer,
+)
 from product_api.utils.price_visibility import can_see_upcoming_prices
 from product_api.serializers import (
     ProductListSerializer,
@@ -120,14 +137,23 @@ class ProductFilter(django_filters.FilterSet):
     has_warranty = django_filters.BooleanFilter(
         method='filter_has_warranty',
     )
+    on_sale = django_filters.BooleanFilter(
+        method='filter_on_sale',
+    )
 
     class Meta:
         model = Product
         fields = [
             'categories', 'brands', 'is_zero', 'is_out_of_stock',
             'is_upcoming', 'has_image', 'has_category',
-            'has_warranty',
+            'has_warranty', 'on_sale',
         ]
+
+    def filter_on_sale(self, queryset, name, value):
+        """``on_sale=true`` lists products with a discount applying now."""
+        if value is None:
+            return queryset
+        return filter_on_sale(queryset, value)
 
     def filter_categories(self, queryset, name, value):
         """
@@ -239,7 +265,9 @@ class ProductOrderingFilter(filters.BaseFilterBackend):
     def _order_by_price(self, request, queryset, descending):
         if can_see_upcoming_prices(request.user):
             prefix = "-" if descending else ""
-            return queryset.order_by(f"{prefix}current_selling_price", "id")
+            return queryset.annotate(
+                price_sort_key=effective_price_expression(),
+            ).order_by(f"{prefix}price_sort_key", "id")
 
         # An upcoming product's price is hidden from this user, so it
         # must not decide where the product lands either (issue #817):
@@ -250,7 +278,7 @@ class ProductOrderingFilter(filters.BaseFilterBackend):
         return queryset.annotate(
             visible_price_sort_key=Case(
                 When(is_upcoming=True, then=Value(None)),
-                default=F("current_selling_price"),
+                default=effective_price_expression(),
                 output_field=price_field,
             ),
         ).order_by(
@@ -312,6 +340,10 @@ class ProductViewSet(
         "price_history": "view_product",
         "bulk_update_brand": "change_product",
         "bulk_update_warranty": "change_product",
+        "discount": "set_product_discount",
+        "remove_discount": "set_product_discount",
+        "bulk_set_discount": "set_product_discount",
+        "bulk_remove_discount": "set_product_discount",
     }
     filter_backends = [
         DjangoFilterBackend,
@@ -829,6 +861,144 @@ class ProductViewSet(
         )
         return Response(
             ProductBulkWarrantyUpdateResultSerializer(result).data)
+
+    @extend_schema(
+        summary="Set a product discount",
+        description=(
+            "Sets or replaces the discount of one product: `discount_type` "
+            "FLAT or PERCENTAGE and `discount_value`, permanent (no dates) "
+            "or scheduled (`starts_at` and `ends_at` together). Refused "
+            "(400) for an upcoming or out-of-stock product, a percentage "
+            "of 100 or more, or a flat amount not below the price. "
+            "Returns the product. Requires "
+            "`product_api.set_product_discount`."
+        ),
+        parameters=[PRODUCT_LOOKUP_PARAMETER],
+        request=ProductDiscountSerializer,
+        responses={200: ProductDetailSerializer},
+    )
+    @action(
+        detail=True,
+        methods=['put'],
+        url_path='discount',
+        filter_backends=[],
+        pagination_class=None,
+    )
+    def discount(self, request, id=None):
+        product = self.get_object()
+        serializer = ProductDiscountSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        product = set_product_discount(
+            product=product,
+            discount_type=data['discount_type'],
+            discount_value=data['discount_value'],
+            starts_at=data['starts_at'],
+            ends_at=data['ends_at'],
+            user=request.user,
+        )
+        return Response(ProductDetailSerializer(
+            product, context=self.get_serializer_context(),
+        ).data)
+
+    @extend_schema(
+        summary="Remove a product discount",
+        description=(
+            "Clears the product's discount; a product without one is "
+            "returned unchanged. Requires `product_api.set_product_"
+            "discount`."
+        ),
+        parameters=[PRODUCT_LOOKUP_PARAMETER],
+        request=None,
+        responses={200: ProductDetailSerializer},
+    )
+    @discount.mapping.delete
+    def remove_discount(self, request, id=None):
+        product = remove_product_discount(
+            product=self.get_object(), user=request.user,
+        )
+        return Response(ProductDetailSerializer(
+            product, context=self.get_serializer_context(),
+        ).data)
+
+    @extend_schema(
+        summary="Bulk set product discounts",
+        description=(
+            "Gives 1-100 products the same discount, all or nothing. If "
+            "any product cannot take it (upcoming, out of stock, a flat "
+            "amount not below its price) the request is a 400 with a "
+            "`blocked` list of `{id, name, reason, message}` and nothing "
+            "is changed. With `dry_run` the same report is returned as a "
+            "200 and nothing is written. Requires "
+            "`product_api.set_product_discount`."
+        ),
+        request=ProductBulkDiscountSerializer,
+        responses={200: ProductBulkDiscountResultSerializer},
+    )
+    @action(
+        detail=False,
+        methods=['post'],
+        url_path='bulk-set-discount',
+        filter_backends=[],
+        pagination_class=None,
+    )
+    def bulk_set_discount(self, request):
+        serializer = ProductBulkDiscountSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        try:
+            result = bulk_set_product_discount(
+                product_ids=data['product_ids'],
+                discount_type=data['discount_type'],
+                discount_value=data['discount_value'],
+                starts_at=data['starts_at'],
+                ends_at=data['ends_at'],
+                user=request.user,
+                dry_run=data['dry_run'],
+            )
+        except BulkDiscountBlocked as blocked:
+            return Response(
+                {
+                    'success': False,
+                    'message': blocked.message,
+                    'errors': {
+                        'detail': blocked.message,
+                        'blocked': blocked.blocked,
+                    },
+                },
+                status=400,
+            )
+        return Response(ProductBulkDiscountResultSerializer(result).data)
+
+    @extend_schema(
+        summary="Bulk remove product discounts",
+        description=(
+            "Clears the discount of 1-100 products, all or nothing. "
+            "Products without a discount are listed under `unchanged`. "
+            "With `dry_run` nothing is written. Requires "
+            "`product_api.set_product_discount`."
+        ),
+        request=ProductIdsSerializer,
+        responses={200: ProductBulkDiscountRemoveResultSerializer},
+    )
+    @action(
+        detail=False,
+        methods=['post'],
+        url_path='bulk-remove-discount',
+        filter_backends=[],
+        pagination_class=None,
+    )
+    def bulk_remove_discount(self, request):
+        serializer = ProductIdsSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        result = bulk_remove_product_discount(
+            product_ids=data['product_ids'],
+            user=request.user,
+            dry_run=data['dry_run'],
+        )
+        return Response(
+            ProductBulkDiscountRemoveResultSerializer(result).data)
 
     @extend_schema(
         summary="Product categories",
