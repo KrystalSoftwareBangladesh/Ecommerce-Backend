@@ -9,7 +9,7 @@ from campaign_api.models import Campaign, CampaignSelection
 from campaign_api.models.campaign import campaign_phase
 from category_api.models import Category
 from cms_api.models import CmsPage
-from cms_api.services.paths import published_url_path
+from cms_api.services.paths import published_snapshot, published_url_path
 from product_api.models import Brand, Product
 from product_api.models.product import DiscountType
 
@@ -39,7 +39,14 @@ class SelectionWriteSerializer(serializers.Serializer):
     )
 
     def validate(self, attrs):
-        kind = attrs['kind']
+        # With ``partial=True`` (PATCH) DRF skips missing nested fields
+        # and their defaults, so nothing is assumed to be present.
+        kind = attrs.get('kind')
+        if kind is None:
+            raise serializers.ValidationError({'kind': 'Required.'})
+        attrs.setdefault('include_descendants', True)
+        attrs.setdefault('override_type', '')
+        attrs.setdefault('override_value', None)
         target = {
             SelectionKind.PRODUCT: 'product',
             SelectionKind.EXCLUDE_PRODUCT: 'product',
@@ -184,6 +191,20 @@ class CampaignPreviewSerializer(serializers.Serializer):
     )
 
 
+class CampaignUpdateResultSerializer(CampaignDetailSerializer):
+    left_out = SkippedProductSerializer(many=True)
+
+    class Meta(CampaignDetailSerializer.Meta):
+        fields = CampaignDetailSerializer.Meta.fields + ['left_out']
+
+
+class CampaignPublishRequestSerializer(serializers.Serializer):
+    start_now = serializers.BooleanField(
+        required=False, default=False,
+        help_text='Start at the moment of publishing instead of start_at.',
+    )
+
+
 class CampaignPublishResultSerializer(serializers.Serializer):
     campaign = CampaignDetailSerializer()
     product_count = serializers.IntegerField()
@@ -215,10 +236,11 @@ class CampaignPublicDetailSerializer(CampaignPublicListSerializer):
         page = campaign.cms_page
         if page is None or not page.live or page.archived_at is not None:
             return None
+        published = published_snapshot(page)
         return {
             'id': page.pk,
-            'title': page.title,
-            'slug': page.slug,
+            'title': published.title,
+            'slug': published.slug,
             'path': published_url_path(page),
         }
 

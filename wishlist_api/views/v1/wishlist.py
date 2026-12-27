@@ -6,6 +6,7 @@ from rest_framework.viewsets import GenericViewSet
 
 from drf_spectacular.utils import extend_schema
 
+from product_api.services.pricing import live_campaign_rows_prefetch
 from wishlist_api.models import Wishlist
 from wishlist_api.serializers import (
     WishlistCreateSerializer,
@@ -34,6 +35,7 @@ class WishlistViewSet(
                 is_active=True,
             )
             .select_related("product")
+            .prefetch_related(live_campaign_rows_prefetch(prefix="product__"))
             .order_by("-created_at", "id")
         )
 

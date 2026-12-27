@@ -15,7 +15,8 @@ from campaign_api.models import Campaign
 from campaign_api.serializers import (
     CampaignDetailSerializer, CampaignListSerializer,
     CampaignPreviewSerializer, CampaignPublicDetailSerializer,
-    CampaignPublicListSerializer, CampaignPublishResultSerializer,
+    CampaignPublicListSerializer, CampaignPublishRequestSerializer,
+    CampaignPublishResultSerializer, CampaignUpdateResultSerializer,
     CampaignWriteSerializer,
 )
 from campaign_api.services import campaign as campaign_service
@@ -81,7 +82,11 @@ class CampaignViewSet(viewsets.ModelViewSet):
         )
 
     @extend_schema(
-        request=CampaignWriteSerializer, responses=CampaignDetailSerializer,
+        request=CampaignWriteSerializer,
+        responses=CampaignUpdateResultSerializer,
+        description='Products a changed selection could not take because '
+                    'they are in an overlapping campaign are returned in '
+                    '`left_out`.',
     )
     def partial_update(self, request, *args, **kwargs):
         campaign = self.get_object()
@@ -89,11 +94,11 @@ class CampaignViewSet(viewsets.ModelViewSet):
             campaign, data=request.data, partial=True,
         )
         serializer.is_valid(raise_exception=True)
-        campaign_service.update_campaign(
+        campaign, left_out = campaign_service.update_campaign(
             campaign=campaign, validated_data=serializer.validated_data,
             user=request.user,
         )
-        return Response(_detail(campaign, request))
+        return Response(dict(_detail(campaign, request), left_out=left_out))
 
     def destroy(self, request, *args, **kwargs):
         campaign_service.delete_campaign(
@@ -108,15 +113,18 @@ class CampaignViewSet(viewsets.ModelViewSet):
         return Response(CampaignPreviewSerializer(data).data)
 
     @extend_schema(
-        request=None, responses=CampaignPublishResultSerializer,
+        request=CampaignPublishRequestSerializer,
+        responses=CampaignPublishResultSerializer,
         description='Publish a draft. Send `start_now: true` to start at '
                     'the moment of publishing.',
     )
     @action(detail=True, methods=['post'], url_path='publish')
     def publish(self, request, pk=None):
+        options = CampaignPublishRequestSerializer(data=request.data)
+        options.is_valid(raise_exception=True)
         campaign, outcome = publishing.publish(
             campaign=self.get_object(), user=request.user,
-            start_now=bool(request.data.get('start_now')),
+            start_now=options.validated_data['start_now'],
         )
         return Response(
             dict(outcome, campaign=_detail(campaign, request))

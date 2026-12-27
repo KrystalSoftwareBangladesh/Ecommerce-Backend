@@ -13,7 +13,7 @@ from rest_framework.decorators import action
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from cms_api.models import CmsNavigationMenu
+from cms_api.models import CmsNavigationItem, CmsNavigationMenu
 from cms_api.serializers.cms_navigation import (
     CmsNavigationItemCreateSerializer,
     CmsNavigationItemReorderSerializer,
@@ -35,7 +35,6 @@ from cms_api.services import (
 from campaign_api.services.visibility import (
     hidden_cms_page_ids, prune_navigation,
 )
-from cms_api.models import CmsPage
 from cms_api.services import cache as cms_cache
 
 
@@ -214,8 +213,9 @@ class CmsNavigationPublicView(APIView):
         hidden = hidden_cms_page_ids()
         if not hidden:
             return data
-        slugs = set(
-            CmsPage.objects.filter(pk__in=hidden).values_list(
-                "slug", flat=True)
+        item_ids = set(
+            CmsNavigationItem.objects.filter(
+                page_id__in=hidden,
+            ).values_list("pk", flat=True)
         )
-        return prune_navigation(data, slugs)
+        return prune_navigation(data, item_ids)

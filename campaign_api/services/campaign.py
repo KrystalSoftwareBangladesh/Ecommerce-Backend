@@ -53,13 +53,15 @@ def _validate_window(start_at, end_at):
 
 def _validate_selections(selections):
     for item in selections:
-        if item['override_type'] or item.get('override_value') is not None:
+        if item.get('override_type') or item.get(
+            'override_value'
+        ) is not None:
             if item['kind'] != SelectionKind.PRODUCT:
                 raise ValidationError(
                     {'selections': 'Only a product can have an override.'}
                 )
             validate_rule(
-                item['override_type'], item.get('override_value'),
+                item.get('override_type'), item.get('override_value'),
                 field='selections',
             )
 
@@ -170,14 +172,21 @@ def update_campaign(*, campaign, validated_data, user):
     if selections is not None:
         _replace_selections(campaign, selections)
 
-    if phase != CampaignPhase.DRAFT and (
-        selections is not None or dates_changed
-    ):
-        # Re-resolve the stored list under the new window; a clash with
-        # another published campaign refuses the edit (rolled back).
-        publishing.rebuild_products(campaign, refuse_on_conflict=dates_changed
-                                    and selections is None)
-    return campaign
+    left_out = {}
+    if phase != CampaignPhase.DRAFT:
+        if selections is not None:
+            # Re-resolve the stored list under the (possibly new)
+            # window. New dates that clash on a stored product refuse
+            # the whole edit; products only the new selection brings in
+            # are left out and reported.
+            left_out = publishing.rebuild_products(
+                campaign, refuse_on_conflict=dates_changed,
+            )
+        elif dates_changed:
+            # Dates only: never re-resolve, so an end moved on a live
+            # campaign cannot add or drop products without a refresh.
+            publishing.check_new_dates(campaign)
+    return campaign, publishing.left_out_rows(left_out)
 
 
 @transaction.atomic

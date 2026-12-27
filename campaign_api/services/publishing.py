@@ -111,6 +111,47 @@ def _lock_products(ids):
     )
 
 
+def _refuse_clashes(clashing):
+    if not clashing:
+        return
+    names = dict(
+        Product.objects.filter(pk__in=list(clashing))
+        .values_list('pk', 'name')
+    )
+    raise ValidationError({
+        'detail': (
+            'The new dates overlap another campaign on products '
+            'already in this one.'
+        ),
+        'conflicts': [
+            {
+                'product_id': pk,
+                'product_name': names.get(pk, ''),
+                'campaign_id': c.pk,
+                'campaign_name': c.name,
+            }
+            for pk, c in sorted(clashing.items())
+        ],
+    })
+
+
+def check_new_dates(campaign, now=None):
+    """
+    Refuse the campaign's (already assigned) dates if they overlap another
+    published campaign on a product already stored for it. The stored list
+    is not re-resolved: a date change never adds or removes products.
+    """
+    now = now or timezone.now()
+    stored = set(
+        CampaignProduct.objects.filter(campaign=campaign)
+        .values_list('product_id', flat=True)
+    )
+    _lock_products(stored)
+    _refuse_clashes(find_conflicts(
+        campaign, stored, campaign.start_at, campaign.end_at, now,
+    ))
+
+
 def rebuild_products(campaign, *, refuse_on_conflict=False, now=None):
     """
     Re-resolve the selection and store the product list. Products in an
@@ -121,35 +162,17 @@ def rebuild_products(campaign, *, refuse_on_conflict=False, now=None):
     now = now or timezone.now()
     resolved = resolve_selection(campaign)
     _lock_products(resolved)
-    existing = set(
-        CampaignProduct.objects.filter(campaign=campaign)
-        .values_list('product_id', flat=True)
-    )
     conflicts = find_conflicts(
         campaign, list(resolved), campaign.start_at, campaign.end_at, now,
     )
     if refuse_on_conflict:
-        clashing = {pk: c for pk, c in conflicts.items() if pk in existing}
-        if clashing:
-            names = dict(
-                Product.objects.filter(pk__in=list(clashing))
-                .values_list('pk', 'name')
-            )
-            raise ValidationError({
-                'detail': (
-                    'The new dates overlap another campaign on products '
-                    'already in this one.'
-                ),
-                'conflicts': [
-                    {
-                        'product_id': pk,
-                        'product_name': names.get(pk, ''),
-                        'campaign_id': c.pk,
-                        'campaign_name': c.name,
-                    }
-                    for pk, c in sorted(clashing.items())
-                ],
-            })
+        existing = set(
+            CampaignProduct.objects.filter(campaign=campaign)
+            .values_list('product_id', flat=True)
+        )
+        _refuse_clashes({
+            pk: c for pk, c in conflicts.items() if pk in existing
+        })
     keep = {pk: v for pk, v in resolved.items() if pk not in conflicts}
     CampaignProduct.objects.filter(campaign=campaign).exclude(
         product_id__in=list(keep),
@@ -186,6 +209,23 @@ def _locked(campaign):
     return Campaign.objects.select_for_update().get(pk=campaign.pk)
 
 
+def left_out_rows(conflicts):
+    names = dict(
+        Product.objects.filter(pk__in=list(conflicts))
+        .values_list('pk', 'name')
+    )
+    return [
+        {
+            'product_id': pk,
+            'product_name': names.get(pk, ''),
+            'reason': SkipReason.IN_OTHER_CAMPAIGN,
+            'campaign_id': other.pk,
+            'campaign_name': other.name,
+        }
+        for pk, other in sorted(conflicts.items())
+    ]
+
+
 def _result(campaign, conflicts):
     products = list(
         CampaignProduct.objects.filter(campaign=campaign)
@@ -197,23 +237,10 @@ def _result(campaign, conflicts):
             campaign, row.product, row.override_type, row.override_value,
         ) is None
     )
-    names = dict(
-        Product.objects.filter(pk__in=list(conflicts))
-        .values_list('pk', 'name')
-    )
     return {
         'product_count': len(products),
         'discounted_count': discounted,
-        'left_out': [
-            {
-                'product_id': pk,
-                'product_name': names.get(pk, ''),
-                'reason': SkipReason.IN_OTHER_CAMPAIGN,
-                'campaign_id': other.pk,
-                'campaign_name': other.name,
-            }
-            for pk, other in sorted(conflicts.items())
-        ],
+        'left_out': left_out_rows(conflicts),
     }
 
 

@@ -3,7 +3,9 @@ from .campaign import (  # noqa: F401
     CampaignDetailSerializer,
     CampaignWriteSerializer,
     CampaignPreviewSerializer,
+    CampaignPublishRequestSerializer,
     CampaignPublishResultSerializer,
+    CampaignUpdateResultSerializer,
     CampaignPublicListSerializer,
     CampaignPublicDetailSerializer,
 )

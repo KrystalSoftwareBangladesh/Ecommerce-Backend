@@ -45,12 +45,17 @@ def hidden_cms_page_ids(now=None):
     return linked - live
 
 
-def prune_navigation(nodes, hidden_slugs):
-    """Drop navigation nodes (with their subtree) for hidden pages."""
-    if not hidden_slugs:
+def prune_navigation(nodes, hidden_item_ids):
+    """
+    Drop navigation nodes (with their subtree) whose item points at a
+    hidden page. Matching is by item id, not slug: a cached payload keeps
+    the slug the page had when it was built.
+    """
+    if not hidden_item_ids:
         return nodes
     return [
-        dict(node, children=prune_navigation(node['children'], hidden_slugs))
+        dict(node, children=prune_navigation(
+            node['children'], hidden_item_ids))
         for node in nodes
-        if node.get('slug') not in hidden_slugs
+        if node.get('id') not in hidden_item_ids
     ]
