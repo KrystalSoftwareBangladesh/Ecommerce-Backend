@@ -2353,9 +2353,12 @@ cannot see an upcoming product's price these carry nothing, as for discounts.
 Holders of `campaign_api.view_campaign` also get `scheduled_campaign` (the
 published campaign the product is in that has not started, for "In campaign
 X" in the admin); everyone else gets `null`.
-`GET /api/v1/products/?campaign=<slug>` lists a live campaign's products
-(upcoming and out-of-stock ones left out); an unknown, scheduled or finished
-campaign lists nothing, never the whole catalogue.
+`GET /api/v1/products/?campaign=<slug>` lists the products a live campaign
+discounts now: the same price rule as the price itself, so a product the
+campaign cannot lower (a flat amount reaching zero, no price), and upcoming
+or out-of-stock ones, are left out and the list count equals the number of
+discounted products. An unknown, scheduled or finished campaign lists
+nothing, never the whole catalogue.
 
 ### Banners and landing page
 

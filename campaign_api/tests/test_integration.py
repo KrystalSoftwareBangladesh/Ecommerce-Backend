@@ -295,3 +295,21 @@ class OrderTests(checkout_tests.OrderCreationTestBase):
         make_live([self.product], value='20')
         self.assertEqual(
             get_cart_subtotal(self.cart), decimal.Decimal('800.00'))
+
+
+class CampaignProductListTests(APITestCase):
+    def test_the_list_shows_only_products_the_campaign_discounts(self):
+        # A flat amount that would not lower the price, and a product
+        # without a price, are stored for the campaign but never discounted.
+        discounted = make_product('Pricey', price='1000.00')
+        too_cheap = make_product('Cheap', price='400.00')
+        unpriced = make_product('Free', price='0.00')
+        campaign = make_live(
+            [discounted, too_cheap, unpriced], rule='FLAT', value='500',
+        )
+        response = self.client.get(
+            '/api/v1/products/', {'campaign': campaign.slug})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            [item['name'] for item in response.data['results']], ['Pricey'])
+        self.assertEqual(response.data['count'], 1)
