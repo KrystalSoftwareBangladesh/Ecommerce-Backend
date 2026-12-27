@@ -39,7 +39,7 @@ import decimal
 
 from django.apps import apps
 from django.db.models import (
-    Case, DecimalField, ExpressionWrapper, F, OuterRef, Prefetch, Q,
+    Case, DecimalField, Exists, ExpressionWrapper, F, OuterRef, Prefetch, Q,
     Subquery, Value, When,
 )
 from django.db.models.functions import Coalesce, Round
@@ -371,3 +371,26 @@ def filter_on_sale(queryset, on_sale, now=None):
     )
     below = Q(_effective_price__lt=F('current_selling_price'))
     return annotated.filter(below if on_sale else ~below)
+
+
+def filter_campaign_products(queryset, slug, now=None):
+    """
+    The products a live campaign discounts now. A campaign stores every
+    product its selection matched, but the price rule skips the ones it
+    cannot lower (a flat amount reaching zero, a product without a price),
+    and upcoming or out-of-stock products are never discounted, so the
+    list uses the same campaign price expression as the price itself.
+    """
+    CampaignProduct = apps.get_model('campaign_api', 'CampaignProduct')
+    now = now or timezone.now()
+    rows = CampaignProduct.objects.filter(
+        product_id=OuterRef('pk'),
+        campaign__slug__iexact=slug,
+        campaign__state='PUBLISHED',
+        campaign__is_active=True,
+        campaign__start_at__lte=now,
+        campaign__end_at__gt=now,
+    )
+    return queryset.annotate(
+        _campaign_price=_campaign_price_expression('', now),
+    ).filter(Exists(rows), _campaign_price__isnull=False)

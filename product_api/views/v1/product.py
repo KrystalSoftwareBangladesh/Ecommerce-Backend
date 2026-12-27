@@ -1,7 +1,6 @@
 # product_api/views/v1/product.py
 from django.db.models import (
-    Sum, Value, IntegerField, Q, Avg, Count, F, Case, When, Exists,
-    OuterRef,
+    Sum, Value, IntegerField, Q, Avg, Count, F, Case, When,
 )
 from django.db.models.functions import Coalesce
 from django.shortcuts import get_object_or_404
@@ -47,7 +46,7 @@ from product_api.services import (
 )
 from product_api.filters import ProductAttributeFilterBackend
 from product_api.services.pricing import (
-    effective_price_expression, filter_on_sale,
+    effective_price_expression, filter_campaign_products, filter_on_sale,
 )
 from product_api.services.product_discount import (
     BulkDiscountBlocked,
@@ -162,16 +161,7 @@ class ProductFilter(django_filters.FilterSet):
         """
         if not value:
             return queryset
-        from campaign_api.models import CampaignProduct
-        from campaign_api.services.status import live_q
-        rows = CampaignProduct.objects.filter(
-            live_q(prefix='campaign__'),
-            product_id=OuterRef('pk'),
-            campaign__slug__iexact=value,
-        )
-        return queryset.filter(
-            Exists(rows), is_upcoming=False, is_out_of_stock=False,
-        )
+        return filter_campaign_products(queryset, value)
 
     def filter_on_sale(self, queryset, name, value):
         """``on_sale=true`` lists products with a discount applying now."""
