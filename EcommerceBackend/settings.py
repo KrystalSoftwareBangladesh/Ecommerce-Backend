@@ -143,6 +143,7 @@ LOCAL_APPS = [
     'product_question_api',
     'sms_api',
     'price_watch_api',
+    'campaign_api',
     'analytics_api',
 ]
 INSTALLED_APPS = BUILD_IN_APPS + THIRD_PARTY_APPS + LOCAL_APPS

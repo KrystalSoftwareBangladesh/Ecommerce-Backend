@@ -1,6 +1,7 @@
 # product_api/views/v1/product.py
 from django.db.models import (
-    Sum, Value, IntegerField, Q, Avg, Count, F, Case, When,
+    Sum, Value, IntegerField, Q, Avg, Count, F, Case, When, Exists,
+    OuterRef,
 )
 from django.db.models.functions import Coalesce
 from django.shortcuts import get_object_or_404
@@ -140,14 +141,37 @@ class ProductFilter(django_filters.FilterSet):
     on_sale = django_filters.BooleanFilter(
         method='filter_on_sale',
     )
+    campaign = django_filters.CharFilter(
+        method='filter_campaign',
+    )
 
     class Meta:
         model = Product
         fields = [
             'categories', 'brands', 'is_zero', 'is_out_of_stock',
             'is_upcoming', 'has_image', 'has_category',
-            'has_warranty', 'on_sale',
+            'has_warranty', 'on_sale', 'campaign',
         ]
+
+    def filter_campaign(self, queryset, name, value):
+        """
+        ``campaign=<slug>`` lists the products of a campaign that is live
+        now (upcoming and out-of-stock ones are never discounted, so they
+        are left out). An unknown, scheduled or finished campaign lists
+        nothing, never the whole catalogue.
+        """
+        if not value:
+            return queryset
+        from campaign_api.models import CampaignProduct
+        from campaign_api.services.status import live_q
+        rows = CampaignProduct.objects.filter(
+            live_q(prefix='campaign__'),
+            product_id=OuterRef('pk'),
+            campaign__slug__iexact=value,
+        )
+        return queryset.filter(
+            Exists(rows), is_upcoming=False, is_out_of_stock=False,
+        )
 
     def filter_on_sale(self, queryset, name, value):
         """``on_sale=true`` lists products with a discount applying now."""

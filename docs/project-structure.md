@@ -263,9 +263,10 @@ Ecommerce-Backend/
 ├── product_api/
 │   ├── models/{product.py,product_image.py,brand.py,attribute.py}
 │   ├── serializers/{product.py,product_image.py,brand.py,attribute.py,
-│   │                  product_discount.py}
+│   │                  product_discount.py,campaign_summary.py}
 │   ├── services/{product.py,brand.py,attribute.py,attribute_import.py,
-│   │              pricing.py,product_discount.py}
+│   │              pricing.py,        # resolve_price: campaign, own discount, regular
+│   │              product_discount.py}
 │   ├── views/v1/{product.py,product_image.py,brand.py,attribute.py}
 │   ├── filters.py                   # ProductAttributeFilterBackend (attr_*)
 │   ├── management/commands/{import_products.py,import_product_categories.py,
@@ -456,18 +457,19 @@ Ecommerce-Backend/
 │   ├── admin.py
 │   └── tests.py
 │
-├── campaign_api/                     # sales campaigns (issue#957; planned, not yet built)
+├── campaign_api/                     # sales campaigns (issues#957, #959)
 │   ├── constants.py                  # SalesCampaignState/Phase, selection kind, skip reasons
 │   ├── models/{campaign.py,campaign_selection.py,
 │   │          campaign_product.py}   # Campaign; CampaignSelection; CampaignProduct
-│   ├── serializers/{campaign.py,campaign_selection.py,
-│   │               campaign_preview.py,campaign_public.py}
-│   ├── services/{campaign.py,        # create/update/clone/delete-draft, phase()
-│   │            selection.py,        # resolve selections into products + skip reasons
+│   ├── serializers/campaign.py       # write, list, detail, preview, public
+│   ├── services/{campaign.py,        # create/update/clone/delete-draft
+│   │            selection.py,        # resolve selections into products
 │   │            publishing.py,       # preview, publish, refresh, cancel; overlap
 │   │                                 # check under a row lock
-│   │            pricing.py}          # campaign price rule used by product_api pricing
-│   ├── views/v1/{campaign.py,campaign_public.py}
+│   │            rules.py,            # discount rule validation
+│   │            status.py,           # live_q / live_campaigns (clock)
+│   │            visibility.py}       # banner / CMS page visibility
+│   ├── views/v1/campaign.py          # CampaignViewSet + public live/detail views
 │   ├── urls/{__init__.py,v1.py}      # /api/v1/campaigns/ (+ /campaigns/public/...)
 │   ├── filters.py                    # campaign list filters
 │   ├── admin.py

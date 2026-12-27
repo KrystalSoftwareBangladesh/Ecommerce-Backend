@@ -2200,9 +2200,8 @@ the exact signals and the generation-keyed cache keys:
 
 ## Sales campaigns
 
-> **Status: specified (issue #957), not yet implemented.** Remove this note
-> when `campaign_api` ships. Roadmap for what comes after:
-> [promotions-plan.md](promotions-plan.md).
+> Specified in issue #957, implemented in issue #959. Roadmap for what comes
+> after: [promotions-plan.md](promotions-plan.md).
 
 A **sales campaign** is a named, scheduled promotion that applies one
 discount rule to many products at once, with optional banners and a landing
@@ -2231,10 +2230,13 @@ is needed and a campaign starts and ends exactly on time:
 - Creating a campaign always creates a draft; publishing and cancelling are
   separate actions behind their own permissions.
 - A **draft** is fully editable. A **scheduled** campaign can be edited
-  (dates are re-checked, see exclusivity). A **live** campaign can change
-  its name, note, banners, CMS page and end time, and can have its product
-  list refreshed; its rule and selection are locked so prices do not change
-  under customers mid-campaign. **Ended** and **cancelled** campaigns are
+  (dates are re-checked, see exclusivity; changing the selection rebuilds the
+  stored product list in the same transaction). A **live** campaign can
+  change its name, description, note, banners, CMS page and end time, and can
+  have its product list refreshed; its rule, start and selection are locked
+  so prices do not change under customers mid-campaign. Moving a live
+  campaign's end later runs the same overlap check as rescheduling.
+  Campaigns are edited with `PATCH` only (no `PUT`). **Ended** and **cancelled** campaigns are
   read-only; they can be cloned.
 - **Clone** creates a new draft with the same rule, selection and links and
   no dates. To reuse a campaign, clone it or give a draft new dates.
@@ -2250,8 +2252,12 @@ One rule per campaign: `discount_type` (`FLAT` or `PERCENTAGE`) and
 `discount_value`, the same limits as a product discount (a percentage is
 above 0 and below 100; a flat amount is above 0). Each product in the
 campaign may carry its own **override** (type and value) that replaces the
-campaign rule for that product only. Rounding is the product discount's:
-2 decimals, half up.
+campaign rule for that product only. An override belongs to a hand-picked
+product (it is stored on that selection, so it exists on a draft, survives
+a refresh and is copied by a clone); it is copied onto the stored product
+row at publish and refresh. The campaign-level rule is never copied: it is
+read from the campaign, so editing a scheduled campaign applies at once.
+Rounding is the product discount's: 2 decimals, half up.
 
 ### Choosing products
 
@@ -2298,9 +2304,12 @@ and January sales). Exclusivity rules:
   out and reported in the preview and the response; the publish still
   succeeds. After fixing the dates or the other campaign, **Refresh
   products** brings them in.
-- Changing the dates of a scheduled campaign is refused (400, with the
-  clashing products) if the new range would overlap another campaign on any
+- Changing the dates of a scheduled campaign, or moving a live campaign's
+  end later, is refused (400, with the clashing products under
+  `errors.conflicts`) if the new range would overlap another campaign on any
   of its stored products.
+- Publishing needs at least one product that can be discounted (400
+  otherwise, nothing stored), a future end, and both dates (or `start_now`).
 - The rule is enforced in the service inside a transaction with the product
   rows locked, so two simultaneous publishes cannot both claim a product.
   There is no database range constraint: the test database is SQLite and
@@ -2331,19 +2340,34 @@ The campaign price is used everywhere the effective price is used: product
 list and detail, cart, checkout validation and order creation, the free
 shipping threshold subtotal, price range, price sorting and the `on_sale`
 filter, System Builder lists, the customer activity report and price watch.
+One function, `product_api.services.pricing.resolve_price`, decides the price,
+its source (`CAMPAIGN`, `PRODUCT_DISCOUNT`, `REGULAR`), the campaign and the
+end moment; the other helpers read it and a SQL expression mirrors it
+(a correlated subquery on the stored product rows, so a list never repeats a
+product), with a test keeping the two in agreement.
 Product list and detail responses carry `effective_price`,
 `discount_percent`, `discount_ends_at` (the campaign's end while one
 applies), `is_on_sale`, and a new `campaign` object (`id`, `name`, `slug`,
-`ends_at`; `null` when no campaign applies). For a consumer who cannot see an
-upcoming product's price these carry nothing, as for discounts.
-`GET /api/v1/products/?campaign=<slug>` lists a live campaign's products.
+`start_at`, `ends_at`; `null` when no campaign applies). For a consumer who
+cannot see an upcoming product's price these carry nothing, as for discounts.
+Holders of `campaign_api.view_campaign` also get `scheduled_campaign` (the
+published campaign the product is in that has not started, for "In campaign
+X" in the admin); everyone else gets `null`.
+`GET /api/v1/products/?campaign=<slug>` lists a live campaign's products
+(upcoming and out-of-stock ones left out); an unknown, scheduled or finished
+campaign lists nothing, never the whole catalogue.
 
 ### Banners and landing page
 
 - A campaign may link any number of **banners** (`banner_api.Banner`) and one
-  **CMS page** (`cms_api.CmsPage`). A banner linked to a campaign is shown
-  only while that campaign is `LIVE` (in addition to the banner's own
-  `start_at` / `end_at`); an unlinked banner behaves as before.
+  **CMS page** (`cms_api.CmsPage`). A banner is visible when no active
+  campaign links it, or at least one linked campaign is `LIVE` (in addition
+  to the banner's own `start_at` / `end_at`), so a banner shared with a
+  draft clone still shows while the original is live. A linked CMS page is
+  served by the public page list, detail (`path` and `slug`), sitemap and
+  navigation only under the same rule, and these checks run on every request
+  after any cached payload is read, because the clock never invalidates a
+  cache.
 - The landing page is `GET /api/v1/campaigns/public/{slug}/`, served only
   while the campaign is `LIVE` (404 before and after). It returns the
   campaign (name, description, rule summary, start, end, linked CMS page path,
@@ -2356,9 +2380,12 @@ upcoming product's price these carry nothing, as for discounts.
   goes live and disappear when it ends, with no hand editing.
 - Linked banners and the CMS page are never modified, unpublished or deleted
   by a campaign starting or ending: visibility is computed from the campaign
-  window. A CMS page linked to a non-deleted campaign cannot be deleted; like
-  a navigation reference, the page-delete guard lists it in the structured
-  `dependencies` response, and it cannot be acknowledged.
+  window. A CMS page linked to a campaign (or whose subtree is) cannot be
+  deleted, through the API or Wagtail Admin; like a navigation reference, the
+  page-delete guard lists it in the structured `dependencies` response, and it
+  cannot be acknowledged. Deleting a draft campaign clears its page link.
+  Campaign slugs are lowercase, unique case-insensitively (deleted ones
+  included) and never `live` or `public`.
 
 ### Orders and invoices
 
@@ -2384,11 +2411,11 @@ The public endpoints (`/campaigns/public/...`) and the `campaign` fields on
 products need no permission. Raw selection, override and rule details are
 returned by the staff endpoints only.
 
-### Endpoints (planned)
+### Endpoints
 
 | Endpoint | Purpose | Needs |
 |---|---|---|
-| `GET/POST /api/v1/campaigns/`, `GET/PATCH /api/v1/campaigns/{id}/`, `DELETE` (draft only) | manage campaigns | `view` / `add` / `change` / `delete_campaign` |
+| `GET/POST /api/v1/campaigns/` (`?phase=`, `?state=`, `?search=`), `GET/PATCH /api/v1/campaigns/{id}/`, `DELETE` (draft only) | manage campaigns | `view` / `add` / `change` / `delete_campaign` |
 | `POST /api/v1/campaigns/{id}/preview/` | dry-run of the selection and skip reasons | `view_campaign` |
 | `POST /api/v1/campaigns/{id}/publish/` | publish (`start_now` optional) | `publish_campaign` |
 | `POST /api/v1/campaigns/{id}/refresh-products/` | re-resolve the stored product list | `publish_campaign` |
@@ -2996,7 +3023,7 @@ Customer profile (`customer_api.CustomerProfile`):
 - `convert_customer_to_staff` - required by `POST /api/v1/customers/{id}/convert-to-staff/`
 - `change_customer_phone` - required (with `view_customerprofile`) by `PATCH /api/v1/customers/{id}/phone/`
 
-Campaign (`campaign_api.Campaign`, planned, issue #957):
+Campaign (`campaign_api.Campaign`, issue #959):
 
 - `publish_campaign` - required by `POST /api/v1/campaigns/{id}/publish/` and `.../refresh-products/`
 - `cancel_campaign` - required by `POST /api/v1/campaigns/{id}/cancel/`

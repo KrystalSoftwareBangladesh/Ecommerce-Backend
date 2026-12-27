@@ -7,7 +7,9 @@ from django.utils import timezone
 
 from cart_api.services.cart import get_active_cart
 from product_api.models import ProductImage
-from product_api.services.pricing import effective_price
+from product_api.services.pricing import (
+    effective_price, live_campaign_rows_prefetch,
+)
 from wishlist_api.models import Wishlist
 
 
@@ -34,7 +36,10 @@ def get_customer_cart(customer):
         items = list(
             cart.cart_items.filter(is_active=True)
             .select_related("product")
-            .prefetch_related(_default_image_prefetch("product__images"))
+            .prefetch_related(
+                _default_image_prefetch("product__images"),
+                live_campaign_rows_prefetch(prefix="product__"),
+            )
             .order_by("created_at", "id")
         )
     now = timezone.now()
@@ -58,6 +63,9 @@ def list_customer_wishlist(customer):
     return (
         Wishlist.objects.filter(created_by=customer.user, is_active=True)
         .select_related("product")
-        .prefetch_related(_default_image_prefetch("product__images"))
+        .prefetch_related(
+            _default_image_prefetch("product__images"),
+            live_campaign_rows_prefetch(prefix="product__"),
+        )
         .order_by("-created_at", "-id")
     )
