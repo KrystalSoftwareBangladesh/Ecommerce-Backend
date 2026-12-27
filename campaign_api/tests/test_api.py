@@ -467,6 +467,75 @@ class UpdateRulesTests(APITestCase):
             self.assertEqual(
                 self.patch(campaign, name='x').status_code, 400)
 
+    def _finished_with_links(self, state=CampaignState.CANCELLED):
+        from campaign_api.tests.test_integration import make_banner
+        keep, drop = make_banner('Keep'), make_banner('Drop')
+        campaign = make_campaign(name=f'Done {state}', state=state)
+        campaign.banners.set([keep, drop])
+        return campaign, keep, drop
+
+    def test_a_finished_campaign_can_lose_banners(self):
+        for state, dates in (
+            (CampaignState.CANCELLED, {}),
+            (CampaignState.PUBLISHED, {
+                'start': self.now - 3 * HOUR, 'end': self.now - HOUR}),
+        ):
+            campaign, keep, drop = self._finished_with_links(state)
+            if dates:
+                campaign.start_at, campaign.end_at = (
+                    dates['start'], dates['end'])
+                campaign.save()
+            response = self.patch(campaign, banners=[keep.pk])
+            self.assertEqual(response.status_code, 200, response.data)
+            self.assertEqual(
+                list(campaign.banners.values_list('pk', flat=True)),
+                [keep.pk])
+            self.assertEqual(
+                self.patch(campaign, banners=[]).status_code, 200)
+            self.assertEqual(campaign.banners.count(), 0)
+
+    def test_a_finished_campaign_cannot_gain_a_banner_or_change_more(self):
+        from campaign_api.tests.test_integration import make_banner
+        campaign, keep, drop = self._finished_with_links()
+        other = make_banner('Other')
+        self.assertEqual(
+            self.patch(campaign, banners=[keep.pk, other.pk]).status_code,
+            400)
+        self.assertEqual(
+            self.patch(campaign, banners=[keep.pk], name='x').status_code,
+            400)
+        self.assertEqual(self.patch(campaign).status_code, 400)
+        self.assertEqual(campaign.banners.count(), 2)
+        campaign.refresh_from_db()
+        self.assertEqual(campaign.name, 'Done CANCELLED')
+
+    def test_a_finished_campaign_can_drop_its_page_but_not_get_one(self):
+        from cms_api.tests import factories
+        owner = factories.user('page-owner')
+        page = factories.page(owner, slug='old-sale')
+        other = factories.page(owner, slug='new-sale')
+        campaign = make_campaign(
+            name='Done', state=CampaignState.CANCELLED, cms_page=page)
+        self.assertEqual(
+            self.patch(campaign, cms_page=other.pk).status_code, 400)
+        response = self.patch(campaign, cms_page=None)
+        self.assertEqual(response.status_code, 200, response.data)
+        campaign.refresh_from_db()
+        self.assertIsNone(campaign.cms_page)
+        self.assertEqual(
+            self.patch(campaign, cms_page=page.pk).status_code, 400)
+
+    def test_an_unlinked_page_can_then_be_deleted(self):
+        from cms_api.services.pages import campaign_dependencies
+        from cms_api.tests import factories
+        owner = factories.user('page-owner')
+        page = factories.page(owner, slug='old-sale')
+        campaign = make_campaign(
+            name='Done', state=CampaignState.CANCELLED, cms_page=page)
+        self.assertEqual(len(campaign_dependencies(page)), 1)
+        self.patch(campaign, cms_page=None)
+        self.assertEqual(campaign_dependencies(page), [])
+
 
 class PublicTests(APITestCase):
     def test_live_list_and_landing_page(self):
