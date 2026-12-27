@@ -211,10 +211,10 @@ rule types are separate models.
 | `SmsStatus` | `sms_api/constants.py` | `PENDING`, `PROCESSING`, `SENT` (accepted by the gateway), `FAILED` |
 | `SmsType` | `sms_api/constants.py` | `TEST`, `PHONE_VERIFICATION`, `WELCOME` |
 | `SenderType` | `sms_api/constants.py` | `MASKED`, `NON_MASKED` (on `SmsCampaign` and `SmsLog`) |
-| `SalesCampaignState` | `campaign_api/constants.py` | stored: `DRAFT`, `PUBLISHED`, `CANCELLED` (not the SMS `CampaignStatus`) |
-| `SalesCampaignPhase` | `campaign_api/constants.py` | computed, never stored: `DRAFT`, `SCHEDULED`, `LIVE`, `ENDED`, `CANCELLED` |
-| `CampaignSelectionKind` | `campaign_api/constants.py` | `PRODUCT`, `CATEGORY`, `BRAND`, `EXCLUDE_PRODUCT` |
-| `CampaignSkipReason` | `campaign_api/constants.py` | `UPCOMING`, `OUT_OF_STOCK`, `AMOUNT_NOT_BELOW_PRICE`, `IN_OTHER_CAMPAIGN` (reported by the preview) |
+| `CampaignState` | `campaign_api/constants.py` | stored: `DRAFT`, `PUBLISHED`, `CANCELLED` (sales campaigns; not the SMS `CampaignStatus`) |
+| `CampaignPhase` | `campaign_api/constants.py` | computed, never stored: `DRAFT`, `SCHEDULED`, `LIVE`, `ENDED`, `CANCELLED` |
+| `SelectionKind` | `campaign_api/constants.py` | `PRODUCT`, `CATEGORY`, `BRAND`, `EXCLUDE_PRODUCT` |
+| `SkipReason` | `campaign_api/constants.py` | `UPCOMING`, `OUT_OF_STOCK`, `AMOUNT_NOT_BELOW_PRICE`, `IN_OTHER_CAMPAIGN` (reported by the preview) |
 
 Enums surfaced in the OpenAPI schema are named via `ENUM_NAME_OVERRIDES` in
 `EcommerceBackend/settings.py`. Add an entry there when introducing a new

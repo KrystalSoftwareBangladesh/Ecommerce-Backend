@@ -1,10 +1,10 @@
 # Promotions roadmap
 
 Plan for the promotion features of the shared storefront backend. Written in
-issue #957; nothing here is implemented yet. Rules for the first phase are in
-[business-rules.md](business-rules.md#sales-campaigns). Phases 2 to 4 below are
-**plans only**: each needs its own issue, its own questions answered, and its
-own business-rules entry before any code.
+issue #957. Phase 1 (sales campaigns) is implemented (issue #959); its rules
+are in [business-rules.md](business-rules.md#sales-campaigns). Phases 2 to 4
+below are **plans only**: each needs its own issue, its own questions
+answered, and its own business-rules entry before any code.
 
 ## Principles
 
@@ -21,7 +21,7 @@ own business-rules entry before any code.
 - **Permissions per action.** View/add/change/delete plus dedicated
   permissions for publishing and cancelling, as for blog posts and campaigns.
 
-## Phase 1 - Sales campaigns (specified)
+## Phase 1 - Sales campaigns (implemented)
 
 One discount rule over many products, with banners, a landing page, a countdown
 and storefront links. See the business rules. Reserves one thing for later
