@@ -2238,7 +2238,11 @@ is needed and a campaign starts and ends exactly on time:
   so prices do not change under customers mid-campaign. Moving a live
   campaign's end later runs the same overlap check as rescheduling.
   Campaigns are edited with `PATCH` only (no `PUT`). **Ended** and **cancelled** campaigns are
-  read-only; they can be cloned.
+  read-only; they can be cloned. The one exception is unlinking: a `PATCH`
+  that only removes banners (a subset of the linked ones) and/or sets
+  `cms_page` to `null` is accepted, so a page the campaign points at can be
+  deleted. Linking something new or changing any other field is refused
+  (issue #965).
 - **Clone** creates a new draft with the same rule, selection and links and
   no dates. To reuse a campaign, clone it or give a draft new dates.
 - **Delete** is a soft delete and is allowed only for a draft. A campaign
