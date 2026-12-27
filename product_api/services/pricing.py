@@ -156,6 +156,21 @@ def _campaign_applied_price(product, now):
     return price, row
 
 
+def scheduled_campaign(product, now=None):
+    """The published campaign this product is in that has not started
+    yet (staff see it as "In campaign X"), or ``None``."""
+    now = now or timezone.now()
+    for row in _campaign_rows(product):
+        campaign = row.campaign
+        if (
+            campaign.state == 'PUBLISHED'
+            and campaign.start_at is not None
+            and campaign.start_at > now
+        ):
+            return campaign
+    return None
+
+
 def resolve_price(product, now=None):
     """
     The one decision about what ``product`` costs at ``now``: a

@@ -13,6 +13,9 @@ from product_api.models import (
 from category_api.serializers import CategorySummarySerializer
 from product_api.serializers.product_image import ProductDefaultImageSerializer
 from product_api.serializers.brand import BrandSummarySerializer
+from product_api.serializers.campaign_summary import (
+    CampaignSummarySerializer,
+)
 from origin_api.serializers import OriginSummarySerializer
 from product_api.serializers.attribute import ProductAttributeSerializer
 from product_api.utils.price_visibility import can_see_upcoming_prices
@@ -95,15 +98,39 @@ class UpcomingPriceVisibilityMixin:
 
     @extend_schema_field(serializers.DateTimeField(allow_null=True))
     def get_discount_ends_at(self, product):
-        if (
-            product.discount_ends_at
-            and self.upcoming_price_visible(product)
-            and pricing.discount_applies(product)
-        ):
+        if not self.upcoming_price_visible(product):
+            return None
+        result = pricing.resolve_price(product)
+        if result.source != pricing.SOURCE_REGULAR and result.ends_at:
             return serializers.DateTimeField().to_representation(
-                product.discount_ends_at
+                result.ends_at
             )
         return None
+
+    @extend_schema_field(CampaignSummarySerializer(allow_null=True))
+    def get_campaign(self, product):
+        """The live campaign whose price applies to the product now."""
+        if not self.upcoming_price_visible(product):
+            return None
+        result = pricing.resolve_price(product)
+        if result.campaign is None:
+            return None
+        return CampaignSummarySerializer(result.campaign).data
+
+    @extend_schema_field(CampaignSummarySerializer(allow_null=True))
+    def get_scheduled_campaign(self, product):
+        """A scheduled campaign the product is in; staff only."""
+        request = self.context.get('request')
+        user = getattr(request, 'user', None)
+        if not (
+            user and user.is_authenticated
+            and user.has_perm('campaign_api.view_campaign')
+        ):
+            return None
+        campaign = pricing.scheduled_campaign(product)
+        if campaign is None:
+            return None
+        return CampaignSummarySerializer(campaign).data
 
     @extend_schema_field(serializers.BooleanField())
     def get_is_on_sale(self, product):
@@ -122,6 +149,8 @@ class ProductListSerializer(
     discount_percent = serializers.SerializerMethodField()
     discount_ends_at = serializers.SerializerMethodField()
     is_on_sale = serializers.SerializerMethodField()
+    campaign = serializers.SerializerMethodField()
+    scheduled_campaign = serializers.SerializerMethodField()
     origin = OriginSummarySerializer(read_only=True)
     average_rating = serializers.FloatField(read_only=True)
     total_reviews = serializers.IntegerField(read_only=True)
@@ -133,6 +162,7 @@ class ProductListSerializer(
         fields = [
             'id', 'name', 'slug', 'current_selling_price', 'effective_price',
             'discount_percent', 'discount_ends_at', 'is_on_sale',
+            'campaign', 'scheduled_campaign',
             'default_image', 'origin', "average_rating", "total_reviews",
             "wishlist", "in_cart",
             'short_description', 'is_out_of_stock', 'is_upcoming',
@@ -159,6 +189,8 @@ class ProductDetailSerializer(
     effective_price = serializers.SerializerMethodField()
     discount_percent = serializers.SerializerMethodField()
     is_on_sale = serializers.SerializerMethodField()
+    campaign = serializers.SerializerMethodField()
+    scheduled_campaign = serializers.SerializerMethodField()
     wishlist = serializers.BooleanField(read_only=True)
     in_cart = serializers.BooleanField(read_only=True)
     attributes = serializers.SerializerMethodField()
