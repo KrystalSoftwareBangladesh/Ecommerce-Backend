@@ -24,14 +24,26 @@ A discount applies when:
 * the discounted price, rounded to 2 decimals (half up), is above 0 and
   below the regular price. Otherwise the regular price is used, never an
   error, because a flat amount can end up above a price staff lowered.
+
+Sales campaigns (issue #959) add one step in front: a product in a live
+campaign is sold at the campaign price when that applies (the product is
+neither upcoming nor out of stock and the price is above 0 and below the
+regular price), even when its own discount would be cheaper. Otherwise
+the product's own discount applies, then the regular price. A product is
+in at most one published campaign at a time, so there is no tie-break
+between campaigns. ``resolve_price`` is the one place that decides; the
+other Python helpers read it, and the SQL expression mirrors it.
 """
+import collections
 import decimal
 
+from django.apps import apps
 from django.db.models import (
-    Case, DecimalField, ExpressionWrapper, F, Q, Value, When,
+    Case, DecimalField, ExpressionWrapper, F, OuterRef, Prefetch, Q,
+    Subquery, Value, When,
 )
-from django.db.models.functions import Round
-from django.db.models.lookups import GreaterThan, LessThan
+from django.db.models.functions import Coalesce, Round
+from django.db.models.lookups import Exact, GreaterThan, LessThan
 from django.utils import timezone
 
 from product_api.models.product import DiscountType
@@ -64,9 +76,113 @@ def discounted_price(price, discount_type, discount_value):
     return result
 
 
+PriceResult = collections.namedtuple(
+    'PriceResult', ['price', 'source', 'campaign', 'ends_at'],
+)
+
+SOURCE_CAMPAIGN = 'CAMPAIGN'
+SOURCE_PRODUCT_DISCOUNT = 'PRODUCT_DISCOUNT'
+SOURCE_REGULAR = 'REGULAR'
+
+LIVE_CAMPAIGN_ROWS_ATTR = 'live_campaign_rows'
+
+
+def live_campaign_rows_prefetch(now=None, prefix=''):
+    """
+    A ``Prefetch`` that loads each product's rows in published campaigns
+    that have not ended, so ``resolve_price`` needs no query. Whether a
+    campaign has started is decided in Python against the ``now`` given
+    to ``resolve_price``, never here. ``prefix`` reaches the product from
+    another model, for example ``'product__'``.
+    """
+    model = apps.get_model('campaign_api', 'CampaignProduct')
+    now = now or timezone.now()
+    return Prefetch(
+        prefix + 'campaign_products',
+        queryset=model.objects.filter(
+            campaign__state='PUBLISHED',
+            campaign__is_active=True,
+            campaign__end_at__gt=now,
+        ).select_related('campaign'),
+        to_attr=LIVE_CAMPAIGN_ROWS_ATTR,
+    )
+
+
+def _campaign_rows(product):
+    rows = getattr(product, LIVE_CAMPAIGN_ROWS_ATTR, None)
+    if rows is None:
+        # Not prefetched: one query, so a missed prefetch costs time but
+        # never gives a wrong price.
+        model = apps.get_model('campaign_api', 'CampaignProduct')
+        rows = list(model.objects.filter(
+            product_id=product.pk,
+            campaign__state='PUBLISHED',
+            campaign__is_active=True,
+        ).select_related('campaign'))
+        setattr(product, LIVE_CAMPAIGN_ROWS_ATTR, rows)
+    return rows
+
+
+def _live_campaign_row(product, now):
+    for row in _campaign_rows(product):
+        campaign = row.campaign
+        if (
+            campaign.state == 'PUBLISHED'
+            and campaign.start_at is not None
+            and campaign.end_at is not None
+            and campaign.start_at <= now < campaign.end_at
+        ):
+            return row
+    return None
+
+
+def _campaign_applied_price(product, now):
+    """``(price, row)`` of the live campaign price, or ``(None, None)``."""
+    if product.is_upcoming or product.is_out_of_stock:
+        return None, None
+    row = _live_campaign_row(product, now)
+    if row is None:
+        return None, None
+    campaign = row.campaign
+    if row.override_type and row.override_value is not None:
+        discount_type, value = row.override_type, row.override_value
+    else:
+        discount_type, value = campaign.discount_type, campaign.discount_value
+    price = discounted_price(
+        product.current_selling_price, discount_type, value,
+    )
+    if price is None:
+        return None, None
+    return price, row
+
+
+def resolve_price(product, now=None):
+    """
+    The one decision about what ``product`` costs at ``now``: a
+    ``PriceResult`` of the price, its source (``CAMPAIGN``,
+    ``PRODUCT_DISCOUNT`` or ``REGULAR``), the live campaign (or ``None``)
+    and the moment that price stops applying (the campaign's end, or the
+    product discount's end; ``None`` when it never ends or is regular).
+    """
+    now = now or timezone.now()
+    price, row = _campaign_applied_price(product, now)
+    if price is not None:
+        return PriceResult(
+            price, SOURCE_CAMPAIGN, row.campaign, row.campaign.end_at,
+        )
+    own = _applied_price(product, now)
+    if own is not None:
+        return PriceResult(
+            own, SOURCE_PRODUCT_DISCOUNT, None, product.discount_ends_at,
+        )
+    return PriceResult(
+        product.current_selling_price, SOURCE_REGULAR, None, None,
+    )
+
+
 def discount_applies(product, now=None):
     """Whether ``product`` is sold below its regular price right now."""
-    return _applied_price(product, now or timezone.now()) is not None
+    return resolve_price(product, now).source != SOURCE_REGULAR
 
 
 def _applied_price(product, now):
@@ -87,8 +203,7 @@ def _applied_price(product, now):
 
 def effective_price(product, now=None):
     """The price to show and charge for ``product`` at ``now``."""
-    applied = _applied_price(product, now or timezone.now())
-    return product.current_selling_price if applied is None else applied
+    return resolve_price(product, now).price
 
 
 def discount_percent(product, now=None):
@@ -96,11 +211,11 @@ def discount_percent(product, now=None):
     The saving as a whole percent, rounded down (a 10.5% saving shows as
     10), or ``None`` when no discount applies.
     """
-    applied = _applied_price(product, now or timezone.now())
-    if applied is None:
+    result = resolve_price(product, now)
+    if result.source == SOURCE_REGULAR:
         return None
     price = product.current_selling_price
-    return int((price - applied) * 100 / price)
+    return int((price - result.price) * 100 / price)
 
 
 def effective_price_expression(prefix='', now=None):
@@ -152,9 +267,76 @@ def effective_price_expression(prefix='', now=None):
         & Q(GreaterThan(discounted, Value(decimal.Decimal('0'))))
         & Q(LessThan(discounted, price))
     )
-    return Case(
+    own_discount = Case(
         When(applies, then=discounted),
         default=price,
+        output_field=_MONEY,
+    )
+    return Coalesce(
+        _campaign_price_expression(prefix, now),
+        own_discount,
+        output_field=_MONEY,
+    )
+
+
+def _campaign_price_expression(prefix, now):
+    """
+    The live campaign price of the product as a correlated subquery
+    (``NULL`` when none applies), so a product is never duplicated the
+    way a join would. A product in a published campaign that has not
+    started, has ended or is cancelled has no row here.
+    """
+    model = apps.get_model('campaign_api', 'CampaignProduct')
+    regular = OuterRef(prefix + 'current_selling_price')
+    value = Case(
+        When(
+            Q(override_type='') | Q(override_value__isnull=True),
+            then=F('campaign__discount_value'),
+        ),
+        default=F('override_value'),
+        output_field=_MONEY,
+    )
+    kind = Case(
+        When(
+            Q(override_type='') | Q(override_value__isnull=True),
+            then=F('campaign__discount_type'),
+        ),
+        default=F('override_type'),
+    )
+    flat = ExpressionWrapper(regular - value, output_field=_MONEY)
+    percentage = Round(
+        ExpressionWrapper(
+            regular - regular * value / Value(HUNDRED),
+            output_field=_MONEY,
+        ),
+        2,
+    )
+    price = Case(
+        When(Q(Exact(kind, Value(DiscountType.FLAT))), then=flat),
+        When(Q(Exact(kind, Value(DiscountType.PERCENTAGE))),
+             then=percentage),
+        default=Value(None),
+        output_field=_MONEY,
+    )
+    rows = model.objects.filter(
+        product_id=OuterRef(prefix + 'pk'),
+        campaign__state='PUBLISHED',
+        campaign__is_active=True,
+        campaign__start_at__lte=now,
+        campaign__end_at__gt=now,
+    ).annotate(
+        _campaign_price=price,
+    ).filter(
+        _campaign_price__gt=0,
+        _campaign_price__lt=regular,
+    ).values('_campaign_price')[:1]
+    return Case(
+        When(
+            Q(**{prefix + 'is_upcoming': False})
+            & Q(**{prefix + 'is_out_of_stock': False}),
+            then=Subquery(rows, output_field=_MONEY),
+        ),
+        default=Value(None),
         output_field=_MONEY,
     )
 
