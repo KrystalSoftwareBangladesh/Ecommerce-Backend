@@ -1,6 +1,8 @@
 # product_api/services/brand.py
 from django.db import transaction, models
 from django.db.models import Max
+from django.utils import timezone
+from rest_framework.exceptions import ValidationError
 
 from product_api.models import Brand
 
@@ -102,3 +104,59 @@ class BrandService:
         instance.save()
 
         return instance
+
+    @staticmethod
+    @transaction.atomic
+    def reorder_brands(*, brand_ids, user):
+        """Save a new brand order in one transaction.
+
+        `brand_ids` is the requested order of some active brands (one
+        admin page, or all). They take the positions they already hold,
+        in the requested order; every other brand keeps its relative
+        position. Active brands are then numbered 1..N, which also
+        repairs gaps and duplicate values. Returns the given brands in
+        their new order.
+        """
+        if len(set(brand_ids)) != len(brand_ids):
+            raise ValidationError(
+                {"brand_ids": "Each brand may appear only once."}
+            )
+
+        ordered = list(
+            Brand.objects
+            .select_for_update()
+            .filter(is_active=True, deleted_at__isnull=True)
+            .order_by("display_order", "id")
+        )
+        by_id = {brand.id: brand for brand in ordered}
+
+        unknown = [i for i in brand_ids if i not in by_id]
+        if unknown:
+            raise ValidationError({
+                "brand_ids": f"Unknown or inactive brand(s): {unknown}."
+            })
+
+        wanted = set(brand_ids)
+        positions = [
+            index for index, brand in enumerate(ordered)
+            if brand.id in wanted
+        ]
+        for index, brand_id in zip(positions, brand_ids):
+            ordered[index] = by_id[brand_id]
+
+        now = timezone.now()
+        changed = []
+        for number, brand in enumerate(ordered, start=1):
+            if brand.display_order != number:
+                brand.display_order = number
+                brand.updated_by = user
+                brand.updated_at = now
+                changed.append(brand)
+
+        if changed:
+            Brand.objects.bulk_update(
+                changed,
+                ["display_order", "updated_by", "updated_at"],
+            )
+
+        return [by_id[brand_id] for brand_id in brand_ids]

@@ -556,6 +556,118 @@ class BrandProductCountTests(TestCase):
         self.assertNotIn('product_count', response.data)
 
 
+class BrandReorderTests(TestCase):
+    """POST /api/v1/brands/reorder/ saves one order atomically (#973)."""
+
+    URL = '/api/v1/brands/reorder/'
+
+    def setUp(self):
+        User = get_user_model()
+        self.client = APIClient()
+        self.staff = User.objects.create_user(
+            email='brand-reorder-staff@example.com',
+            username='brand-reorder-staff', password='secret123',
+        )
+        self.staff.user_permissions.add(
+            Permission.objects.get(codename='change_brand')
+        )
+        self.customer = User.objects.create_user(
+            email='brand-reorder-customer@example.com',
+            username='brand-reorder-customer', password='secret123',
+        )
+        self.brands = [
+            Brand.objects.create(
+                name=f'Brand {n}', slug=f'brand-{n}', display_order=n,
+            )
+            for n in range(1, 6)
+        ]
+        self.ids = [b.id for b in self.brands]
+        self.client.force_authenticate(user=self.staff)
+
+    def _post(self, ids):
+        return self.client.post(self.URL, {'brand_ids': ids}, format='json')
+
+    def _order(self):
+        return list(
+            Brand.objects.order_by('display_order', 'id')
+            .values_list('id', 'display_order')
+        )
+
+    def test_full_reorder_is_saved_and_compact(self):
+        new = list(reversed(self.ids))
+        response = self._post(new)
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(
+            [(i['id'], i['display_order']) for i in response.data],
+            list(zip(new, range(1, 6))),
+        )
+        self.assertEqual(self._order(), list(zip(new, range(1, 6))))
+
+    def test_subset_takes_its_own_positions_others_stay(self):
+        a, b, c, d, e = self.ids
+        # Swap the brands at positions 2 and 4 only.
+        response = self._post([d, b])
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(
+            [i for i, _ in self._order()], [a, d, c, b, e],
+        )
+
+    def test_duplicate_and_gapped_orders_are_repaired(self):
+        a, b, c, d, e = self.ids
+        Brand.objects.filter(pk__in=[a, b, c]).update(display_order=1)
+        Brand.objects.filter(pk=d).update(display_order=7)
+        Brand.objects.filter(pk=e).update(display_order=9)
+        # Current order by (display_order, id): a, b, c, d, e.
+        response = self._post([c, a])
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(
+            self._order(), list(zip([c, b, a, d, e], range(1, 6))),
+        )
+
+    def test_unchanged_order_writes_nothing(self):
+        before = list(
+            Brand.objects.order_by('id').values_list('id', 'updated_at')
+        )
+        self.assertEqual(self._post(self.ids).status_code, 200)
+        after = list(
+            Brand.objects.order_by('id').values_list('id', 'updated_at')
+        )
+        self.assertEqual(before, after)
+
+    def test_unknown_inactive_or_deleted_brand_rejects_whole_request(self):
+        a, b, c, d, e = self.ids
+        Brand.objects.get(pk=c).soft_delete()
+        for bad in ([a, c], [a, 999999]):
+            with self.subTest(bad=bad):
+                response = self._post(bad + [b])
+                self.assertEqual(response.status_code, 400)
+        self.assertEqual(
+            [i for i, _ in self._order() if i != c], [a, b, d, e],
+        )
+
+    def test_duplicate_ids_and_bad_bodies_are_rejected(self):
+        a, b = self.ids[:2]
+        self.assertEqual(self._post([a, a]).status_code, 400)
+        self.assertEqual(self._post([]).status_code, 400)
+        self.assertEqual(self._post(['x']).status_code, 400)
+        self.assertEqual(
+            self.client.post(self.URL, {}, format='json').status_code, 400,
+        )
+
+    def test_needs_change_brand_permission(self):
+        self.client.force_authenticate(user=self.customer)
+        self.assertEqual(self._post(self.ids).status_code, 403)
+        self.client.force_authenticate(user=None)
+        self.assertEqual(self._post(self.ids).status_code, 401)
+        self.assertEqual(
+            [i for i, _ in self._order()], self.ids,
+        )
+
+    def test_brand_detail_route_still_works(self):
+        response = self.client.get(f'/api/v1/brands/{self.ids[0]}/')
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+
+
 class ProductIsZeroUpcomingPriceTests(TestCase):
     """The is_zero filter must not reveal a hidden upcoming price."""
 
