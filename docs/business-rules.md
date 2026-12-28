@@ -174,6 +174,31 @@ Brand represents a product manufacturer or brand name.
   value, e.g. `?brands=0,3,7` matches unbranded products plus brands 3
   and 7. See `ProductFilter.filter_brands`.
 
+#### Brand page endpoints
+
+Two public, read-only endpoints (issue #969) give the storefront brand
+page (`/brand/<slug>`) the same filters as the category page. `{brand}` is
+an id or a slug; an unknown, inactive or deleted brand is a 404.
+
+- `GET /api/v1/brands/{brand}/price-range/` returns `brand_id`,
+  `min_price` and `max_price` over the brand's active, non-deleted,
+  non-upcoming products, both `null` when none qualify. It shares one
+  function, `get_storefront_price_range`, with the category price range
+  (`GET /api/v1/categories/{id}/price-range/`), so the two cannot drift.
+  Prices are the *effective* price (product discount and live sales
+  campaigns applied), the same value the product list, price filter and
+  price sort use.
+- `GET /api/v1/brands/{brand}/categories/` returns, as a plain
+  unpaginated list ordered like the category list, every active category
+  that directly holds at least one active product of the brand **plus all
+  of their ancestors** (`id`, `name`, `slug`, `parent`). The product
+  list's `categories` filter is descendant-inclusive (issue #905), so
+  every returned category gives a non-empty
+  `?brands=<id>&categories=<category id>` list. Inactive and deleted
+  categories are left out.
+- `GET /api/v1/products/attribute-facets/?brands=<id>` is scoped to the
+  brand, since it shares the product list's filter set.
+
 ### Product attributes
 
 Structured, filterable product properties (issue #615). Generic for every
