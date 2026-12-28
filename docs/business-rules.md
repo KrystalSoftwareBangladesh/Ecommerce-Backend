@@ -441,6 +441,15 @@ can_see_upcoming_prices`, holds the rule for the serializers and the sort.
 
 The `is_zero` filter must not leak it either (issue #871): for a consumer who cannot see the price, `is_zero` only ever matches non-upcoming products (`is_zero=true` never returns an upcoming product, `is_zero=false` never excludes one), so `?is_upcoming=true&is_zero=true` reveals nothing. A user holding `change_product` keeps the true filter.
 
+#### Price filter (`min_price`, `max_price`)
+
+`GET /api/v1/products/` (and `attribute-facets/`, which shares the filter set) takes `min_price` and `max_price` (issue #971), the storefront price slider's bounds. They match the category and brand price-range endpoints, so the slider ends and the results agree: filtering by a range's own `min_price` and `max_price` returns every product that range covered.
+
+- The comparison is on the *effective* price (the product's own discount and any live campaign applied), never the regular price, through `effective_price_expression()`, the same value the price sort and `get_storefront_price_range` use.
+- Bounds are inclusive (`>=` min, `<=` max), optional and independent; a blank value is ignored. A non-numeric, non-finite or negative value is a `400`.
+- For a consumer who cannot see upcoming prices, an active price filter leaves upcoming products out (same principle as `is_zero`, #871, and the price sort, #817), so a hidden price cannot be inferred from which bound includes the product. A user holding `product_api.change_product` filters on the true value.
+- It combines (AND) with every other list filter (`brands`, `categories`, `campaign`, `on_sale`, ...). The camelCase `minPrice`/`maxPrice` some storefronts also send are not read.
+
 Enforced at two points (mirroring
 [Manual out-of-stock override](#manual-out-of-stock-override)):
 
