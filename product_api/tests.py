@@ -668,6 +668,95 @@ class BrandReorderTests(TestCase):
         self.assertEqual(response.status_code, status.HTTP_200_OK)
 
 
+class BrandWritePermissionTests(TestCase):
+    """Brand writes need add/change/delete_brand; reads stay public (#975)."""
+
+    def setUp(self):
+        User = get_user_model()
+        self.client = APIClient()
+        self.customer = User.objects.create_user(
+            email='brand-perm-customer@example.com',
+            username='brand-perm-customer', password='secret123',
+        )
+        self.staff = User.objects.create_user(
+            email='brand-perm-staff@example.com',
+            username='brand-perm-staff', password='secret123',
+        )
+        self.staff.user_permissions.add(*Permission.objects.filter(
+            codename__in=['add_brand', 'change_brand', 'delete_brand'],
+        ))
+        self.brand = Brand.objects.create(
+            name='Acme', slug='acme', display_order=1,
+        )
+
+    def _writes(self):
+        return [
+            self.client.post('/api/v1/brands/', {'name': 'New'}),
+            self.client.patch(
+                f'/api/v1/brands/{self.brand.id}/', {'name': 'Renamed'},
+            ),
+            self.client.delete(f'/api/v1/brands/{self.brand.id}/'),
+        ]
+
+    def test_customer_cannot_write_brands(self):
+        self.client.force_authenticate(user=self.customer)
+        for response in self._writes():
+            self.assertEqual(response.status_code, 403)
+        self.brand.refresh_from_db()
+        self.assertEqual(self.brand.name, 'Acme')
+        self.assertTrue(self.brand.is_active)
+        self.assertFalse(Brand.objects.filter(name='New').exists())
+
+    def test_anonymous_cannot_write_brands(self):
+        for response in self._writes():
+            self.assertEqual(response.status_code, 401)
+
+    def test_each_write_needs_its_own_permission(self):
+        for codename, index in (
+            ('add_brand', 0), ('change_brand', 1), ('delete_brand', 2),
+        ):
+            with self.subTest(codename=codename):
+                user = get_user_model().objects.create_user(
+                    email=f'only-{codename}@example.com',
+                    username=f'only-{codename}', password='secret123',
+                )
+                user.user_permissions.add(
+                    Permission.objects.get(codename=codename)
+                )
+                self.client.force_authenticate(user=user)
+                statuses = [r.status_code for r in self._writes()]
+                self.assertNotEqual(statuses[index], 403)
+                self.assertEqual(
+                    [s for i, s in enumerate(statuses) if i != index],
+                    [403, 403],
+                )
+                Brand.objects.filter(pk=self.brand.pk).update(
+                    is_active=True, deleted_at=None, name='Acme',
+                )
+                Brand.objects.filter(name='New').delete()
+
+    def test_staff_with_permissions_can_write(self):
+        self.client.force_authenticate(user=self.staff)
+        created = self.client.post('/api/v1/brands/', {'name': 'New'})
+        self.assertEqual(created.status_code, 201)
+        changed = self.client.patch(
+            f'/api/v1/brands/{self.brand.id}/', {'name': 'Renamed'},
+        )
+        self.assertEqual(changed.status_code, 200)
+        deleted = self.client.delete(f'/api/v1/brands/{self.brand.id}/')
+        self.assertEqual(deleted.status_code, 204)
+
+    def test_reads_stay_public(self):
+        for url in (
+            '/api/v1/brands/',
+            f'/api/v1/brands/{self.brand.id}/',
+            f'/api/v1/brands/{self.brand.id}/price-range/',
+            f'/api/v1/brands/{self.brand.id}/categories/',
+        ):
+            with self.subTest(url=url):
+                self.assertEqual(self.client.get(url).status_code, 200)
+
+
 class ProductIsZeroUpcomingPriceTests(TestCase):
     """The is_zero filter must not reveal a hidden upcoming price."""
 
