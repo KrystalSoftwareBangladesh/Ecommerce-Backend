@@ -24,6 +24,12 @@ from product_api.serializers import (
     BrandDetailSerializer,
     BrandCreateUpdateSerializer,
     BrandSummarySerializer,
+    BrandCategorySerializer,
+    BrandPriceRangeSerializer,
+)
+from product_api.services import (
+    get_brand_categories,
+    get_brand_price_range,
 )
 
 
@@ -44,6 +50,8 @@ BRAND_LOOKUP_PARAMETER = OpenApiParameter(
 class BrandViewSet(PublicReadPermissionMixin, viewsets.ModelViewSet):
     public_actions = PublicReadPermissionMixin.public_actions + [
         "category_brands",
+        "price_range",
+        "categories",
     ]
     parser_classes = [
         MultiPartParser,
@@ -182,6 +190,63 @@ class BrandViewSet(PublicReadPermissionMixin, viewsets.ModelViewSet):
             queryset,
             many=True,
             context={"request": request},
+        )
+
+        return Response(serializer.data)
+
+    @extend_schema(
+        tags=["Brands"],
+        summary="Brand price range",
+        parameters=[BRAND_LOOKUP_PARAMETER],
+        responses={200: BrandPriceRangeSerializer},
+        filters=False,
+        description=(
+            "Return the minimum and maximum effective selling price "
+            "(product discount and sales campaigns applied) of the "
+            "brand's active products. Upcoming products are excluded. "
+            "Both prices are null when the brand has no eligible product."
+        ),
+    )
+    @action(
+        detail=True,
+        methods=["get"],
+        url_path="price-range",
+        filter_backends=[],
+        pagination_class=None,
+    )
+    def price_range(self, request, id=None):
+        brand = self.get_object()
+
+        serializer = BrandPriceRangeSerializer(get_brand_price_range(brand))
+
+        return Response(serializer.data)
+
+    @extend_schema(
+        tags=["Brands"],
+        summary="Categories of a brand",
+        parameters=[BRAND_LOOKUP_PARAMETER],
+        responses={200: BrandCategorySerializer(many=True)},
+        filters=False,
+        description=(
+            "Return the active categories that hold at least one active "
+            "product of the brand, plus their ancestors, so each one "
+            "can be used as the product list's descendant-inclusive "
+            "`categories` filter with a non-empty result. A plain, "
+            "unpaginated list ordered like the category list."
+        ),
+    )
+    @action(
+        detail=True,
+        methods=["get"],
+        url_path="categories",
+        filter_backends=[],
+        pagination_class=None,
+    )
+    def categories(self, request, id=None):
+        brand = self.get_object()
+
+        serializer = BrandCategorySerializer(
+            get_brand_categories(brand), many=True,
         )
 
         return Response(serializer.data)

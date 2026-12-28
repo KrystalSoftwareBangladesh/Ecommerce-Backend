@@ -1,6 +1,8 @@
 # product_api/serializers/brand.py
 from rest_framework import serializers
 
+from category_api.models import Category
+from category_api.serializers.category import CategorySummarySerializer
 from product_api.services import BrandService
 
 from product_api.models import Brand
@@ -124,3 +126,26 @@ class BrandSummarySerializer(serializers.ModelSerializer):
         fields = [
             'id', 'name', 'slug',
         ]
+
+
+class BrandCategorySerializer(CategorySummarySerializer):
+    """A category offered as a filter on the brand page (issue #969)."""
+
+    class Meta(CategorySummarySerializer.Meta):
+        model = Category
+        fields = CategorySummarySerializer.Meta.fields + ["parent"]
+        read_only_fields = fields
+
+
+class BrandPriceRangeSerializer(serializers.Serializer):
+    brand_id = serializers.IntegerField()
+    min_price = serializers.DecimalField(
+        max_digits=12,
+        decimal_places=2,
+        allow_null=True,
+    )
+    max_price = serializers.DecimalField(
+        max_digits=12,
+        decimal_places=2,
+        allow_null=True,
+    )

@@ -33,6 +33,8 @@ from .brand import (
     BrandDetailSerializer,
     BrandCreateUpdateSerializer,
     BrandSummarySerializer,
+    BrandCategorySerializer,
+    BrandPriceRangeSerializer,
 )
 from .product_image import (
     ProductImageProductSummarySerializer,
@@ -91,6 +93,8 @@ __all__ = [
     "BrandDetailSerializer",
     "BrandCreateUpdateSerializer",
     "BrandSummarySerializer",
+    "BrandCategorySerializer",
+    "BrandPriceRangeSerializer",
     "ProductDefaultImageSerializer",
     "ProductImageListSerializer",
     "ProductImageDetailSerializer",

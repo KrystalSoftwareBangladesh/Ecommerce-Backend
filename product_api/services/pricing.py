@@ -40,7 +40,7 @@ import decimal
 from django.apps import apps
 from django.db.models import (
     Case, Count, DecimalField, Exists, ExpressionWrapper, F, IntegerField,
-    OuterRef, Prefetch, Q, Subquery, Value, When,
+    Max, Min, OuterRef, Prefetch, Q, Subquery, Value, When,
 )
 from django.db.models.functions import Coalesce, Round
 from django.db.models.lookups import Exact, GreaterThan, LessThan
@@ -430,3 +430,27 @@ def filter_campaign_products(queryset, slug, now=None):
     return queryset.annotate(
         _campaign_price=_campaign_price_expression('', now),
     ).filter(Exists(rows), _campaign_price__isnull=False)
+
+
+def get_storefront_price_range(**product_filters):
+    """
+    Minimum and maximum effective price of the storefront-visible
+    products matching ``product_filters`` (issue #969).
+
+    The one rule behind both the category and the brand price range:
+    active, non-deleted, non-upcoming products only (an upcoming
+    product's price is hidden and must not leak through the filter
+    bounds), priced with the same effective price the product list,
+    price filter and price sort use. Both values are ``None`` when no
+    product qualifies.
+    """
+    product_model = apps.get_model('product_api', 'Product')
+    return product_model.objects.filter(
+        is_active=True,
+        deleted_at__isnull=True,
+        is_upcoming=False,
+        **product_filters,
+    ).aggregate(
+        min_price=Min(effective_price_expression()),
+        max_price=Max(effective_price_expression()),
+    )
