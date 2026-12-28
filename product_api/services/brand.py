@@ -144,6 +144,13 @@ class BrandService:
         for index, brand_id in zip(positions, brand_ids):
             ordered[index] = by_id[brand_id]
 
+        BrandService._renumber(ordered, user)
+
+        return [by_id[brand_id] for brand_id in brand_ids]
+
+    @staticmethod
+    def _renumber(ordered, user):
+        """Number `ordered` 1..N, saving only the brands that change."""
         now = timezone.now()
         changed = []
         for number, brand in enumerate(ordered, start=1):
@@ -159,4 +166,20 @@ class BrandService:
                 ["display_order", "updated_by", "updated_at"],
             )
 
-        return [by_id[brand_id] for brand_id in brand_ids]
+    @staticmethod
+    @transaction.atomic
+    def delete_brand(*, instance, user):
+        """Delete a brand and close the gap it leaves in the order.
+
+        The remaining active brands are renumbered 1..N in their current
+        order, which also repairs gaps and duplicates stored earlier.
+        """
+        instance.delete()
+
+        ordered = list(
+            Brand.objects
+            .select_for_update()
+            .filter(is_active=True, deleted_at__isnull=True)
+            .order_by("display_order", "id")
+        )
+        BrandService._renumber(ordered, user)
