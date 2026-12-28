@@ -143,6 +143,12 @@ class ProductFilter(django_filters.FilterSet):
     campaign = django_filters.CharFilter(
         method='filter_campaign',
     )
+    min_price = django_filters.NumberFilter(
+        method='filter_min_price', min_value=0,
+    )
+    max_price = django_filters.NumberFilter(
+        method='filter_max_price', min_value=0,
+    )
 
     class Meta:
         model = Product
@@ -150,7 +156,28 @@ class ProductFilter(django_filters.FilterSet):
             'categories', 'brands', 'is_zero', 'is_out_of_stock',
             'is_upcoming', 'has_image', 'has_category',
             'has_warranty', 'on_sale', 'campaign',
+            'min_price', 'max_price',
         ]
+
+    def _filter_price(self, queryset, lookup, value):
+        if value is None:
+            return queryset
+        # An upcoming product's price is hidden from this user, so a
+        # price bound must not probe it (issue #971, like #871 and #817):
+        # an active price filter leaves upcoming products out.
+        if not can_see_upcoming_prices(self.request.user):
+            queryset = queryset.filter(is_upcoming=False)
+        return queryset.alias(
+            _price_filter_key=effective_price_expression(),
+        ).filter(**{f'_price_filter_key__{lookup}': value})
+
+    def filter_min_price(self, queryset, name, value):
+        """``min_price`` keeps products whose effective price is >= it."""
+        return self._filter_price(queryset, 'gte', value)
+
+    def filter_max_price(self, queryset, name, value):
+        """``max_price`` keeps products whose effective price is <= it."""
+        return self._filter_price(queryset, 'lte', value)
 
     def filter_campaign(self, queryset, name, value):
         """
