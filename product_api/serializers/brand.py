@@ -149,3 +149,20 @@ class BrandPriceRangeSerializer(serializers.Serializer):
         decimal_places=2,
         allow_null=True,
     )
+
+
+class BrandReorderSerializer(serializers.Serializer):
+    brand_ids = serializers.ListField(
+        child=serializers.IntegerField(min_value=1),
+        allow_empty=False,
+        max_length=1000,
+        help_text=(
+            "Brand ids in their new order. May be a subset (e.g. one "
+            "admin page): those brands keep the positions they hold."
+        ),
+    )
+
+
+class BrandReorderResultSerializer(serializers.Serializer):
+    id = serializers.IntegerField()
+    display_order = serializers.IntegerField()

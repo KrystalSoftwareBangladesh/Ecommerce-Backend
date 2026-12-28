@@ -2,7 +2,7 @@
 from django.db.models import Count, Q
 from rest_framework import viewsets
 from rest_framework.filters import SearchFilter, OrderingFilter
-from rest_framework.parsers import MultiPartParser, FormParser
+from rest_framework.parsers import JSONParser, MultiPartParser, FormParser
 from django_filters.rest_framework import DjangoFilterBackend
 from django.shortcuts import get_object_or_404
 from rest_framework.decorators import action
@@ -14,7 +14,10 @@ from drf_spectacular.utils import (
     extend_schema_view,
 )
 
-from EcommerceBackend.core.permission import PublicReadPermissionMixin
+from EcommerceBackend.core.permission import (
+    ModelPermissionAccess,
+    PublicReadPermissionMixin,
+)
 
 from category_api.services import get_category_descendant_ids
 from product_api.models import Brand
@@ -26,8 +29,11 @@ from product_api.serializers import (
     BrandSummarySerializer,
     BrandCategorySerializer,
     BrandPriceRangeSerializer,
+    BrandReorderSerializer,
+    BrandReorderResultSerializer,
 )
 from product_api.services import (
+    BrandService,
     get_brand_categories,
     get_brand_price_range,
 )
@@ -76,9 +82,19 @@ class BrandViewSet(PublicReadPermissionMixin, viewsets.ModelViewSet):
         "id",
     ]
     ordering = ["display_order", "id"]
+    # Only the actions listed here use model permissions; the rest of the
+    # viewset keeps its existing permissions.
+    custom_permissions = {
+        "reorder": "change_brand",
+    }
     lookup_field = "id"
     lookup_url_kwarg = "id"
     lookup_value_regex = r"[^/]+"
+
+    def get_permissions(self):
+        if self.action in self.custom_permissions:
+            return [ModelPermissionAccess()]
+        return super().get_permissions()
 
     def get_queryset(self):
         queryset = Brand.objects.filter(
@@ -250,3 +266,36 @@ class BrandViewSet(PublicReadPermissionMixin, viewsets.ModelViewSet):
         )
 
         return Response(serializer.data)
+
+    @extend_schema(
+        summary="Reorder brands",
+        description=(
+            "Save a new brand order in one transaction. Send the brand "
+            "ids in their new order; a subset (e.g. one admin page) is "
+            "allowed, and those brands keep the positions they hold. "
+            "Active brands are renumbered 1..N. Requires "
+            "`product_api.change_brand`."
+        ),
+        request=BrandReorderSerializer,
+        responses={200: BrandReorderResultSerializer(many=True)},
+    )
+    @action(
+        detail=False,
+        methods=["post"],
+        url_path="reorder",
+        parser_classes=[JSONParser],
+        filter_backends=[],
+        pagination_class=None,
+    )
+    def reorder(self, request):
+        serializer = BrandReorderSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+
+        brands = BrandService.reorder_brands(
+            brand_ids=serializer.validated_data["brand_ids"],
+            user=request.user,
+        )
+
+        return Response(
+            BrandReorderResultSerializer(brands, many=True).data
+        )
