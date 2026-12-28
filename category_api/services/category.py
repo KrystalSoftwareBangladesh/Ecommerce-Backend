@@ -4,12 +4,11 @@ from typing import List, Dict, Any
 
 import pandas as pd
 from django.db import transaction
-from django.db.models import Max, Min
 from rest_framework.exceptions import ValidationError
 
 from category_api.models import Category
 from product_api.models import Product
-from product_api.services.pricing import effective_price_expression
+from product_api.services.pricing import get_storefront_price_range
 from blog_api.models import BlogPost
 from supplier_api.models import Supplier
 
@@ -423,14 +422,8 @@ def get_category_price_range(category):
     """
     category_ids = get_category_descendant_ids(category)
 
-    price_range = Product.objects.filter(
-        is_active=True,
-        deleted_at__isnull=True,
-        is_upcoming=False,
+    price_range = get_storefront_price_range(
         categories__id__in=category_ids,
-    ).aggregate(
-        min_price=Min(effective_price_expression()),
-        max_price=Max(effective_price_expression()),
     )
 
     return {

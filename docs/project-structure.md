@@ -266,7 +266,8 @@ Ecommerce-Backend/
 │   │                  product_discount.py,campaign_summary.py}
 │   ├── services/{product.py,brand.py,attribute.py,attribute_import.py,
 │   │              pricing.py,        # resolve_price: campaign, own discount, regular
-│   │              product_discount.py}
+│   │              product_discount.py,
+│   │              brand_storefront.py}  # brand page price range, categories
 │   ├── views/v1/{product.py,product_image.py,brand.py,attribute.py}
 │   ├── filters.py                   # ProductAttributeFilterBackend (attr_*)
 │   ├── management/commands/{import_products.py,import_product_categories.py,
@@ -275,7 +276,8 @@ Ecommerce-Backend/
 │   ├── tasks.py                     # Celery batch image-resolution recalc
 │   ├── admin.py
 │   ├── tests.py
-│   └── {test_pricing.py,test_discount_api.py}   # discount price tests
+│   └── {test_pricing.py,test_discount_api.py,    # discount price tests
+│        test_brand_page_api.py}              # brand page endpoints
 │
 ├── purchase_api/
 │   ├── models/purchase.py
