@@ -757,6 +757,79 @@ class BrandWritePermissionTests(TestCase):
                 self.assertEqual(self.client.get(url).status_code, 200)
 
 
+class BrandDeleteOrderTests(TestCase):
+    """Deleting a brand closes the gap in display_order (#977)."""
+
+    def setUp(self):
+        self.client = APIClient()
+        self.staff = get_user_model().objects.create_user(
+            email='brand-delete-staff@example.com',
+            username='brand-delete-staff', password='secret123',
+        )
+        self.staff.user_permissions.add(
+            Permission.objects.get(codename='delete_brand')
+        )
+        self.client.force_authenticate(user=self.staff)
+        self.brands = [
+            Brand.objects.create(
+                name=f'Brand {n}', slug=f'brand-{n}', display_order=n,
+            )
+            for n in range(1, 6)
+        ]
+
+    def _order(self):
+        return list(
+            Brand.objects.filter(is_active=True)
+            .order_by('display_order', 'id')
+            .values_list('name', 'display_order')
+        )
+
+    def _delete(self, brand):
+        return self.client.delete(f'/api/v1/brands/{brand.id}/')
+
+    def test_deleting_a_middle_brand_closes_the_gap(self):
+        self.assertEqual(self._delete(self.brands[2]).status_code, 204)
+        self.assertEqual(
+            self._order(),
+            [('Brand 1', 1), ('Brand 2', 2), ('Brand 4', 3),
+             ('Brand 5', 4)],
+        )
+
+    def test_deleting_first_and_last_keeps_numbers_continuous(self):
+        self._delete(self.brands[0])
+        self._delete(self.brands[4])
+        self.assertEqual(
+            self._order(),
+            [('Brand 2', 1), ('Brand 3', 2), ('Brand 4', 3)],
+        )
+
+    def test_existing_gaps_and_duplicates_are_repaired(self):
+        Brand.objects.filter(pk=self.brands[1].pk).update(display_order=1)
+        Brand.objects.filter(pk=self.brands[3].pk).update(display_order=9)
+        self._delete(self.brands[4])
+        self.assertEqual(
+            self._order(),
+            [('Brand 1', 1), ('Brand 2', 2), ('Brand 3', 3),
+             ('Brand 4', 4)],
+        )
+
+    def test_products_keep_existing_but_lose_the_brand(self):
+        product = Product.objects.create(
+            name='Phone', slug='phone', current_selling_price='10.00',
+            brand=self.brands[0],
+        )
+        self._delete(self.brands[0])
+        product.refresh_from_db()
+        self.assertIsNone(product.brand)
+
+    def test_failed_delete_changes_nothing(self):
+        self.client.force_authenticate(user=None)
+        self.assertEqual(self._delete(self.brands[2]).status_code, 401)
+        self.assertEqual(
+            [o for _, o in self._order()], [1, 2, 3, 4, 5],
+        )
+
+
 class ProductIsZeroUpcomingPriceTests(TestCase):
     """The is_zero filter must not reveal a hidden upcoming price."""
 
