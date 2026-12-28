@@ -193,6 +193,15 @@ the brand writes are unchanged: any authenticated user).
 - Returns the given brands, in their new order, as `{id, display_order}`.
 - It replaces the client sending one `PATCH` per brand to reorder.
 
+#### Deleting a brand
+
+`DELETE /api/v1/brands/{id}/` (`delete_brand`, issue #977) removes the
+brand's row (`Product.brand` is set to null, the products stay) and, in
+the same transaction, renumbers the remaining active brands `1..N` in
+their current order, so a delete never leaves a gap in `display_order`.
+Only brands whose number changes are written. It also repairs gaps and
+duplicates stored earlier, like the reorder endpoint.
+
 #### Brand page endpoints
 
 Two public, read-only endpoints (issue #969) give the storefront brand
