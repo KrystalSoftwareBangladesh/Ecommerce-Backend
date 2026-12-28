@@ -174,6 +174,25 @@ Brand represents a product manufacturer or brand name.
   value, e.g. `?brands=0,3,7` matches unbranded products plus brands 3
   and 7. See `ProductFilter.filter_brands`.
 
+#### Reordering brands
+
+`POST /api/v1/brands/reorder/` (issue #973), JSON body
+`{"brand_ids": [3, 1, 2]}`, behind `product_api.change_brand` (the rest of
+the brand writes are unchanged: any authenticated user).
+
+- The ids are the requested order of some **active** brands: all of them,
+  or a subset such as one admin page. The given brands take the positions
+  they already hold, in the requested order; every other brand keeps its
+  relative position.
+- It runs in one transaction under a row lock: any unknown, inactive or
+  deleted id, or a repeated id, rejects the whole request (400) and
+  nothing changes.
+- Active brands are then numbered `1..N`, so gaps and duplicate
+  `display_order` values are repaired as a side effect. Only brands whose
+  value changed are written (and stamped `updated_by`/`updated_at`).
+- Returns the given brands, in their new order, as `{id, display_order}`.
+- It replaces the client sending one `PATCH` per brand to reorder.
+
 #### Brand page endpoints
 
 Two public, read-only endpoints (issue #969) give the storefront brand
