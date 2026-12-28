@@ -158,7 +158,7 @@ Brand represents a product manufacturer or brand name.
 - Slug is auto-generated and cannot be updated (SEO safety)
 - Brand can be soft-deleted (is_active flag)
 - Search available by name and description
-- Publicly readable, authenticated create/update/delete
+- Publicly readable; writes need Django model permissions (issue #975): `add_brand` (create), `change_brand` (update, partial update and `reorder`), `delete_brand` (delete). A signed-in user without them gets 403, a customer included. Existing staff roles need the permissions granted.
 - `GET /api/v1/brands/` (list action only) annotates each brand with
   `product_count` — active, non-deleted products currently linked to
   it (issue #911). This is a plain unscoped total, the same precedent
