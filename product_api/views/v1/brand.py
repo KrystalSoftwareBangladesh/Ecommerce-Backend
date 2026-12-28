@@ -82,19 +82,16 @@ class BrandViewSet(PublicReadPermissionMixin, viewsets.ModelViewSet):
         "id",
     ]
     ordering = ["display_order", "id"]
-    # Only the actions listed here use model permissions; the rest of the
-    # viewset keeps its existing permissions.
+    # Reads in `public_actions` stay open; every other action needs the
+    # Django model permission (add/change/delete_brand), and `reorder`
+    # needs change_brand instead of the POST default (add_brand).
+    permission_classes = [ModelPermissionAccess]
     custom_permissions = {
         "reorder": "change_brand",
     }
     lookup_field = "id"
     lookup_url_kwarg = "id"
     lookup_value_regex = r"[^/]+"
-
-    def get_permissions(self):
-        if self.action in self.custom_permissions:
-            return [ModelPermissionAccess()]
-        return super().get_permissions()
 
     def get_queryset(self):
         queryset = Brand.objects.filter(
