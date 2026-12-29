@@ -51,6 +51,9 @@ class BrandService:
     @transaction.atomic
     def update_brand(*, instance, validated_data, user):
         old_order = instance.display_order
+        if not instance.is_active:
+            # An inactive brand holds no place in the order.
+            validated_data.pop("display_order", None)
         new_order = validated_data.get(
             "display_order",
             old_order,
@@ -183,3 +186,35 @@ class BrandService:
             .order_by("display_order", "id")
         )
         BrandService._renumber(ordered, user)
+
+    @staticmethod
+    @transaction.atomic
+    def set_active(*, instance, is_active, user):
+        """Activate or deactivate a brand, keeping the order continuous.
+
+        The other active brands are renumbered 1..N first. A brand being
+        activated is then placed last; a deactivated one keeps its old
+        number, which means nothing until it is activated again.
+        """
+        brand = Brand.objects.select_for_update().get(pk=instance.pk)
+        if brand.is_active == is_active:
+            return brand
+
+        others = list(
+            Brand.objects
+            .select_for_update()
+            .filter(is_active=True, deleted_at__isnull=True)
+            .exclude(pk=brand.pk)
+            .order_by("display_order", "id")
+        )
+        BrandService._renumber(others, user)
+
+        brand.is_active = is_active
+        if is_active:
+            brand.display_order = len(others) + 1
+        brand.updated_by = user
+        brand.updated_at = timezone.now()
+        brand.save(update_fields=[
+            "is_active", "display_order", "updated_by", "updated_at",
+        ])
+        return brand
