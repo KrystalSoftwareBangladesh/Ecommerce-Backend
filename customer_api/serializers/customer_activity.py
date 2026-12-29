@@ -30,6 +30,7 @@ class CustomerCartItemSerializer(serializers.Serializer):
     id = serializers.IntegerField()
     product = CustomerActivityProductSerializer()
     quantity = serializers.IntegerField()
+    unit_price = serializers.DecimalField(max_digits=12, decimal_places=2)
     line_total = serializers.DecimalField(max_digits=12, decimal_places=2)
     added_at = serializers.DateTimeField(source="created_at")
 

@@ -43,6 +43,8 @@ Ecommerce-Backend/
 │   ├── phase-4-implementation-spec.md
 │   ├── phase-4-order-creation-audit.md
 │   ├── project-structure.md
+│   ├── promotions-plan.md             # roadmap: sales campaigns, free shipping,
+│   │                                 # coupons, buy-X-get-Y (issue#957)
 │   └── testing.md
 │
 ├── EcommerceBackend/
@@ -140,6 +142,7 @@ Ecommerce-Backend/
 │   ├── tasks.py                       # expire_pending_orders_task (Beat)
 │   ├── management/commands/expire_pending_orders.py
 │   ├── serializers/{checkout.py,order.py}
+│   ├── test_discount.py               # discount price through checkout
 │   ├── views/v1/{checkout.py,order.py}
 │   ├── urls/{__init__.py,v1.py}
 │   └── tests.py
@@ -259,8 +262,12 @@ Ecommerce-Backend/
 │
 ├── product_api/
 │   ├── models/{product.py,product_image.py,brand.py,attribute.py}
-│   ├── serializers/{product.py,product_image.py,brand.py,attribute.py}
-│   ├── services/{product.py,brand.py,attribute.py,attribute_import.py}
+│   ├── serializers/{product.py,product_image.py,brand.py,attribute.py,
+│   │                  product_discount.py,campaign_summary.py}
+│   ├── services/{product.py,brand.py,attribute.py,attribute_import.py,
+│   │              pricing.py,        # resolve_price: campaign, own discount, regular
+│   │              product_discount.py,
+│   │              brand_storefront.py}  # brand page price range, categories
 │   ├── views/v1/{product.py,product_image.py,brand.py,attribute.py}
 │   ├── filters.py                   # ProductAttributeFilterBackend (attr_*)
 │   ├── management/commands/{import_products.py,import_product_categories.py,
@@ -268,7 +275,9 @@ Ecommerce-Backend/
 │   ├── urls/{__init__.py,v1.py}
 │   ├── tasks.py                     # Celery batch image-resolution recalc
 │   ├── admin.py
-│   └── tests.py
+│   ├── tests.py
+│   └── {test_pricing.py,test_discount_api.py,    # discount price tests
+│        test_brand_page_api.py}              # brand page endpoints
 │
 ├── purchase_api/
 │   ├── models/purchase.py
@@ -449,6 +458,24 @@ Ecommerce-Backend/
 │   │                                 # builders/{slug}/step-groups
 │   ├── admin.py
 │   └── tests.py
+│
+├── campaign_api/                     # sales campaigns (issues#957, #959)
+│   ├── constants.py                  # SalesCampaignState/Phase, selection kind, skip reasons
+│   ├── models/{campaign.py,campaign_selection.py,
+│   │          campaign_product.py}   # Campaign; CampaignSelection; CampaignProduct
+│   ├── serializers/campaign.py       # write, list, detail, preview, public
+│   ├── services/{campaign.py,        # create/update/clone/delete-draft
+│   │            selection.py,        # resolve selections into products
+│   │            publishing.py,       # preview, publish, refresh, cancel; overlap
+│   │                                 # check under a row lock
+│   │            rules.py,            # discount rule validation
+│   │            status.py,           # live_q / live_campaigns (clock)
+│   │            visibility.py}       # banner / CMS page visibility
+│   ├── views/v1/campaign.py          # CampaignViewSet + public live/detail views
+│   ├── urls/{__init__.py,v1.py}      # /api/v1/campaigns/ (+ /campaigns/public/...)
+│   ├── filters.py                    # campaign list filters
+│   ├── admin.py
+│   └── tests/
 │
 ├── scripts/                         # WooCommerce export, run outside Django
 │   ├── export_woocommerce_categories.py

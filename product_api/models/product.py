@@ -11,6 +11,11 @@ from category_api.models import Category
 User = get_user_model()
 
 
+class DiscountType(models.TextChoices):
+    FLAT = 'FLAT', 'Flat amount'
+    PERCENTAGE = 'PERCENTAGE', 'Percentage'
+
+
 class Product(TimeStampedModel, UserStampedModel, SoftDeleteModel):
     name = models.CharField(max_length=200)
     categories = models.ManyToManyField(
@@ -75,11 +80,96 @@ class Product(TimeStampedModel, UserStampedModel, SoftDeleteModel):
         ),
     )
 
+    discount_type = models.CharField(
+        max_length=12,
+        choices=DiscountType.choices,
+        null=True,
+        blank=True,
+        help_text=(
+            "Kind of discount on current_selling_price; empty means no "
+            "discount. Set only through the discount endpoints."
+        ),
+    )
+    discount_value = models.DecimalField(
+        max_digits=12,
+        decimal_places=2,
+        null=True,
+        blank=True,
+        help_text="Amount off (flat) or percent off (percentage).",
+    )
+    discount_starts_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        help_text="Scheduled discounts only; the first instant it applies.",
+    )
+    discount_ends_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        help_text="Scheduled discounts only; from this instant it no "
+                  "longer applies. Empty with no start means permanent.",
+    )
+
     class Meta:
         ordering = ['-view_count', 'id']
         verbose_name = 'Product'
         verbose_name_plural = 'Products'
         indexes = [models.Index(fields=['name'])]
+        permissions = [
+            ('set_product_discount', 'Can set and remove product discounts'),
+        ]
+        constraints = [
+            models.CheckConstraint(
+                name='product_discount_fields_together',
+                condition=(
+                    models.Q(
+                        discount_type__isnull=True,
+                        discount_value__isnull=True,
+                        discount_starts_at__isnull=True,
+                        discount_ends_at__isnull=True,
+                    )
+                    | models.Q(
+                        discount_type__isnull=False,
+                        discount_value__isnull=False,
+                    )
+                ),
+            ),
+            models.CheckConstraint(
+                name='product_discount_value_positive',
+                condition=(
+                    models.Q(discount_value__isnull=True)
+                    | models.Q(discount_value__gt=0)
+                ),
+            ),
+            models.CheckConstraint(
+                name='product_discount_percentage_below_100',
+                condition=(
+                    ~models.Q(discount_type='PERCENTAGE')
+                    | models.Q(discount_value__lt=100)
+                ),
+            ),
+            models.CheckConstraint(
+                name='product_discount_dates_together',
+                condition=(
+                    models.Q(
+                        discount_starts_at__isnull=True,
+                        discount_ends_at__isnull=True,
+                    )
+                    | models.Q(
+                        discount_starts_at__isnull=False,
+                        discount_ends_at__isnull=False,
+                    )
+                ),
+            ),
+            models.CheckConstraint(
+                name='product_discount_end_after_start',
+                condition=(
+                    models.Q(discount_starts_at__isnull=True)
+                    | models.Q(
+                        discount_ends_at__gt=models.F('discount_starts_at')
+                    )
+                ),
+            ),
+        ]
 
     def __str__(self):
         return self.name

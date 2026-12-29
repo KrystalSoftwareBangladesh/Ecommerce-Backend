@@ -36,6 +36,9 @@ from inventory_api.services.reservation import (
     release_reservations,
     reserve_stock,
 )
+from product_api.services.pricing import (
+    effective_price, live_campaign_rows_prefetch, resolve_price,
+)
 from product_api.services import (
     get_or_create_default_variant,
 )
@@ -141,6 +144,7 @@ def _validate_cart_items(cart):
     items = (
         cart.cart_items.filter(is_active=True)
         .select_related("product")
+        .prefetch_related(live_campaign_rows_prefetch(prefix="product__"))
         .order_by("created_at")
     )
     if not items.exists():
@@ -306,18 +310,20 @@ def _resolve_shipping(address, method_id, subtotal):
     }
 
 
-def _build_item_lines(cart_items):
+def _build_item_lines(cart_items, now=None):
     """
     Build item detail dicts with current backend
-    prices.
+    prices (the effective price: a product discount that
+    applies at ``now`` is charged).
 
     Returns (item_dicts, subtotal).
     """
+    now = now or timezone.now()
     subtotal = decimal.Decimal("0.00")
     item_dicts = []
     for item in cart_items:
         product = item.product
-        unit_price = product.current_selling_price
+        unit_price = effective_price(product, now)
         line_total = unit_price * item.quantity
         subtotal += line_total
         item_dicts.append({
@@ -668,12 +674,12 @@ def create_order(
     # --- Step 3: Resolve variants and prices ---
     resolved_items = []
     subtotal = decimal.Decimal("0.00")
+    now = timezone.now()
     for item in cart_items:
         product = item.product
         variant = _resolve_variant(product)
-        unit_price = (
-            product.current_selling_price
-        )
+        priced = resolve_price(product, now)
+        unit_price = priced.price
         line_total = (
             unit_price * item.quantity
         )
@@ -682,6 +688,8 @@ def create_order(
             'product_variant': variant,
             'quantity': item.quantity,
             'unit_price': unit_price,
+            'original_unit_price': product.current_selling_price,
+            'campaign': priced.campaign,
             'line_total': line_total,
             'product_name': product.name,
             'variant_sku': variant.sku,
@@ -790,6 +798,11 @@ def create_order(
             ),
             quantity=item['quantity'],
             unit_price=item['unit_price'],
+            original_unit_price=item['original_unit_price'],
+            campaign=item['campaign'],
+            campaign_name=(
+                item['campaign'].name if item['campaign'] else ''
+            ),
             line_total=item['line_total'],
         )
 

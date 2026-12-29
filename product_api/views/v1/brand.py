@@ -1,8 +1,8 @@
 # product_api/views/v1/brand.py
-from django.db.models import Count, Q
+from django.db.models import Count, Exists, OuterRef, Q
 from rest_framework import viewsets
 from rest_framework.filters import SearchFilter, OrderingFilter
-from rest_framework.parsers import MultiPartParser, FormParser
+from rest_framework.parsers import JSONParser, MultiPartParser, FormParser
 from django_filters.rest_framework import DjangoFilterBackend
 from django.shortcuts import get_object_or_404
 from rest_framework.decorators import action
@@ -14,16 +14,30 @@ from drf_spectacular.utils import (
     extend_schema_view,
 )
 
-from EcommerceBackend.core.permission import PublicReadPermissionMixin
+from EcommerceBackend.core.permission import (
+    ModelPermissionAccess,
+    PublicReadPermissionMixin,
+)
 
 from category_api.services import get_category_descendant_ids
-from product_api.models import Brand
+from product_api.filters import BrandFilter
+from product_api.models import Brand, Product
 from category_api.models import Category
 from product_api.serializers import (
     BrandListSerializer,
     BrandDetailSerializer,
     BrandCreateUpdateSerializer,
     BrandSummarySerializer,
+    BrandCategorySerializer,
+    BrandPriceRangeSerializer,
+    BrandReorderSerializer,
+    BrandReorderResultSerializer,
+    BrandSummaryCountsSerializer,
+)
+from product_api.services import (
+    BrandService,
+    get_brand_categories,
+    get_brand_price_range,
 )
 
 
@@ -44,6 +58,8 @@ BRAND_LOOKUP_PARAMETER = OpenApiParameter(
 class BrandViewSet(PublicReadPermissionMixin, viewsets.ModelViewSet):
     public_actions = PublicReadPermissionMixin.public_actions + [
         "category_brands",
+        "price_range",
+        "categories",
     ]
     parser_classes = [
         MultiPartParser,
@@ -54,9 +70,7 @@ class BrandViewSet(PublicReadPermissionMixin, viewsets.ModelViewSet):
         SearchFilter,
         OrderingFilter,
     ]
-    filterset_fields = [
-        'is_active',
-    ]
+    filterset_class = BrandFilter
     search_fields = [
         'name',
         'description',
@@ -68,14 +82,28 @@ class BrandViewSet(PublicReadPermissionMixin, viewsets.ModelViewSet):
         "id",
     ]
     ordering = ["display_order", "id"]
+    # Reads in `public_actions` stay open; every other action needs the
+    # Django model permission (add/change/delete_brand), and `reorder`
+    # needs change_brand instead of the POST default (add_brand).
+    permission_classes = [ModelPermissionAccess]
+    custom_permissions = {
+        "reorder": "change_brand",
+        "activate": "change_brand",
+        "deactivate": "change_brand",
+        "summary": "view_brand",
+    }
     lookup_field = "id"
     lookup_url_kwarg = "id"
     lookup_value_regex = r"[^/]+"
 
+    def perform_destroy(self, instance):
+        BrandService.delete_brand(instance=instance, user=self.request.user)
+
     def get_queryset(self):
-        queryset = Brand.objects.filter(
-            is_active=True, deleted_at__isnull=True,
-        )
+        queryset = Brand.objects.filter(deleted_at__isnull=True)
+
+        if not self._includes_inactive():
+            queryset = queryset.filter(is_active=True)
 
         if self.action == 'list':
             # Total active products per brand (issue #911), the same
@@ -90,6 +118,30 @@ class BrandViewSet(PublicReadPermissionMixin, viewsets.ModelViewSet):
             )
 
         return queryset
+
+    def _includes_inactive(self):
+        """Whether this request may reach inactive brands (issue #979).
+
+        Writes and activate/deactivate are permission-gated already and
+        must find an inactive brand. Reads see one only on request
+        (`include_inactive=true`) and only with `view_brand`; everything
+        else, the storefront included, sees active brands only.
+        """
+        if self.action in (
+            'update', 'partial_update', 'destroy', 'activate', 'deactivate',
+        ):
+            return True
+
+        request = getattr(self, 'request', None)
+        if self.action not in ('list', 'retrieve') or request is None:
+            return False
+
+        flag = request.query_params.get('include_inactive', '')
+        return (
+            flag.lower() in ('1', 'true')
+            and request.user.is_authenticated
+            and request.user.has_perm('product_api.view_brand')
+        )
 
     def get_object(self):
         lookup_value = self.kwargs[
@@ -185,3 +237,181 @@ class BrandViewSet(PublicReadPermissionMixin, viewsets.ModelViewSet):
         )
 
         return Response(serializer.data)
+
+    @extend_schema(
+        tags=["Brands"],
+        summary="Brand price range",
+        parameters=[BRAND_LOOKUP_PARAMETER],
+        responses={200: BrandPriceRangeSerializer},
+        filters=False,
+        description=(
+            "Return the minimum and maximum effective selling price "
+            "(product discount and sales campaigns applied) of the "
+            "brand's active products. Upcoming products are excluded. "
+            "Both prices are null when the brand has no eligible product."
+        ),
+    )
+    @action(
+        detail=True,
+        methods=["get"],
+        url_path="price-range",
+        filter_backends=[],
+        pagination_class=None,
+    )
+    def price_range(self, request, id=None):
+        brand = self.get_object()
+
+        serializer = BrandPriceRangeSerializer(get_brand_price_range(brand))
+
+        return Response(serializer.data)
+
+    @extend_schema(
+        tags=["Brands"],
+        summary="Categories of a brand",
+        parameters=[BRAND_LOOKUP_PARAMETER],
+        responses={200: BrandCategorySerializer(many=True)},
+        filters=False,
+        description=(
+            "Return the active categories that hold at least one active "
+            "product of the brand, plus their ancestors, so each one "
+            "can be used as the product list's descendant-inclusive "
+            "`categories` filter with a non-empty result. A plain, "
+            "unpaginated list ordered like the category list."
+        ),
+    )
+    @action(
+        detail=True,
+        methods=["get"],
+        url_path="categories",
+        filter_backends=[],
+        pagination_class=None,
+    )
+    def categories(self, request, id=None):
+        brand = self.get_object()
+
+        serializer = BrandCategorySerializer(
+            get_brand_categories(brand), many=True,
+        )
+
+        return Response(serializer.data)
+
+    @extend_schema(
+        summary="Reorder brands",
+        description=(
+            "Save a new brand order in one transaction. Send the brand "
+            "ids in their new order; a subset (e.g. one admin page) is "
+            "allowed, and those brands keep the positions they hold. "
+            "Active brands are renumbered 1..N. Requires "
+            "`product_api.change_brand`."
+        ),
+        request=BrandReorderSerializer,
+        responses={200: BrandReorderResultSerializer(many=True)},
+    )
+    @action(
+        detail=False,
+        methods=["post"],
+        url_path="reorder",
+        parser_classes=[JSONParser],
+        filter_backends=[],
+        pagination_class=None,
+    )
+    def reorder(self, request):
+        serializer = BrandReorderSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+
+        brands = BrandService.reorder_brands(
+            brand_ids=serializer.validated_data["brand_ids"],
+            user=request.user,
+        )
+
+        return Response(
+            BrandReorderResultSerializer(brands, many=True).data
+        )
+
+    @extend_schema(
+        summary="Deactivate a brand",
+        description=(
+            "Hide the brand from the storefront and from every reader "
+            "that lists active brands. The other active brands are "
+            "renumbered 1..N. Requires `product_api.change_brand`."
+        ),
+        request=None,
+        responses={200: BrandDetailSerializer},
+    )
+    @action(
+        detail=True,
+        methods=["post"],
+        url_path="deactivate",
+        filter_backends=[],
+        pagination_class=None,
+    )
+    def deactivate(self, request, id=None):
+        brand = BrandService.set_active(
+            instance=self.get_object(), is_active=False, user=request.user,
+        )
+        return Response(BrandDetailSerializer(
+            brand, context={"request": request},
+        ).data)
+
+    @extend_schema(
+        summary="Activate a brand",
+        description=(
+            "Show the brand again. It is placed last in the order. "
+            "Requires `product_api.change_brand`."
+        ),
+        request=None,
+        responses={200: BrandDetailSerializer},
+    )
+    @action(
+        detail=True,
+        methods=["post"],
+        url_path="activate",
+        filter_backends=[],
+        pagination_class=None,
+    )
+    def activate(self, request, id=None):
+        brand = BrandService.set_active(
+            instance=self.get_object(), is_active=True, user=request.user,
+        )
+        return Response(BrandDetailSerializer(
+            brand, context={"request": request},
+        ).data)
+
+    @extend_schema(
+        summary="Brand summary counts",
+        description=(
+            "Total, active and inactive brands, and how many have at "
+            "least one active product (`with_products`) or none "
+            "(`without_products`), for the admin brands page and the "
+            "dashboard. Requires `product_api.view_brand`."
+        ),
+        responses={200: BrandSummaryCountsSerializer},
+    )
+    @action(
+        detail=False,
+        methods=["get"],
+        url_path="summary",
+        filter_backends=[],
+        pagination_class=None,
+    )
+    def summary(self, request):
+        # `has_product` is the same Exists as `BrandFilter.no_product`
+        # and the list's `product_count`: active, non-deleted products.
+        counts = Brand.objects.filter(
+            deleted_at__isnull=True,
+        ).annotate(
+            has_product=Exists(
+                Product.objects.filter(
+                    brand=OuterRef('pk'),
+                    is_active=True,
+                    deleted_at__isnull=True,
+                )
+            ),
+        ).aggregate(
+            total=Count('id'),
+            active=Count('id', filter=Q(is_active=True)),
+            inactive=Count('id', filter=Q(is_active=False)),
+            with_products=Count('id', filter=Q(has_product=True)),
+            without_products=Count('id', filter=Q(has_product=False)),
+        )
+        return Response(counts)

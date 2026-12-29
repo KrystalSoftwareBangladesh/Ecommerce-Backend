@@ -158,7 +158,7 @@ Brand represents a product manufacturer or brand name.
 - Slug is auto-generated and cannot be updated (SEO safety)
 - Brand can be soft-deleted (is_active flag)
 - Search available by name and description
-- Publicly readable, authenticated create/update/delete
+- Publicly readable; writes need Django model permissions (issue #975): `add_brand` (create), `change_brand` (update, partial update and `reorder`), `delete_brand` (delete). A signed-in user without them gets 403, a customer included. Existing staff roles need the permissions granted.
 - `GET /api/v1/brands/` (list action only) annotates each brand with
   `product_count` — active, non-deleted products currently linked to
   it (issue #911). This is a plain unscoped total, the same precedent
@@ -168,11 +168,95 @@ Brand represents a product manufacturer or brand name.
   `retrieve`/`create`/`update`/`destroy` do not carry the annotation,
   since `BrandDetailSerializer` and
   `BrandCreateUpdateSerializer` never serialize it.
+- `GET /api/v1/brands/?no_product=true|false` (issue #981) keeps brands
+  with no active, non-deleted product (`true`) or with at least one
+  (`false`), the same products `product_count` counts, so the filtered
+  rows are exactly those showing 0 items. It is an `Exists` subquery (no
+  join) and combines with `is_active`, `search` and `include_inactive`.
 - `GET /api/v1/products/?brands=<id>,<id>,...` additionally accepts
   the sentinel `0` meaning "no brand assigned" (`Product.brand` is a
   nullable FK), combinable with real ids in the same comma-separated
   value, e.g. `?brands=0,3,7` matches unbranded products plus brands 3
   and 7. See `ProductFilter.filter_brands`.
+
+#### Reordering brands
+
+`POST /api/v1/brands/reorder/` (issue #973), JSON body
+`{"brand_ids": [3, 1, 2]}`, behind `product_api.change_brand` (the rest of
+the brand writes are unchanged: any authenticated user).
+
+- The ids are the requested order of some **active** brands: all of them,
+  or a subset such as one admin page. The given brands take the positions
+  they already hold, in the requested order; every other brand keeps its
+  relative position.
+- It runs in one transaction under a row lock: any unknown, inactive or
+  deleted id, or a repeated id, rejects the whole request (400) and
+  nothing changes.
+- Active brands are then numbered `1..N`, so gaps and duplicate
+  `display_order` values are repaired as a side effect. Only brands whose
+  value changed are written (and stamped `updated_by`/`updated_at`).
+- Returns the given brands, in their new order, as `{id, display_order}`.
+- It replaces the client sending one `PATCH` per brand to reorder.
+
+#### Activating and deactivating a brand
+
+A brand is deleted for good (below) or set inactive and later active again
+(issue #979). `is_active` is not writable through create/update.
+
+- `POST /api/v1/brands/{id}/deactivate/` and `.../activate/` (`change_brand`)
+  switch it; repeating one changes nothing. Both renumber the other active
+  brands `1..N`; an activated brand is placed last, a deactivated one keeps
+  a stale number that means nothing until it is activated.
+- An inactive brand is hidden from every reader of active brands: the
+  public list, detail, `price-range`, `categories`, brands-by-category, the
+  sitemap and the product, bulk and campaign brand pickers. Its products
+  keep their brand link and stay on sale.
+- `GET /api/v1/brands/` and `/{id}/` with `include_inactive=true` also
+  return inactive brands, but only for a user with `view_brand` (ignored
+  otherwise); `is_active=true|false` then filters. Update and delete reach
+  an inactive brand under their own permissions; a `display_order` sent for
+  an inactive brand is ignored.
+- `GET /api/v1/brands/summary/` (`view_brand`) returns `total`, `active`
+  and `inactive` over all brands, for the admin summary cards, plus
+  `with_products` and `without_products` (issue #983): brands with at least
+  one active, non-deleted product, or none, the same products as
+  `product_count` and the `no_product` filter. They are counted over every
+  brand, active or not, so they add up to `total` and `without_products`
+  equals the rows of `?include_inactive=true&no_product=true`.
+
+#### Deleting a brand
+
+`DELETE /api/v1/brands/{id}/` (`delete_brand`, issue #977) removes the
+brand's row (`Product.brand` is set to null, the products stay) and, in
+the same transaction, renumbers the remaining active brands `1..N` in
+their current order, so a delete never leaves a gap in `display_order`.
+Only brands whose number changes are written. It also repairs gaps and
+duplicates stored earlier, like the reorder endpoint.
+
+#### Brand page endpoints
+
+Two public, read-only endpoints (issue #969) give the storefront brand
+page (`/brand/<slug>`) the same filters as the category page. `{brand}` is
+an id or a slug; an unknown, inactive or deleted brand is a 404.
+
+- `GET /api/v1/brands/{brand}/price-range/` returns `brand_id`,
+  `min_price` and `max_price` over the brand's active, non-deleted,
+  non-upcoming products, both `null` when none qualify. It shares one
+  function, `get_storefront_price_range`, with the category price range
+  (`GET /api/v1/categories/{id}/price-range/`), so the two cannot drift.
+  Prices are the *effective* price (product discount and live sales
+  campaigns applied), the same value the product list, price filter and
+  price sort use.
+- `GET /api/v1/brands/{brand}/categories/` returns, as a plain
+  unpaginated list ordered like the category list, every active category
+  that directly holds at least one active product of the brand **plus all
+  of their ancestors** (`id`, `name`, `slug`, `parent`). The product
+  list's `categories` filter is descendant-inclusive (issue #905), so
+  every returned category gives a non-empty
+  `?brands=<id>&categories=<category id>` list. Inactive and deleted
+  categories are left out.
+- `GET /api/v1/products/attribute-facets/?brands=<id>` is scoped to the
+  brand, since it shares the product list's filter set.
 
 ### Product attributes
 
@@ -303,6 +387,94 @@ had it. Recording is unchanged (every price change on create/update
 writes a history row, visible in the Django admin); only the read was
 removed. No permission governs it.
 
+### Product discount prices
+
+Issue #955. A product can carry one discount, as a flat amount or a
+percentage, permanent or scheduled. `current_selling_price` stays the
+**regular** price; the price a customer sees and pays is the **effective
+price**, worked out by the backend on every request.
+
+**Data.** `Product.discount_type` (`FLAT` / `PERCENTAGE`, empty = no
+discount), `discount_value`, and optional `discount_starts_at` /
+`discount_ends_at`. A discount with no dates is *permanent*; a *scheduled*
+one has both dates, and the end must be after the start. Times are stored
+in UTC like every other timestamp; the admin form sends the browser's
+local time with its offset. Nothing about a discount is ever written to the
+price history, which records only changes to the regular price.
+
+**Effective price.** One rule, in `product_api/services/pricing.py`
+(a Python function for single products and a matching database expression
+for sorting, filters and ranges):
+
+- The discount applies when it is set, `starts_at <= now < ends_at` (a
+  missing date is open on that side), the product is not upcoming and not
+  flagged out of stock.
+- Flat: `price - value`. Percentage: `price - price * value / 100`. The
+  result is rounded to 2 decimals, half up.
+- If the result is not above 0 or not below the regular price (for example
+  staff lowered the regular price under a flat amount), the discount is
+  treated as not applying and the product sells at its regular price. It is
+  never an error at checkout.
+- Expiry needs no background job: the clock is checked on every request, so
+  a discount ends exactly at its end time.
+
+**Limits when setting.** A percentage is above 0 and below 100. A flat
+amount is above 0 and below the current regular price. A product that is
+upcoming or out of stock cannot be given a discount (400). A discount is
+per product, never per variant, and applies to every customer.
+
+**Keeping the flags honest.** If a discounted product is later flagged
+upcoming or out of stock, the stored discount is kept but not applied or
+shown; clearing the flag brings it back if it has not expired.
+
+**Where the effective price is used.** Product list and detail
+(`effective_price`, `discount_percent`, `discount_ends_at`, `is_on_sale`
+next to the unchanged `current_selling_price`), the cart (lines and
+subtotal), checkout validation and order creation, the shipping free-shipping
+threshold subtotal, the category price range, price sorting, System Builder
+lists, the customer activity report and the price watch comparison. The
+`is_zero` filter and the products overview's zero-price count stay on the
+regular price: they are data-quality checks. `discount_percent` is the saving
+as a whole percent, rounded down. For a consumer who cannot see an upcoming
+product's price (see [Upcoming products](#upcoming-products-price-hidden)),
+`effective_price`, `discount_percent`, `discount_ends_at` and `is_on_sale`
+carry nothing.
+
+**Orders.** `SaleItem.unit_price` is the price actually paid (the effective
+price when the order was placed) and the new nullable
+`SaleItem.original_unit_price` is the regular price at that moment, recorded
+on every storefront order line (equal to `unit_price` when nothing was
+discounted). Order totals, `discount_amount` (reserved for order-level
+discounts) and accounting are unchanged and use the paid price. Orders placed
+before this feature, and staff-created orders, have no original price. The invoice shows the original
+price struck through and a "You saved" line when an item has one, as
+information only. Staff replacing the items of an existing order supply their
+own prices and drop the original.
+
+**Campaigns.** A live [sales campaign](#sales-campaigns) takes priority over
+a product's own discount (campaign price, then own discount, then regular
+price). The rules above are unchanged for products outside a live campaign.
+
+**Who can change it.** Only holders of the new
+`product_api.set_product_discount` permission, through dedicated endpoints;
+the normal product create/update ignores the discount fields.
+`GET /api/v1/products/{id}/` returns the raw discount settings
+(`discount_type`, `discount_value`, `discount_starts_at`,
+`discount_ends_at`) only to such a user, so a scheduled sale is never
+revealed early.
+
+- `PUT /api/v1/products/{id}/discount/` sets or replaces it;
+  `DELETE` on the same URL removes it.
+- `POST /api/v1/products/bulk-set-discount/` and `.../bulk-remove-discount/`
+  take 1-100 product ids and optional `dry_run`. They are all-or-nothing in
+  one transaction; any product that cannot take the change makes the request
+  a 400 whose `errors.blocked` lists each product with its `reason`
+  (`UPCOMING`, `OUT_OF_STOCK`, `AMOUNT_NOT_BELOW_PRICE`, `NO_EFFECT`), and
+  `dry_run` returns the same report as a 200 without writing. Bulk remove
+  lists products without a discount under `unchanged`.
+- `GET /api/v1/products/?on_sale=true|false` filters by whether a discount is
+  applying now.
+
 ### Upcoming products (price hidden)
 
 `Product.is_upcoming` (issue #803) marks an upcoming product: it is
@@ -327,6 +499,15 @@ price sort. One helper, `product_api.utils.price_visibility.
 can_see_upcoming_prices`, holds the rule for the serializers and the sort.
 
 The `is_zero` filter must not leak it either (issue #871): for a consumer who cannot see the price, `is_zero` only ever matches non-upcoming products (`is_zero=true` never returns an upcoming product, `is_zero=false` never excludes one), so `?is_upcoming=true&is_zero=true` reveals nothing. A user holding `change_product` keeps the true filter.
+
+#### Price filter (`min_price`, `max_price`)
+
+`GET /api/v1/products/` (and `attribute-facets/`, which shares the filter set) takes `min_price` and `max_price` (issue #971), the storefront price slider's bounds. They match the category and brand price-range endpoints, so the slider ends and the results agree: filtering by a range's own `min_price` and `max_price` returns every product that range covered.
+
+- The comparison is on the *effective* price (the product's own discount and any live campaign applied), never the regular price, through `effective_price_expression()`, the same value the price sort and `get_storefront_price_range` use.
+- Bounds are inclusive (`>=` min, `<=` max), optional and independent; a blank value is ignored. A non-numeric, non-finite or negative value is a `400`.
+- For a consumer who cannot see upcoming prices, an active price filter leaves upcoming products out (same principle as `is_zero`, #871, and the price sort, #817), so a hidden price cannot be inferred from which bound includes the product. A user holding `product_api.change_product` filters on the true value.
+- It combines (AND) with every other list filter (`brands`, `categories`, `campaign`, `on_sale`, ...). The camelCase `minPrice`/`maxPrice` some storefronts also send are not read.
 
 Enforced at two points (mirroring
 [Manual out-of-stock override](#manual-out-of-stock-override)):
@@ -2111,6 +2292,253 @@ the exact signals and the generation-keyed cache keys:
   not only menus that reference that page — a menu embeds any PAGE
   item's resolved live state and published path.
 
+## Sales campaigns
+
+> Specified in issue #957, implemented in issue #959. Roadmap for what comes
+> after: [promotions-plan.md](promotions-plan.md).
+
+A **sales campaign** is a named, scheduled promotion that applies one
+discount rule to many products at once, with optional banners and a landing
+page. It lives in the new `campaign_api` app and sits on top of
+[product discount prices](#product-discount-prices); it does not replace
+them. It is unrelated to SMS and email campaigns.
+
+### Lifecycle
+
+A campaign has a stored state (`DRAFT`, `PUBLISHED`, `CANCELLED`) and a
+**phase** worked out from the clock on every request, so no background job
+is needed and a campaign starts and ends exactly on time:
+
+| Phase returned by the API | When |
+|---|---|
+| `DRAFT` | not yet published |
+| `SCHEDULED` | published and `now < start_at` |
+| `LIVE` | published and `start_at <= now < end_at` |
+| `ENDED` | published and `now >= end_at` |
+| `CANCELLED` | cancelled by staff ("end now"), at any point after publishing |
+
+- A campaign needs a start and an end to be published; both are stored in
+  UTC and the admin form sends the browser's local time with its offset.
+  Publishing with `start_now` sets the start to the moment of publishing.
+  There are no open-ended campaigns.
+- Creating a campaign always creates a draft; publishing and cancelling are
+  separate actions behind their own permissions.
+- A **draft** is fully editable. A **scheduled** campaign can be edited
+  (dates are re-checked, see exclusivity; changing the selection rebuilds the
+  stored product list in the same transaction). A **live** campaign can
+  change its name, description, note, banners, CMS page and end time, and can
+  have its product list refreshed; its rule, start and selection are locked
+  so prices do not change under customers mid-campaign. Moving a live
+  campaign's end later runs the same overlap check as rescheduling.
+  Campaigns are edited with `PATCH` only (no `PUT`). **Ended** and **cancelled** campaigns are
+  read-only; they can be cloned. The one exception is unlinking: a `PATCH`
+  that only removes banners (a subset of the linked ones) and/or sets
+  `cms_page` to `null` is accepted, so a page the campaign points at can be
+  deleted. Linking something new or changing any other field is refused
+  (issue #965). A deleted banner is not listed as linked in the campaign
+  detail (issue #967).
+- **Clone** creates a new draft with the same rule, selection and links and
+  no dates. To reuse a campaign, clone it or give a draft new dates.
+- **Delete** is a soft delete and is allowed only for a draft. A campaign
+  that has been published can only be cancelled or left to end, so order
+  history never points at a vanished campaign.
+- Nothing is deleted when a campaign ends or is cancelled. Prices, banners
+  and the landing page simply stop applying (below).
+
+### The rule
+
+One rule per campaign: `discount_type` (`FLAT` or `PERCENTAGE`) and
+`discount_value`, the same limits as a product discount (a percentage is
+above 0 and below 100; a flat amount is above 0). Each product in the
+campaign may carry its own **override** (type and value) that replaces the
+campaign rule for that product only. An override belongs to a hand-picked
+product (it is stored on that selection, so it exists on a draft, survives
+a refresh and is copied by a clone); it is copied onto the stored product
+row at publish and refresh. The campaign-level rule is never copied: it is
+read from the campaign, so editing a scheduled campaign applies at once.
+Rounding is the product discount's: 2 decimals, half up.
+
+### Choosing products
+
+A campaign's products are chosen by any mix of:
+
+- individual products,
+- whole categories (with their sub-categories),
+- brands,
+- plus a list of products to **exclude**.
+
+There is no limit on how many products a campaign covers. The selection is
+turned into a stored product list (`CampaignProduct`) when the campaign is
+published, and again whenever staff use **Refresh products** (allowed while
+scheduled or live). Products added to a category later do not join until
+the list is refreshed; refresh adds new matches and removes products that no
+longer match, but never removes a hand-picked product.
+
+**Preview** (`dry_run`, no write) reports, for a draft, how many products
+match, how many will be discounted, and the products that will be skipped
+with a reason:
+
+| Reason | Meaning |
+|---|---|
+| `UPCOMING` | an upcoming product is never discounted |
+| `OUT_OF_STOCK` | a product flagged out of stock is never discounted |
+| `AMOUNT_NOT_BELOW_PRICE` | the rule would not bring the price above 0 and below the regular price |
+| `IN_OTHER_CAMPAIGN` | already in a published campaign whose dates overlap (the other campaign's name is returned) |
+
+Upcoming, out-of-stock and amount-not-below-price products stay in the
+stored list but are not discounted while the condition holds: a product that
+goes out of stock mid-campaign is simply sold at its non-campaign price
+until the flag is cleared. A product in another campaign (`IN_OTHER_CAMPAIGN`)
+is left out of the stored list.
+
+### One campaign per product at a time
+
+A product can be in **only one published campaign at any moment**.
+Campaigns whose date ranges do not overlap can share a product (December
+and January sales). Exclusivity rules:
+
+- A draft reserves nothing; products are reserved when the campaign is
+  published, and released when it ends or is cancelled.
+- At publish, products already in an overlapping published campaign are left
+  out and reported in the preview and the response; the publish still
+  succeeds. After fixing the dates or the other campaign, **Refresh
+  products** brings them in.
+- Changing the dates of a scheduled campaign, or moving a live campaign's
+  end later, is refused (400, with the clashing products under
+  `errors.conflicts`) if the new range would overlap another campaign on any
+  of its stored products.
+- Publishing needs at least one product that can be discounted (400
+  otherwise, nothing stored), a future end, and both dates (or `start_now`).
+- The rule is enforced in the service inside a transaction with the product
+  rows locked, so two simultaneous publishes cannot both claim a product.
+  There is no database range constraint: the test database is SQLite and
+  Django's exclusion constraint is PostgreSQL-only.
+
+Because of this, a product has at most one campaign at any instant, and the
+price rule needs no tie-break between campaigns.
+
+### Price priority
+
+The effective price (`product_api/services/pricing.py`) gets one more step:
+
+1. **Live campaign price**, when the product is in a `LIVE` campaign and it
+   applies: the product is not upcoming and not out of stock, and the
+   campaign price (rule or override, rounded) is above 0 and below the
+   regular price.
+2. Otherwise the product's **own discount** (unchanged rules).
+3. Otherwise the **regular price**.
+
+The campaign wins even when the product's own discount would be cheaper.
+When the campaign ends or is cancelled, the stored own discount applies again
+(if it is still valid), then the regular price. Nothing is written to the
+product when a campaign starts or ends, so there is nothing to revert: the
+price simply changes with the clock. Price history never records campaign
+prices.
+
+The campaign price is used everywhere the effective price is used: product
+list and detail, cart, checkout validation and order creation, the free
+shipping threshold subtotal, price range, price sorting and the `on_sale`
+filter, System Builder lists, the customer activity report and price watch.
+One function, `product_api.services.pricing.resolve_price`, decides the price,
+its source (`CAMPAIGN`, `PRODUCT_DISCOUNT`, `REGULAR`), the campaign and the
+end moment; the other helpers read it and a SQL expression mirrors it
+(a correlated subquery on the stored product rows, so a list never repeats a
+product), with a test keeping the two in agreement.
+Product list and detail responses carry `effective_price`,
+`discount_percent`, `discount_ends_at` (the campaign's end while one
+applies), `is_on_sale`, and a new `campaign` object (`id`, `name`, `slug`,
+`start_at`, `ends_at`; `null` when no campaign applies). For a consumer who
+cannot see an upcoming product's price these carry nothing, as for discounts.
+Holders of `campaign_api.view_campaign` also get `scheduled_campaign` (the
+published campaign the product is in that has not started, for "In campaign
+X" in the admin); everyone else gets `null`.
+`GET /api/v1/products/?campaign=<slug>` lists the products a live campaign
+discounts now: the same price rule as the price itself, so a product the
+campaign cannot lower (a flat amount reaching zero, no price), and upcoming
+or out-of-stock ones, are left out and the list count equals the number of
+discounted products. An unknown, scheduled or finished campaign lists
+nothing, never the whole catalogue.
+
+### Banners and landing page
+
+- A campaign may link any number of **banners** (`banner_api.Banner`) and one
+  **CMS page** (`cms_api.CmsPage`). A banner is visible when no active
+  campaign links it, or at least one linked campaign is `LIVE` (in addition
+  to the banner's own `start_at` / `end_at`), so a banner shared with a
+  draft clone still shows while the original is live. A linked CMS page is
+  served by the public page list, detail (`path` and `slug`), sitemap and
+  navigation only under the same rule, and these checks run on every request
+  after any cached payload is read, because the clock never invalidates a
+  cache.
+- The landing page is `GET /api/v1/campaigns/public/{slug}/`, served only
+  while the campaign is `LIVE` (404 before and after). It returns the
+  campaign (name, description, rule summary, start, end, linked CMS page path,
+  banner ids). The storefront page at `/campaign/<slug>` shows the CMS page
+  content first, then a countdown and the automatic product grid
+  (`?campaign=<slug>`). A campaign with no CMS page still gets the countdown
+  and the grid.
+- `GET /api/v1/campaigns/public/live/` lists live campaigns (name, slug,
+  `ends_at`) for the footer and the homepage; links appear when a campaign
+  goes live and disappear when it ends, with no hand editing.
+- Linked banners and the CMS page are never modified, unpublished or deleted
+  by a campaign starting or ending: visibility is computed from the campaign
+  window. A CMS page linked to a campaign (or whose subtree is) cannot be
+  deleted, through the API or Wagtail Admin; like a navigation reference, the
+  page-delete guard lists it in the structured `dependencies` response, and it
+  cannot be acknowledged. Deleting a draft campaign clears its page link.
+  Campaign slugs are lowercase, unique case-insensitively (deleted ones
+  included) and never `live` or `public`.
+
+### Campaign counts
+
+The campaign list and detail return two counts: `product_count`, every
+product the selection matched and stored, and `discounted_count`, how many of
+those the campaign actually discounts (not upcoming, not out of stock, and a
+price the rule or the product's override lowers above zero). It is the same
+rule as the price itself, so it equals the size of
+`GET /api/v1/products/?campaign=<slug>` while the campaign is live. The admin
+shows `discounted_count` as the headline number.
+
+A campaign that cannot be published because of missing dates is told which
+date is missing, in words a staff user sees in the dialog ("Start now"), not
+the API field name.
+
+### Orders and invoices
+
+`SaleItem` gets nullable `campaign` (`SET_NULL`) and `campaign_name` (a copy
+of the name at the time of the order). `unit_price` stays the price paid and
+`original_unit_price` the regular price. A line whose price came from a
+campaign shows the campaign name next to the saving in the customer order
+detail (`campaign_name` on each item), the staff sale detail and the invoice
+and order summary PDF. Renaming, ending or cancelling a campaign never
+changes existing orders. It is not shown in public order tracking, the
+packing slip, or the order confirmation email body (the attached invoice
+carries it). Orders placed before this feature, and lines priced by a
+product's own discount, have no campaign.
+
+### Who can manage campaigns
+
+Standard model permissions for `campaign_api.Campaign`
+(`view_campaign`, `add_campaign`, `change_campaign`, `delete_campaign`) plus
+two dedicated permissions: `publish_campaign` (publish and refresh products)
+and `cancel_campaign` ("end now"). They are independent of
+`product_api.set_product_discount`, and holding one never implies another.
+The public endpoints (`/campaigns/public/...`) and the `campaign` fields on
+products need no permission. Raw selection, override and rule details are
+returned by the staff endpoints only.
+
+### Endpoints
+
+| Endpoint | Purpose | Needs |
+|---|---|---|
+| `GET/POST /api/v1/campaigns/` (`?phase=`, `?state=`, `?search=`), `GET/PATCH /api/v1/campaigns/{id}/`, `DELETE` (draft only) | manage campaigns | `view` / `add` / `change` / `delete_campaign` |
+| `POST /api/v1/campaigns/{id}/preview/` | dry-run of the selection and skip reasons | `view_campaign` |
+| `POST /api/v1/campaigns/{id}/publish/` | publish (`start_now` optional) | `publish_campaign` |
+| `POST /api/v1/campaigns/{id}/refresh-products/` | re-resolve the stored product list | `publish_campaign` |
+| `POST /api/v1/campaigns/{id}/cancel/` | end now | `cancel_campaign` |
+| `POST /api/v1/campaigns/{id}/clone/` | new draft from this campaign | `add_campaign` |
+| `GET /api/v1/campaigns/public/live/`, `GET /api/v1/campaigns/public/{slug}/` | storefront | none |
+
 ## Order tracking
 
 `GET /api/v1/sales/track/{invoice_number}/` is a public (unauthenticated)
@@ -2711,8 +3139,14 @@ Customer profile (`customer_api.CustomerProfile`):
 - `convert_customer_to_staff` - required by `POST /api/v1/customers/{id}/convert-to-staff/`
 - `change_customer_phone` - required (with `view_customerprofile`) by `PATCH /api/v1/customers/{id}/phone/`
 
+Campaign (`campaign_api.Campaign`, issue #959):
+
+- `publish_campaign` - required by `POST /api/v1/campaigns/{id}/publish/` and `.../refresh-products/`
+- `cancel_campaign` - required by `POST /api/v1/campaigns/{id}/cancel/`
+
 Product (`product_api.Product`):
 
+- `set_product_discount` - required by every product discount endpoint (`PUT`/`DELETE /api/v1/products/{id}/discount/`, `POST .../bulk-set-discount/` and `.../bulk-remove-discount/`, issue #955) and the only way to see a product's raw discount settings. `change_product` does not grant it and the normal product update ignores the discount fields.
 - `view_product` - required by `GET /api/v1/products/reports/restock-insight/` (issue #873). The report shows stock on hand and units sold, and used to need only a signed-in user, so a self-registered customer could read it.
 
 Analytics (`analytics_api.VisitorHeartbeat`):

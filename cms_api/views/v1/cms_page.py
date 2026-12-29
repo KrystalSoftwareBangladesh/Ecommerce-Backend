@@ -55,6 +55,7 @@ from cms_api.services import (
     rollback_page,
     unpublish_page,
 )
+from campaign_api.services.visibility import hidden_cms_page_ids
 from cms_api.services import cache as cms_cache
 from cms_api.services.preview import KIND_PAGE, PREVIEW_TOKEN_MAX_AGE
 
@@ -433,18 +434,19 @@ class CmsPagePublicViewSet(viewsets.GenericViewSet):
     def list(self, request):
         path = request.query_params.get("path")
         slug = request.query_params.get("slug")
+        # A page linked to a sales campaign is public only while the
+        # campaign is live. Applied after the cache read: the clock
+        # changes visibility without invalidating a cached payload.
+        hidden = hidden_cms_page_ids()
+        rows = [
+            row for row in self._cached_list() if row["id"] not in hidden
+        ]
         if path is None and slug is None:
-            return Response(self._cached_list())
+            return Response(rows)
         if path is not None:
-            row = next(
-                (row for row in self._cached_list() if row["path"] == path),
-                None,
-            )
+            row = next((row for row in rows if row["path"] == path), None)
         else:
-            row = next(
-                (row for row in self._cached_list() if row["slug"] == slug),
-                None,
-            )
+            row = next((row for row in rows if row["slug"] == slug), None)
         if row is None:
             return Response(
                 {"detail": "Not found."},
@@ -487,11 +489,15 @@ class CmsSitemapViewSet(viewsets.GenericViewSet):
     def list(self, request):
         generation, cached = cms_cache.get_sitemap()
         if cached is not None:
-            return Response(cached)
+            hidden = hidden_cms_page_ids()
+            return Response(
+                [row for row in cached if row["id"] not in hidden]
+            )
         pages = [
             page for page in self.get_queryset().order_by("url_path")
             if not published_snapshot(page).seo_noindex
         ]
         data = CmsPagePublicListSerializer(pages, many=True).data
         cms_cache.set_sitemap(generation, data)
-        return Response(data)
+        hidden = hidden_cms_page_ids()
+        return Response([row for row in data if row["id"] not in hidden])

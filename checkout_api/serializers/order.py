@@ -85,6 +85,10 @@ class OrderItemSerializer(serializers.Serializer):
     unit_price = serializers.DecimalField(
         max_digits=15, decimal_places=2
     )
+    original_unit_price = serializers.DecimalField(
+        max_digits=15, decimal_places=2, allow_null=True
+    )
+    campaign_name = serializers.CharField(allow_blank=True)
     line_total = serializers.DecimalField(
         max_digits=15, decimal_places=2
     )
@@ -212,6 +216,8 @@ class OrderDetailSerializer(serializers.Serializer):
                 ),
                 'quantity': item.quantity,
                 'unit_price': item.unit_price,
+                'original_unit_price': item.original_unit_price,
+                'campaign_name': item.campaign_name,
                 'line_total': item.line_total,
             })
         return result

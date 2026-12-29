@@ -87,6 +87,10 @@ Request:
 | `shipping_method_id` | int | yes |
 | `billing_address_id` | int or null | no — one of the customer's active BILLING addresses; omitted or `null` means "same as shipping" (issue #637) |
 
+Item `unit_price` is the product's **effective price** (a product discount that applies now, see
+[Product discount prices](business-rules.md#product-discount-prices)), and the confirmed order keeps it
+as the paid price next to `original_unit_price`, the regular price.
+
 Response **200**, both when the checkout is valid and when it is not:
 
 ```json

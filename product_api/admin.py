@@ -61,6 +61,12 @@ class ProductAdmin(admin.ModelAdmin):
     list_display_links = ['name',]
     list_filter = ['is_active',]
     search_fields = ['name', 'warranty']
+    # A discount is changed only through the API endpoints that need the
+    # set_product_discount permission (issue #955).
+    readonly_fields = [
+        'discount_type', 'discount_value',
+        'discount_starts_at', 'discount_ends_at',
+    ]
 
     def get_categories(self, obj):
         return ", ".join(c.name for c in obj.categories.all())

@@ -1,4 +1,5 @@
 # product_api/services/product.py
+from product_api.services.pricing import live_campaign_rows_prefetch
 from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.db.models import (
@@ -40,6 +41,7 @@ def get_storefront_product_queryset(*, user):
         .select_related("origin", "brand")
         .prefetch_related(
             "categories",
+            live_campaign_rows_prefetch(),
             Prefetch(
                 "images",
                 queryset=default_image_qs,

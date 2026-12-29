@@ -13,9 +13,13 @@ from product_api.models import (
 from category_api.serializers import CategorySummarySerializer
 from product_api.serializers.product_image import ProductDefaultImageSerializer
 from product_api.serializers.brand import BrandSummarySerializer
+from product_api.serializers.campaign_summary import (
+    CampaignSummarySerializer,
+)
 from origin_api.serializers import OriginSummarySerializer
 from product_api.serializers.attribute import ProductAttributeSerializer
 from product_api.utils.price_visibility import can_see_upcoming_prices
+from product_api.services import pricing
 from product_api.services.attribute import (
     get_product_attributes,
     set_product_attribute_values,
@@ -73,12 +77,80 @@ class UpcomingPriceVisibilityMixin:
             return product.current_selling_price
         return None
 
+    # --- Discount prices (issue #955) ---------------------------------
+    # ``current_selling_price`` above stays the regular price; these
+    # report the price a customer pays. An upcoming product's price is
+    # hidden from consumers who cannot see it, so nothing is derived
+    # from it for them either.
+
+    @extend_schema_field(serializers.DecimalField(
+        max_digits=12, decimal_places=2, allow_null=True))
+    def get_effective_price(self, product):
+        if self.upcoming_price_visible(product):
+            return pricing.effective_price(product)
+        return None
+
+    @extend_schema_field(serializers.IntegerField(allow_null=True))
+    def get_discount_percent(self, product):
+        if self.upcoming_price_visible(product):
+            return pricing.discount_percent(product)
+        return None
+
+    @extend_schema_field(serializers.DateTimeField(allow_null=True))
+    def get_discount_ends_at(self, product):
+        if not self.upcoming_price_visible(product):
+            return None
+        result = pricing.resolve_price(product)
+        if result.source != pricing.SOURCE_REGULAR and result.ends_at:
+            return serializers.DateTimeField().to_representation(
+                result.ends_at
+            )
+        return None
+
+    @extend_schema_field(CampaignSummarySerializer(allow_null=True))
+    def get_campaign(self, product):
+        """The live campaign whose price applies to the product now."""
+        if not self.upcoming_price_visible(product):
+            return None
+        result = pricing.resolve_price(product)
+        if result.campaign is None:
+            return None
+        return CampaignSummarySerializer(result.campaign).data
+
+    @extend_schema_field(CampaignSummarySerializer(allow_null=True))
+    def get_scheduled_campaign(self, product):
+        """A scheduled campaign the product is in; staff only."""
+        request = self.context.get('request')
+        user = getattr(request, 'user', None)
+        if not (
+            user and user.is_authenticated
+            and user.has_perm('campaign_api.view_campaign')
+        ):
+            return None
+        campaign = pricing.scheduled_campaign(product)
+        if campaign is None:
+            return None
+        return CampaignSummarySerializer(campaign).data
+
+    @extend_schema_field(serializers.BooleanField())
+    def get_is_on_sale(self, product):
+        return (
+            self.upcoming_price_visible(product)
+            and pricing.discount_applies(product)
+        )
+
 
 class ProductListSerializer(
     UpcomingPriceVisibilityMixin, serializers.ModelSerializer
 ):
     default_image = serializers.SerializerMethodField()
     current_selling_price = serializers.SerializerMethodField()
+    effective_price = serializers.SerializerMethodField()
+    discount_percent = serializers.SerializerMethodField()
+    discount_ends_at = serializers.SerializerMethodField()
+    is_on_sale = serializers.SerializerMethodField()
+    campaign = serializers.SerializerMethodField()
+    scheduled_campaign = serializers.SerializerMethodField()
     origin = OriginSummarySerializer(read_only=True)
     average_rating = serializers.FloatField(read_only=True)
     total_reviews = serializers.IntegerField(read_only=True)
@@ -88,8 +160,11 @@ class ProductListSerializer(
     class Meta:
         model = Product
         fields = [
-            'id', 'name', 'slug', 'current_selling_price', 'default_image',
-            'origin', "average_rating", "total_reviews", "wishlist", "in_cart",
+            'id', 'name', 'slug', 'current_selling_price', 'effective_price',
+            'discount_percent', 'discount_ends_at', 'is_on_sale',
+            'campaign', 'scheduled_campaign',
+            'default_image', 'origin', "average_rating", "total_reviews",
+            "wishlist", "in_cart",
             'short_description', 'is_out_of_stock', 'is_upcoming',
             'warranty',
         ]
@@ -111,6 +186,11 @@ class ProductDetailSerializer(
     origin = OriginSummarySerializer(read_only=True)
     brand = BrandSummarySerializer(read_only=True)
     current_selling_price = serializers.SerializerMethodField()
+    effective_price = serializers.SerializerMethodField()
+    discount_percent = serializers.SerializerMethodField()
+    is_on_sale = serializers.SerializerMethodField()
+    campaign = serializers.SerializerMethodField()
+    scheduled_campaign = serializers.SerializerMethodField()
     wishlist = serializers.BooleanField(read_only=True)
     in_cart = serializers.BooleanField(read_only=True)
     attributes = serializers.SerializerMethodField()
@@ -129,6 +209,27 @@ class ProductDetailSerializer(
     @extend_schema_field(ProductAttributeSerializer(many=True))
     def get_attributes(self, obj):
         return get_product_attributes(obj)
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        # The raw discount settings (a scheduled sale included) are for
+        # staff who can set them; everyone else gets only the computed
+        # price. ``discount_ends_at`` is the one raw field the
+        # storefront needs, and ``get_discount_ends_at`` only reports it
+        # while the discount applies, so it is replaced here.
+        request = self.context.get('request')
+        user = getattr(request, 'user', None)
+        can_set = bool(
+            user and user.is_authenticated
+            and user.has_perm('product_api.set_product_discount')
+        )
+        if not can_set:
+            for field in (
+                'discount_type', 'discount_value', 'discount_starts_at',
+            ):
+                data.pop(field, None)
+            data['discount_ends_at'] = self.get_discount_ends_at(instance)
+        return data
 
 
 class ProductWriteSerializer(serializers.ModelSerializer):

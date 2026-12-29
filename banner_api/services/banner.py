@@ -4,6 +4,7 @@ from django.db.models import Q
 from django.utils import timezone
 
 from banner_api.models import Banner
+from campaign_api.services.visibility import banner_visibility_q
 
 
 class BannerReorderError(Exception):
@@ -22,6 +23,8 @@ def get_available_banners(*, placement=None):
     ).filter(
         Q(start_at__isnull=True) | Q(start_at__lte=now),
         Q(end_at__isnull=True) | Q(end_at__gte=now),
+    ).filter(
+        banner_visibility_q(now),
     ).select_related("placement")
 
     if placement:

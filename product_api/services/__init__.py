@@ -13,6 +13,7 @@ from .product import (
     get_restock_insight,
     get_storefront_product_queryset,
 )
+from .brand_storefront import get_brand_categories, get_brand_price_range
 from .product_brand import bulk_update_product_brand
 from .product_warranty import bulk_update_product_warranty
 from .product_overview import (
@@ -92,6 +93,8 @@ __all__ = [
     'get_attribute_facets',
     'get_product_attributes',
     'get_product_overview',
+    'get_brand_categories',
+    'get_brand_price_range',
     'product_has_image',
     'product_has_category',
     'bulk_update_product_brand',

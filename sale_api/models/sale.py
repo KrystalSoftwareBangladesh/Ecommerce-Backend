@@ -227,6 +227,36 @@ class SaleItem(models.Model):
     )
     quantity = models.PositiveIntegerField()
     unit_price = models.DecimalField(max_digits=15, decimal_places=2)
+    original_unit_price = models.DecimalField(
+        max_digits=15,
+        decimal_places=2,
+        null=True,
+        blank=True,
+        help_text=(
+            "The product's regular price when a storefront order was "
+            "placed, kept next to unit_price (the price paid) so a "
+            "discount can be shown. Recorded on every storefront order "
+            "line, equal to unit_price when nothing was discounted; "
+            "empty for staff-created orders and orders placed before it "
+            "existed."
+        ),
+    )
+    campaign = models.ForeignKey(
+        'campaign_api.Campaign',
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name='sale_items',
+    )
+    campaign_name = models.CharField(
+        max_length=200,
+        blank=True,
+        default='',
+        help_text=(
+            "Name of the sales campaign whose price this line was sold "
+            "at, copied when the order was placed. Empty otherwise."
+        ),
+    )
     line_total = models.DecimalField(max_digits=15, decimal_places=2)
 
     class Meta:

@@ -1,20 +1,9 @@
 # shipping_api/services/shipping.py
 import decimal
 
-from django.db.models import (
-    DecimalField,
-    ExpressionWrapper,
-    F,
-    Q,
-    Sum,
-    Value,
-)
-from django.db.models.functions import Coalesce
-
 from rest_framework.exceptions import ValidationError
 
-from cart_api.models import Cart
-from cart_api.services.cart import get_active_cart
+from cart_api.services.cart import get_active_cart, get_cart_subtotal
 from customer_api.models import CustomerAddress
 
 from shipping_api.models import (
@@ -124,37 +113,9 @@ def _get_cart_subtotal(*, user):
             "No active cart found."
         )
 
-    cart_data = (
-        Cart.objects.filter(pk=cart.pk)
-        .annotate(
-            subtotal=Coalesce(
-                Sum(
-                    ExpressionWrapper(
-                        F("cart_items__quantity")
-                        * F(
-                            "cart_items__product"
-                            "__current_selling_price"
-                        ),
-                        output_field=DecimalField(
-                            max_digits=12,
-                            decimal_places=2,
-                        ),
-                    ),
-                    filter=Q(cart_items__is_active=True),
-                ),
-                Value(
-                    decimal.Decimal("0.00"),
-                    output_field=DecimalField(
-                        max_digits=12,
-                        decimal_places=2,
-                    ),
-                ),
-            ),
-        )
-        .first()
-    )
-
-    return cart_data, cart_data.subtotal
+    # At each product's effective price, in Python, like checkout
+    # (issue #955), so the free-shipping threshold sees what is charged.
+    return cart, get_cart_subtotal(cart)
 
 
 def get_shipping_options(*, user, address_id):

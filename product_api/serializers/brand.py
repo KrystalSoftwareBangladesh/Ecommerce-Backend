@@ -1,6 +1,8 @@
 # product_api/serializers/brand.py
 from rest_framework import serializers
 
+from category_api.models import Category
+from category_api.serializers.category import CategorySummarySerializer
 from product_api.services import BrandService
 
 from product_api.models import Brand
@@ -124,3 +126,51 @@ class BrandSummarySerializer(serializers.ModelSerializer):
         fields = [
             'id', 'name', 'slug',
         ]
+
+
+class BrandCategorySerializer(CategorySummarySerializer):
+    """A category offered as a filter on the brand page (issue #969)."""
+
+    class Meta(CategorySummarySerializer.Meta):
+        model = Category
+        fields = CategorySummarySerializer.Meta.fields + ["parent"]
+        read_only_fields = fields
+
+
+class BrandPriceRangeSerializer(serializers.Serializer):
+    brand_id = serializers.IntegerField()
+    min_price = serializers.DecimalField(
+        max_digits=12,
+        decimal_places=2,
+        allow_null=True,
+    )
+    max_price = serializers.DecimalField(
+        max_digits=12,
+        decimal_places=2,
+        allow_null=True,
+    )
+
+
+class BrandReorderSerializer(serializers.Serializer):
+    brand_ids = serializers.ListField(
+        child=serializers.IntegerField(min_value=1),
+        allow_empty=False,
+        max_length=1000,
+        help_text=(
+            "Brand ids in their new order. May be a subset (e.g. one "
+            "admin page): those brands keep the positions they hold."
+        ),
+    )
+
+
+class BrandReorderResultSerializer(serializers.Serializer):
+    id = serializers.IntegerField()
+    display_order = serializers.IntegerField()
+
+
+class BrandSummaryCountsSerializer(serializers.Serializer):
+    total = serializers.IntegerField()
+    active = serializers.IntegerField()
+    inactive = serializers.IntegerField()
+    with_products = serializers.IntegerField()
+    without_products = serializers.IntegerField()

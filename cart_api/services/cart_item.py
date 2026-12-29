@@ -8,6 +8,7 @@ from EcommerceBackend.core.choices import CartStatus
 from cart_api.models import CartItem
 from cart_api.services.cart import get_or_create_active_cart
 from product_api.models import ProductImage
+from product_api.services.pricing import live_campaign_rows_prefetch
 
 
 def list_cart_items(*, user):
@@ -26,6 +27,7 @@ def list_cart_items(*, user):
         cart.cart_items.filter(is_active=True)
         .select_related("product")
         .prefetch_related(
+            live_campaign_rows_prefetch(prefix="product__"),
             Prefetch(
                 "product__images",
                 queryset=default_image_qs,
