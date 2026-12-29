@@ -963,7 +963,9 @@ class BrandActiveTests(TestCase):
         response = self.client.get('/api/v1/brands/summary/')
         self.assertEqual(response.status_code, 200)
         self.assertEqual(
-            dict(response.data), {'total': 4, 'active': 3, 'inactive': 1},
+            dict(response.data),
+            {'total': 4, 'active': 3, 'inactive': 1,
+             'with_products': 0, 'without_products': 4},
         )
 
     def test_permissions(self):
@@ -1067,6 +1069,32 @@ class BrandNoProductFilterTests(TestCase):
         self.assertEqual(
             self._names(''), ['Empty', 'Full', 'Gone', 'Off'],
         )
+
+
+class BrandSummaryProductCountsTests(BrandNoProductFilterTests):
+    """`with_products` / `without_products` match the filter (#983)."""
+
+    def test_counts_split_every_brand_once(self):
+        response = self.client.get('/api/v1/brands/summary/')
+        self.assertEqual(response.status_code, 200)
+        data = response.data
+        self.assertEqual(data['total'], 5)
+        self.assertEqual(data['with_products'], 1)
+        self.assertEqual(data['without_products'], 4)
+        self.assertEqual(
+            data['with_products'] + data['without_products'], data['total'],
+        )
+
+    def test_without_products_equals_the_filtered_list(self):
+        summary = self.client.get('/api/v1/brands/summary/').data
+        listed = self.client.get(
+            '/api/v1/brands/?include_inactive=true&no_product=true'
+        ).data
+        self.assertEqual(summary['without_products'], listed['count'])
+        listed = self.client.get(
+            '/api/v1/brands/?include_inactive=true&no_product=false'
+        ).data
+        self.assertEqual(summary['with_products'], listed['count'])
 
 
 class ProductIsZeroUpcomingPriceTests(TestCase):

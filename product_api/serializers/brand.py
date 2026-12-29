@@ -172,3 +172,5 @@ class BrandSummaryCountsSerializer(serializers.Serializer):
     total = serializers.IntegerField()
     active = serializers.IntegerField()
     inactive = serializers.IntegerField()
+    with_products = serializers.IntegerField()
+    without_products = serializers.IntegerField()

@@ -217,7 +217,12 @@ A brand is deleted for good (below) or set inactive and later active again
   an inactive brand under their own permissions; a `display_order` sent for
   an inactive brand is ignored.
 - `GET /api/v1/brands/summary/` (`view_brand`) returns `total`, `active`
-  and `inactive` over all brands, for the admin summary cards.
+  and `inactive` over all brands, for the admin summary cards, plus
+  `with_products` and `without_products` (issue #983): brands with at least
+  one active, non-deleted product, or none, the same products as
+  `product_count` and the `no_product` filter. They are counted over every
+  brand, active or not, so they add up to `total` and `without_products`
+  equals the rows of `?include_inactive=true&no_product=true`.
 
 #### Deleting a brand
 

@@ -1,5 +1,5 @@
 # product_api/views/v1/brand.py
-from django.db.models import Count, Q
+from django.db.models import Count, Exists, OuterRef, Q
 from rest_framework import viewsets
 from rest_framework.filters import SearchFilter, OrderingFilter
 from rest_framework.parsers import JSONParser, MultiPartParser, FormParser
@@ -21,7 +21,7 @@ from EcommerceBackend.core.permission import (
 
 from category_api.services import get_category_descendant_ids
 from product_api.filters import BrandFilter
-from product_api.models import Brand
+from product_api.models import Brand, Product
 from category_api.models import Category
 from product_api.serializers import (
     BrandListSerializer,
@@ -380,8 +380,10 @@ class BrandViewSet(PublicReadPermissionMixin, viewsets.ModelViewSet):
     @extend_schema(
         summary="Brand summary counts",
         description=(
-            "Total, active and inactive brands, for the admin brands "
-            "page. Requires `product_api.view_brand`."
+            "Total, active and inactive brands, and how many have at "
+            "least one active product (`with_products`) or none "
+            "(`without_products`), for the admin brands page and the "
+            "dashboard. Requires `product_api.view_brand`."
         ),
         responses={200: BrandSummaryCountsSerializer},
     )
@@ -393,9 +395,23 @@ class BrandViewSet(PublicReadPermissionMixin, viewsets.ModelViewSet):
         pagination_class=None,
     )
     def summary(self, request):
-        counts = Brand.objects.filter(deleted_at__isnull=True).aggregate(
+        # `has_product` is the same Exists as `BrandFilter.no_product`
+        # and the list's `product_count`: active, non-deleted products.
+        counts = Brand.objects.filter(
+            deleted_at__isnull=True,
+        ).annotate(
+            has_product=Exists(
+                Product.objects.filter(
+                    brand=OuterRef('pk'),
+                    is_active=True,
+                    deleted_at__isnull=True,
+                )
+            ),
+        ).aggregate(
             total=Count('id'),
             active=Count('id', filter=Q(is_active=True)),
             inactive=Count('id', filter=Q(is_active=False)),
+            with_products=Count('id', filter=Q(has_product=True)),
+            without_products=Count('id', filter=Q(has_product=False)),
         )
         return Response(counts)
