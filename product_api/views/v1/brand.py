@@ -93,6 +93,9 @@ class BrandViewSet(PublicReadPermissionMixin, viewsets.ModelViewSet):
     lookup_url_kwarg = "id"
     lookup_value_regex = r"[^/]+"
 
+    def perform_destroy(self, instance):
+        BrandService.delete_brand(instance=instance, user=self.request.user)
+
     def get_queryset(self):
         queryset = Brand.objects.filter(
             is_active=True, deleted_at__isnull=True,
