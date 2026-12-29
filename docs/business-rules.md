@@ -168,6 +168,11 @@ Brand represents a product manufacturer or brand name.
   `retrieve`/`create`/`update`/`destroy` do not carry the annotation,
   since `BrandDetailSerializer` and
   `BrandCreateUpdateSerializer` never serialize it.
+- `GET /api/v1/brands/?no_product=true|false` (issue #981) keeps brands
+  with no active, non-deleted product (`true`) or with at least one
+  (`false`), the same products `product_count` counts, so the filtered
+  rows are exactly those showing 0 items. It is an `Exists` subquery (no
+  join) and combines with `is_active`, `search` and `include_inactive`.
 - `GET /api/v1/products/?brands=<id>,<id>,...` additionally accepts
   the sentinel `0` meaning "no brand assigned" (`Product.brand` is a
   nullable FK), combinable with real ids in the same comma-separated
