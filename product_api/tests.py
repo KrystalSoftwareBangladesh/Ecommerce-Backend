@@ -985,6 +985,90 @@ class BrandActiveTests(TestCase):
         self.assertTrue(self.brands[0].is_active)
 
 
+class BrandNoProductFilterTests(TestCase):
+    """`no_product` on the brand list matches product_count == 0 (#981)."""
+
+    def setUp(self):
+        self.client = APIClient()
+        self.staff = get_user_model().objects.create_user(
+            email='brand-noproduct-staff@example.com',
+            username='brand-noproduct-staff', password='secret123',
+        )
+        self.staff.user_permissions.add(
+            Permission.objects.get(codename='view_brand')
+        )
+        self.client.force_authenticate(user=self.staff)
+        self.full = Brand.objects.create(name='Full', slug='full')
+        self.empty = Brand.objects.create(name='Empty', slug='empty')
+        self.only_deleted = Brand.objects.create(name='Gone', slug='gone')
+        self.inactive_only = Brand.objects.create(name='Off', slug='off')
+        self.paused = Brand.objects.create(name='Paused', slug='paused')
+        self.paused.is_active = False
+        self.paused.save()
+        Product.objects.create(
+            name='P1', slug='p1', current_selling_price='1.00',
+            brand=self.full,
+        )
+        Product.objects.create(
+            name='P2', slug='p2', current_selling_price='1.00',
+            brand=self.full,
+        )
+        deleted = Product.objects.create(
+            name='P3', slug='p3', current_selling_price='1.00',
+            brand=self.only_deleted,
+        )
+        deleted.soft_delete()
+        off = Product.objects.create(
+            name='P4', slug='p4', current_selling_price='1.00',
+            brand=self.inactive_only,
+        )
+        off.is_active = False
+        off.save()
+
+    def _names(self, query):
+        response = self.client.get(f'/api/v1/brands/?{query}')
+        self.assertEqual(response.status_code, 200)
+        return sorted(b['name'] for b in response.data['results'])
+
+    def test_true_keeps_brands_without_an_active_product(self):
+        self.assertEqual(
+            self._names('no_product=true'), ['Empty', 'Gone', 'Off'],
+        )
+
+    def test_false_keeps_brands_with_a_product(self):
+        self.assertEqual(self._names('no_product=false'), ['Full'])
+
+    def test_matches_the_product_count_shown_in_the_list(self):
+        response = self.client.get('/api/v1/brands/?no_product=true')
+        self.assertEqual(
+            {b['product_count'] for b in response.data['results']}, {0},
+        )
+
+    def test_rows_are_not_duplicated_by_several_products(self):
+        response = self.client.get('/api/v1/brands/?no_product=false')
+        self.assertEqual(response.data['count'], 1)
+
+    def test_combines_with_inactive_and_search(self):
+        self.assertEqual(
+            self._names('include_inactive=true&no_product=true'),
+            ['Empty', 'Gone', 'Off', 'Paused'],
+        )
+        self.assertEqual(
+            self._names(
+                'include_inactive=true&no_product=true&is_active=false'
+            ),
+            ['Paused'],
+        )
+        self.assertEqual(
+            self._names('no_product=true&search=emp'), ['Empty'],
+        )
+
+    def test_omitted_returns_every_active_brand(self):
+        self.assertEqual(
+            self._names(''), ['Empty', 'Full', 'Gone', 'Off'],
+        )
+
+
 class ProductIsZeroUpcomingPriceTests(TestCase):
     """The is_zero filter must not reveal a hidden upcoming price."""
 
