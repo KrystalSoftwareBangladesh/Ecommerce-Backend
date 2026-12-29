@@ -166,3 +166,9 @@ class BrandReorderSerializer(serializers.Serializer):
 class BrandReorderResultSerializer(serializers.Serializer):
     id = serializers.IntegerField()
     display_order = serializers.IntegerField()
+
+
+class BrandSummaryCountsSerializer(serializers.Serializer):
+    total = serializers.IntegerField()
+    active = serializers.IntegerField()
+    inactive = serializers.IntegerField()

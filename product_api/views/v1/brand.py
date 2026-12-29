@@ -31,6 +31,7 @@ from product_api.serializers import (
     BrandPriceRangeSerializer,
     BrandReorderSerializer,
     BrandReorderResultSerializer,
+    BrandSummaryCountsSerializer,
 )
 from product_api.services import (
     BrandService,
@@ -88,6 +89,9 @@ class BrandViewSet(PublicReadPermissionMixin, viewsets.ModelViewSet):
     permission_classes = [ModelPermissionAccess]
     custom_permissions = {
         "reorder": "change_brand",
+        "activate": "change_brand",
+        "deactivate": "change_brand",
+        "summary": "view_brand",
     }
     lookup_field = "id"
     lookup_url_kwarg = "id"
@@ -97,9 +101,10 @@ class BrandViewSet(PublicReadPermissionMixin, viewsets.ModelViewSet):
         BrandService.delete_brand(instance=instance, user=self.request.user)
 
     def get_queryset(self):
-        queryset = Brand.objects.filter(
-            is_active=True, deleted_at__isnull=True,
-        )
+        queryset = Brand.objects.filter(deleted_at__isnull=True)
+
+        if not self._includes_inactive():
+            queryset = queryset.filter(is_active=True)
 
         if self.action == 'list':
             # Total active products per brand (issue #911), the same
@@ -114,6 +119,30 @@ class BrandViewSet(PublicReadPermissionMixin, viewsets.ModelViewSet):
             )
 
         return queryset
+
+    def _includes_inactive(self):
+        """Whether this request may reach inactive brands (issue #979).
+
+        Writes and activate/deactivate are permission-gated already and
+        must find an inactive brand. Reads see one only on request
+        (`include_inactive=true`) and only with `view_brand`; everything
+        else, the storefront included, sees active brands only.
+        """
+        if self.action in (
+            'update', 'partial_update', 'destroy', 'activate', 'deactivate',
+        ):
+            return True
+
+        request = getattr(self, 'request', None)
+        if self.action not in ('list', 'retrieve') or request is None:
+            return False
+
+        flag = request.query_params.get('include_inactive', '')
+        return (
+            flag.lower() in ('1', 'true')
+            and request.user.is_authenticated
+            and request.user.has_perm('product_api.view_brand')
+        )
 
     def get_object(self):
         lookup_value = self.kwargs[
@@ -299,3 +328,75 @@ class BrandViewSet(PublicReadPermissionMixin, viewsets.ModelViewSet):
         return Response(
             BrandReorderResultSerializer(brands, many=True).data
         )
+
+    @extend_schema(
+        summary="Deactivate a brand",
+        description=(
+            "Hide the brand from the storefront and from every reader "
+            "that lists active brands. The other active brands are "
+            "renumbered 1..N. Requires `product_api.change_brand`."
+        ),
+        request=None,
+        responses={200: BrandDetailSerializer},
+    )
+    @action(
+        detail=True,
+        methods=["post"],
+        url_path="deactivate",
+        filter_backends=[],
+        pagination_class=None,
+    )
+    def deactivate(self, request, id=None):
+        brand = BrandService.set_active(
+            instance=self.get_object(), is_active=False, user=request.user,
+        )
+        return Response(BrandDetailSerializer(
+            brand, context={"request": request},
+        ).data)
+
+    @extend_schema(
+        summary="Activate a brand",
+        description=(
+            "Show the brand again. It is placed last in the order. "
+            "Requires `product_api.change_brand`."
+        ),
+        request=None,
+        responses={200: BrandDetailSerializer},
+    )
+    @action(
+        detail=True,
+        methods=["post"],
+        url_path="activate",
+        filter_backends=[],
+        pagination_class=None,
+    )
+    def activate(self, request, id=None):
+        brand = BrandService.set_active(
+            instance=self.get_object(), is_active=True, user=request.user,
+        )
+        return Response(BrandDetailSerializer(
+            brand, context={"request": request},
+        ).data)
+
+    @extend_schema(
+        summary="Brand summary counts",
+        description=(
+            "Total, active and inactive brands, for the admin brands "
+            "page. Requires `product_api.view_brand`."
+        ),
+        responses={200: BrandSummaryCountsSerializer},
+    )
+    @action(
+        detail=False,
+        methods=["get"],
+        url_path="summary",
+        filter_backends=[],
+        pagination_class=None,
+    )
+    def summary(self, request):
+        counts = Brand.objects.filter(deleted_at__isnull=True).aggregate(
+            total=Count('id'),
+            active=Count('id', filter=Q(is_active=True)),
+            inactive=Count('id', filter=Q(is_active=False)),
+        )
+        return Response(counts)

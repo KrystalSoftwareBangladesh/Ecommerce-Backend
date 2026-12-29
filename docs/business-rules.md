@@ -193,6 +193,27 @@ the brand writes are unchanged: any authenticated user).
 - Returns the given brands, in their new order, as `{id, display_order}`.
 - It replaces the client sending one `PATCH` per brand to reorder.
 
+#### Activating and deactivating a brand
+
+A brand is deleted for good (below) or set inactive and later active again
+(issue #979). `is_active` is not writable through create/update.
+
+- `POST /api/v1/brands/{id}/deactivate/` and `.../activate/` (`change_brand`)
+  switch it; repeating one changes nothing. Both renumber the other active
+  brands `1..N`; an activated brand is placed last, a deactivated one keeps
+  a stale number that means nothing until it is activated.
+- An inactive brand is hidden from every reader of active brands: the
+  public list, detail, `price-range`, `categories`, brands-by-category, the
+  sitemap and the product, bulk and campaign brand pickers. Its products
+  keep their brand link and stay on sale.
+- `GET /api/v1/brands/` and `/{id}/` with `include_inactive=true` also
+  return inactive brands, but only for a user with `view_brand` (ignored
+  otherwise); `is_active=true|false` then filters. Update and delete reach
+  an inactive brand under their own permissions; a `display_order` sent for
+  an inactive brand is ignored.
+- `GET /api/v1/brands/summary/` (`view_brand`) returns `total`, `active`
+  and `inactive` over all brands, for the admin summary cards.
+
 #### Deleting a brand
 
 `DELETE /api/v1/brands/{id}/` (`delete_brand`, issue #977) removes the

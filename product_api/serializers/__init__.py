@@ -37,6 +37,7 @@ from .brand import (
     BrandPriceRangeSerializer,
     BrandReorderSerializer,
     BrandReorderResultSerializer,
+    BrandSummaryCountsSerializer,
 )
 from .product_image import (
     ProductImageProductSummarySerializer,
@@ -99,6 +100,7 @@ __all__ = [
     "BrandPriceRangeSerializer",
     "BrandReorderSerializer",
     "BrandReorderResultSerializer",
+    "BrandSummaryCountsSerializer",
     "ProductDefaultImageSerializer",
     "ProductImageListSerializer",
     "ProductImageDetailSerializer",
