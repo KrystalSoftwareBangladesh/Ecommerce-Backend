@@ -830,6 +830,161 @@ class BrandDeleteOrderTests(TestCase):
         )
 
 
+class BrandActiveTests(TestCase):
+    """Activate, deactivate, include_inactive and summary (#979)."""
+
+    def setUp(self):
+        User = get_user_model()
+        self.client = APIClient()
+        self.staff = User.objects.create_user(
+            email='brand-active-staff@example.com',
+            username='brand-active-staff', password='secret123',
+        )
+        self.staff.user_permissions.add(*Permission.objects.filter(
+            codename__in=['view_brand', 'change_brand', 'delete_brand'],
+        ))
+        self.customer = User.objects.create_user(
+            email='brand-active-customer@example.com',
+            username='brand-active-customer', password='secret123',
+        )
+        self.brands = [
+            Brand.objects.create(
+                name=f'Brand {n}', slug=f'brand-{n}', display_order=n,
+            )
+            for n in range(1, 5)
+        ]
+        self.client.force_authenticate(user=self.staff)
+
+    def _active_order(self):
+        return list(
+            Brand.objects.filter(is_active=True)
+            .order_by('display_order', 'id')
+            .values_list('name', 'display_order')
+        )
+
+    def _post(self, brand, action):
+        return self.client.post(f'/api/v1/brands/{brand.id}/{action}/')
+
+    def test_deactivate_hides_the_brand_and_closes_the_gap(self):
+        response = self._post(self.brands[1], 'deactivate')
+        self.assertEqual(response.status_code, 200)
+        self.assertFalse(response.data['is_active'])
+        self.assertEqual(
+            self._active_order(),
+            [('Brand 1', 1), ('Brand 3', 2), ('Brand 4', 3)],
+        )
+
+    def test_activate_places_the_brand_last(self):
+        self._post(self.brands[0], 'deactivate')
+        response = self._post(self.brands[0], 'activate')
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(response.data['is_active'])
+        self.assertEqual(
+            self._active_order(),
+            [('Brand 2', 1), ('Brand 3', 2), ('Brand 4', 3),
+             ('Brand 1', 4)],
+        )
+
+    def test_repeating_an_action_changes_nothing(self):
+        self._post(self.brands[1], 'deactivate')
+        before = self._active_order()
+        self.assertEqual(self._post(self.brands[1], 'deactivate').status_code,
+                         200)
+        self.assertEqual(self._active_order(), before)
+
+    def test_inactive_brand_is_hidden_from_every_public_reader(self):
+        self._post(self.brands[1], 'deactivate')
+        inactive = self.brands[1]
+        self.client.force_authenticate(user=None)
+        names = [
+            b['name'] for b in
+            self.client.get('/api/v1/brands/').data['results']
+        ]
+        self.assertNotIn('Brand 2', names)
+        for suffix in ('', 'price-range/', 'categories/'):
+            with self.subTest(suffix=suffix):
+                self.assertEqual(
+                    self.client.get(
+                        f'/api/v1/brands/{inactive.id}/{suffix}'
+                    ).status_code,
+                    404,
+                )
+        # include_inactive is ignored without view_brand.
+        for user in (None, self.customer):
+            self.client.force_authenticate(user=user)
+            response = self.client.get(
+                '/api/v1/brands/?include_inactive=true'
+            )
+            self.assertEqual(response.data['count'], 3)
+
+    def test_include_inactive_with_view_brand(self):
+        self._post(self.brands[1], 'deactivate')
+        response = self.client.get('/api/v1/brands/?include_inactive=true')
+        self.assertEqual(response.data['count'], 4)
+        response = self.client.get(
+            '/api/v1/brands/?include_inactive=true&is_active=false'
+        )
+        self.assertEqual(
+            [b['name'] for b in response.data['results']], ['Brand 2'],
+        )
+        self.assertEqual(
+            self.client.get(
+                f'/api/v1/brands/{self.brands[1].id}/?include_inactive=true'
+            ).status_code,
+            200,
+        )
+        # Default stays active only, even for staff.
+        self.assertEqual(self.client.get('/api/v1/brands/').data['count'], 3)
+
+    def test_inactive_brand_can_be_edited_and_deleted(self):
+        brand = self.brands[1]
+        self._post(brand, 'deactivate')
+        before = self._active_order()
+        patched = self.client.patch(
+            f'/api/v1/brands/{brand.id}/',
+            {'description': 'x', 'display_order': 1},
+        )
+        self.assertEqual(patched.status_code, 200)
+        self.assertEqual(self._active_order(), before)
+        self.assertEqual(
+            self.client.delete(f'/api/v1/brands/{brand.id}/').status_code,
+            204,
+        )
+
+    def test_is_active_cannot_be_set_through_update(self):
+        self.client.patch(
+            f'/api/v1/brands/{self.brands[0].id}/', {'is_active': 'false'},
+        )
+        self.brands[0].refresh_from_db()
+        self.assertTrue(self.brands[0].is_active)
+
+    def test_summary_counts(self):
+        self._post(self.brands[1], 'deactivate')
+        response = self.client.get('/api/v1/brands/summary/')
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            dict(response.data), {'total': 4, 'active': 3, 'inactive': 1},
+        )
+
+    def test_permissions(self):
+        self.client.force_authenticate(user=self.customer)
+        self.assertEqual(self._post(self.brands[0], 'deactivate').status_code,
+                         403)
+        self.assertEqual(self._post(self.brands[0], 'activate').status_code,
+                         403)
+        self.assertEqual(
+            self.client.get('/api/v1/brands/summary/').status_code, 403,
+        )
+        self.client.force_authenticate(user=None)
+        self.assertEqual(self._post(self.brands[0], 'deactivate').status_code,
+                         401)
+        self.assertEqual(
+            self.client.get('/api/v1/brands/summary/').status_code, 401,
+        )
+        self.brands[0].refresh_from_db()
+        self.assertTrue(self.brands[0].is_active)
+
+
 class ProductIsZeroUpcomingPriceTests(TestCase):
     """The is_zero filter must not reveal a hidden upcoming price."""
 
