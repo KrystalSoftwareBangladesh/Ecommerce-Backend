@@ -20,6 +20,7 @@ from EcommerceBackend.core.permission import (
 )
 
 from category_api.services import get_category_descendant_ids
+from product_api.filters import BrandFilter
 from product_api.models import Brand
 from category_api.models import Category
 from product_api.serializers import (
@@ -69,9 +70,7 @@ class BrandViewSet(PublicReadPermissionMixin, viewsets.ModelViewSet):
         SearchFilter,
         OrderingFilter,
     ]
-    filterset_fields = [
-        'is_active',
-    ]
+    filterset_class = BrandFilter
     search_fields = [
         'name',
         'description',
