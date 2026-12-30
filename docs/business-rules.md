@@ -173,6 +173,13 @@ Brand represents a product manufacturer or brand name.
   (`false`), the same products `product_count` counts, so the filtered
   rows are exactly those showing 0 items. It is an `Exists` subquery (no
   join) and combines with `is_active`, `search` and `include_inactive`.
+- `GET /api/v1/brands/?ordering=` (issue #986) accepts `display_order`
+  (the default, with `id`), `name`, `product_count`, `created_at` and
+  `id`, each optionally `-`-prefixed and comma-separated for a
+  tie-break, e.g. `-product_count,name`. `product_count` is the list's
+  own count (active, non-deleted products). Because it is an annotation,
+  it is added to the queryset whenever `ordering` names it, so no other
+  action fails on it. `name` follows the database collation.
 - `GET /api/v1/products/?brands=<id>,<id>,...` additionally accepts
   the sentinel `0` meaning "no brand assigned" (`Product.brand` is a
   nullable FK), combinable with real ids in the same comma-separated
