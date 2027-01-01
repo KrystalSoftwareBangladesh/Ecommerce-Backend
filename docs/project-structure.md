@@ -68,6 +68,7 @@ Ecommerce-Backend/
 │       ├── permission.py
 │       ├── schema.py                # drf-spectacular hook: drops Wagtail's admin API from the schema
 │       ├── phone.py                 # normalize_phone / is_valid_phone (issue#630)
+│       ├── months.py                # last_month_starts / monthly_trend for monthly reports (issue#991)
 │       └── serializers/fields.py    # AbsoluteImageField, AbsoluteFileField, LowercaseSlugField, PhoneField
 │
 ├── banner_api/
