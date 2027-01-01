@@ -813,6 +813,19 @@ lock the product variant rows (in primary-key order) before checking it, so
 a POS sale cannot take stock reserved for a storefront order and concurrent
 sales cannot oversell.
 
+`GET /api/v1/sales/reports/period-counts/` (`view_sale`) returns the
+order counts behind the admin orders page's today / this week / this
+month cards: `data.today`, `data.week` and `data.month`, each with
+`current`, `previous`, `growth_percentage` and the four dates used.
+Only active orders that are not `CANCELLED` or `RETURNED` count. Today is
+compared with the whole of yesterday; a week (Monday start) and a month
+are compared with the *same span so far* of the previous week or month
+(Monday to the same weekday; the 1st to the same day, clamped to the
+previous month's last day), so an unfinished period is never set against
+a finished one. `growth_percentage` is `null` when `previous` is zero.
+"Today" is the server date, like the performance report. It honours no
+list filters and is not paginated.
+
 `GET /api/v1/sales/reports/by-category/` returns the sales amount
 grouped by top-level product category for a reporting period ending
 today (`days`, default `90`, max `365`). `CANCELLED` and `RETURNED`
