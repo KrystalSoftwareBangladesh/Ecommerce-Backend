@@ -78,6 +78,7 @@ class BrandViewSet(PublicReadPermissionMixin, viewsets.ModelViewSet):
     ordering_fields = [
         "display_order",
         "name",
+        "product_count",
         "created_at",
         "id",
     ]
@@ -105,7 +106,7 @@ class BrandViewSet(PublicReadPermissionMixin, viewsets.ModelViewSet):
         if not self._includes_inactive():
             queryset = queryset.filter(is_active=True)
 
-        if self.action == 'list':
+        if self.action == 'list' or self._orders_by_product_count():
             # Total active products per brand (issue #911), the same
             # unscoped-count precedent as AttributeValueViewSet's
             # product_count annotation: not filtered by whatever the
@@ -118,6 +119,18 @@ class BrandViewSet(PublicReadPermissionMixin, viewsets.ModelViewSet):
             )
 
         return queryset
+
+    def _orders_by_product_count(self):
+        """True when `ordering` names `product_count` (issue #986).
+
+        `product_count` is an annotation, so any action that applies the
+        ordering filter needs it, not only the list.
+        """
+        request = getattr(self, 'request', None)
+        if request is None:
+            return False
+        ordering = request.query_params.get('ordering') or ''
+        return 'product_count' in ordering
 
     def _includes_inactive(self):
         """Whether this request may reach inactive brands (issue #979).

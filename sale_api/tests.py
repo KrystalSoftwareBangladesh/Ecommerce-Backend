@@ -3426,3 +3426,77 @@ class PaymentMethodAuthorizationTests(APITestCase):
                 self.base, {'name': 'Renamed'}, format='json').status_code,
             200)
         self.assertEqual(self.client.delete(self.base).status_code, 204)
+
+
+class SalePeriodCountsTests(APITestCase):
+    URL = '/api/v1/sales/reports/period-counts/'
+
+    def setUp(self):
+        from sale_api.views.v1.sale import _period_count_windows
+        self.windows = _period_count_windows
+        staff = User.objects.create_user(
+            username='staff-period', email='staff-period@example.com',
+            password='test-pass-123', role='STAFF')
+        customer_user = User.objects.create_user(
+            username='customer-period', email='customer-period@example.com',
+            password='test-pass-123', role='CUSTOMER')
+        self.customer = CustomerProfile.objects.create(user=customer_user)
+        self.staff = grant(staff, 'view_sale')
+        self.client.force_authenticate(user=self.staff)
+        self.today = timezone.now().date()
+
+    def _sale(self, sale_date, status=SaleStatus.PENDING, is_active=True):
+        return Sale.objects.create(
+            customer=self.customer, sale_date=sale_date, status=status,
+            channel=Sale.SaleChannel.WALK_IN,
+            subtotal_amount=Decimal('10.00'), total_amount=Decimal('10.00'),
+            is_active=is_active, created_by=self.staff,
+            updated_by=self.staff)
+
+    def test_windows_midweek_and_midmonth(self):
+        # Wednesday 15 Jan 2025
+        w = self.windows(date(2025, 1, 15))
+        self.assertEqual(w['today'], (date(2025, 1, 15),) * 2
+                         + (date(2025, 1, 14),) * 2)
+        self.assertEqual(w['week'], (
+            date(2025, 1, 13), date(2025, 1, 15),
+            date(2025, 1, 6), date(2025, 1, 8)))
+        self.assertEqual(w['month'], (
+            date(2025, 1, 1), date(2025, 1, 15),
+            date(2024, 12, 1), date(2024, 12, 15)))
+
+    def test_windows_monday_and_short_previous_month(self):
+        w = self.windows(date(2025, 3, 31))  # Monday, Feb has 28 days
+        self.assertEqual(w['week'], (
+            date(2025, 3, 31), date(2025, 3, 31),
+            date(2025, 3, 24), date(2025, 3, 24)))
+        self.assertEqual(w['month'][2:], (date(2025, 2, 1), date(2025, 2, 28)))
+
+    def test_today_and_yesterday_counts_exclude_cancelled_and_returned(self):
+        self._sale(self.today)
+        self._sale(self.today, SaleStatus.DELIVERED)
+        self._sale(self.today, SaleStatus.CANCELLED)
+        self._sale(self.today, SaleStatus.RETURNED)
+        self._sale(self.today, is_active=False)
+        self._sale(self.today - timedelta(days=1))
+
+        response = self.client.get(self.URL)
+
+        self.assertEqual(response.status_code, 200)
+        today = response.data['data']['today']
+        self.assertEqual(today['current'], 2)
+        self.assertEqual(today['previous'], 1)
+        self.assertEqual(today['growth_percentage'], 100.0)
+        self.assertGreaterEqual(response.data['data']['month']['current'], 2)
+
+    def test_growth_is_null_when_previous_is_zero(self):
+        self._sale(self.today)
+        data = self.client.get(self.URL).data['data']
+        self.assertEqual(data['today']['previous'], 0)
+        self.assertIsNone(data['today']['growth_percentage'])
+
+    def test_requires_view_sale_permission(self):
+        self.client.force_authenticate(user=User.objects.create_user(
+            username='cust2', email='cust2@example.com',
+            password='test-pass-123', role='CUSTOMER'))
+        self.assertIn(self.client.get(self.URL).status_code, (401, 403))

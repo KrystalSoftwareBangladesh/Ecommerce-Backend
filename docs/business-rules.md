@@ -173,6 +173,13 @@ Brand represents a product manufacturer or brand name.
   (`false`), the same products `product_count` counts, so the filtered
   rows are exactly those showing 0 items. It is an `Exists` subquery (no
   join) and combines with `is_active`, `search` and `include_inactive`.
+- `GET /api/v1/brands/?ordering=` (issue #986) accepts `display_order`
+  (the default, with `id`), `name`, `product_count`, `created_at` and
+  `id`, each optionally `-`-prefixed and comma-separated for a
+  tie-break, e.g. `-product_count,name`. `product_count` is the list's
+  own count (active, non-deleted products). Because it is an annotation,
+  it is added to the queryset whenever `ordering` names it, so no other
+  action fails on it. `name` follows the database collation.
 - `GET /api/v1/products/?brands=<id>,<id>,...` additionally accepts
   the sentinel `0` meaning "no brand assigned" (`Product.brand` is a
   nullable FK), combinable with real ids in the same comma-separated
@@ -805,6 +812,19 @@ storefront reservations. POS confirmation and storefront reservation both
 lock the product variant rows (in primary-key order) before checking it, so
 a POS sale cannot take stock reserved for a storefront order and concurrent
 sales cannot oversell.
+
+`GET /api/v1/sales/reports/period-counts/` (`view_sale`) returns the
+order counts behind the admin orders page's today / this week / this
+month cards: `data.today`, `data.week` and `data.month`, each with
+`current`, `previous`, `growth_percentage` and the four dates used.
+Only active orders that are not `CANCELLED` or `RETURNED` count. Today is
+compared with the whole of yesterday; a week (Monday start) and a month
+are compared with the *same span so far* of the previous week or month
+(Monday to the same weekday; the 1st to the same day, clamped to the
+previous month's last day), so an unfinished period is never set against
+a finished one. `growth_percentage` is `null` when `previous` is zero.
+"Today" is the server date, like the performance report. It honours no
+list filters and is not paginated.
 
 `GET /api/v1/sales/reports/by-category/` returns the sales amount
 grouped by top-level product category for a reporting period ending

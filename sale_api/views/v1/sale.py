@@ -1,5 +1,6 @@
 # sale_api/views/v1/sale.py
 from django.core.exceptions import ValidationError as DjangoValidationError
+from calendar import monthrange
 from datetime import timedelta
 from decimal import ROUND_HALF_UP, Decimal
 from django.db.models import Count, Prefetch, Q, Sum
@@ -31,6 +32,7 @@ from sale_api.models import (
     Sale, SaleItem, SaleStatus, get_next_sale_statuses,
 )
 from sale_api.serializers import (
+    SalePeriodCountsSerializer,
     SaleCreateSerializer, SaleUpdateSerializer, SaleListSerializer,
     SaleDetailSerializer, SaleChannelListSerializer, SaleStatusListSerializer,
     SaleStatusUpdateSerializer, SaleCountSummarySerializer,
@@ -65,6 +67,35 @@ def _growth_percentage(current_value, previous_value):
         / Decimal(previous_value) * 100
     )
     return float(growth.quantize(Decimal('0.01'), rounding=ROUND_HALF_UP))
+
+
+def _period_count_windows(today):
+    """Current and previous date spans for the today/week/month cards.
+
+    Today is compared with the whole of yesterday. A week (Monday start)
+    and a month are compared with the same span of the previous week or
+    month, so an unfinished period is not set against a finished one. The
+    previous month's end is clamped to its last day.
+    """
+    yesterday = today - timedelta(days=1)
+    week_start = today - timedelta(days=today.weekday())
+    previous_week_start = week_start - timedelta(days=7)
+    month_start = today.replace(day=1)
+    previous_month_start = (month_start - timedelta(days=1)).replace(day=1)
+    previous_month_days = monthrange(
+        previous_month_start.year, previous_month_start.month)[1]
+    previous_month_end = previous_month_start.replace(
+        day=min(today.day, previous_month_days))
+    return {
+        'today': (today, today, yesterday, yesterday),
+        'week': (
+            week_start, today,
+            previous_week_start,
+            previous_week_start + (today - week_start),
+        ),
+        'month': (
+            month_start, today, previous_month_start, previous_month_end),
+    }
 
 
 class SaleFilter(django_filters.FilterSet):
@@ -545,6 +576,52 @@ class SaleViewSet(CustomPermissionAccessMixin, viewsets.ModelViewSet):
             },
         })
         return Response(serializer.data)
+
+    @extend_schema(
+        tags=["Sales"],
+        summary="Order counts for today, this week and this month",
+        description=(
+            "Active orders (not cancelled or returned) for today, this "
+            "week (Monday start) and this month, each with the comparable "
+            "previous period (yesterday, the same span of last week, the "
+            "same span of last month) and the growth percentage."
+        ),
+        request=None,
+        responses={200: SalePeriodCountsSerializer},
+    )
+    @action(
+        detail=False,
+        methods=['get'],
+        url_path='reports/period-counts',
+        filter_backends=[],
+        pagination_class=None,
+    )
+    def period_counts_report(self, request):
+        windows = _period_count_windows(timezone.now().date())
+        counted = Sale.objects.filter(is_active=True).exclude(
+            status__in=[SaleStatus.CANCELLED, SaleStatus.RETURNED])
+        counts = counted.aggregate(**{
+            f'{name}_{side}': Count('id', filter=Q(
+                sale_date__gte=start, sale_date__lte=end))
+            for name, (cs, ce, ps, pe) in windows.items()
+            for side, start, end in (
+                ('current', cs, ce), ('previous', ps, pe))
+        })
+        data = {}
+        for name, (cs, ce, ps, pe) in windows.items():
+            current = counts[f'{name}_current']
+            previous = counts[f'{name}_previous']
+            data[name] = {
+                'current': current,
+                'previous': previous,
+                'growth_percentage': _growth_percentage(current, previous),
+                'start_date': cs,
+                'end_date': ce,
+                'previous_start_date': ps,
+                'previous_end_date': pe,
+            }
+        return Response(
+            SalePeriodCountsSerializer({'success': True, 'data': data}).data)
 
     @extend_schema(
         tags=["Sales"],

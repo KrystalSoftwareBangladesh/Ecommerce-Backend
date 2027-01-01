@@ -4404,3 +4404,81 @@ class ProductBulkWarrantyUpdateTests(TestCase):
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.assertEqual(response.data['updated'], 1)
         self.assertEqual(len(response.data['to_change']), 1)
+
+
+class BrandOrderingTests(TestCase):
+    """`ordering` on the brand list: name, display_order, product_count."""
+
+    def setUp(self):
+        self.client = APIClient()
+        self.staff = get_user_model().objects.create_user(
+            email='brand-ordering-staff@example.com',
+            username='brand-ordering-staff', password='secret123',
+        )
+        self.staff.user_permissions.add(
+            Permission.objects.get(codename='view_brand'),
+            Permission.objects.get(codename='change_brand'),
+        )
+        self.client.force_authenticate(user=self.staff)
+        self.zeta = Brand.objects.create(
+            name='Zeta', slug='zeta', display_order=1,
+        )
+        self.alpha = Brand.objects.create(
+            name='Alpha', slug='alpha', display_order=2,
+        )
+        self.mid = Brand.objects.create(
+            name='Mid', slug='mid', display_order=3,
+        )
+        for index, brand in enumerate([self.mid, self.mid, self.zeta]):
+            Product.objects.create(
+                name=f'P{index}', slug=f'p{index}',
+                current_selling_price='1.00', brand=brand,
+            )
+        # Not counted: inactive and soft-deleted products.
+        off = Product.objects.create(
+            name='Off', slug='off', current_selling_price='1.00',
+            brand=self.alpha,
+        )
+        off.is_active = False
+        off.save()
+        gone = Product.objects.create(
+            name='Gone', slug='gone', current_selling_price='1.00',
+            brand=self.alpha,
+        )
+        gone.soft_delete()
+
+    def _names(self, ordering):
+        response = self.client.get(f'/api/v1/brands/?ordering={ordering}')
+        self.assertEqual(response.status_code, 200)
+        return [b['name'] for b in response.data['results']]
+
+    def test_default_is_display_order(self):
+        response = self.client.get('/api/v1/brands/')
+        self.assertEqual(
+            [b['name'] for b in response.data['results']],
+            ['Zeta', 'Alpha', 'Mid'],
+        )
+
+    def test_name_ascending(self):
+        self.assertEqual(self._names('name'), ['Alpha', 'Mid', 'Zeta'])
+
+    def test_product_count_descending_counts_active_products_only(self):
+        self.assertEqual(
+            self._names('-product_count,name'), ['Mid', 'Zeta', 'Alpha'],
+        )
+
+    def test_product_count_ascending(self):
+        self.assertEqual(
+            self._names('product_count,name'), ['Alpha', 'Zeta', 'Mid'],
+        )
+
+    def test_product_count_ordering_does_not_break_other_actions(self):
+        detail = self.client.get(
+            f'/api/v1/brands/{self.mid.id}/?ordering=-product_count'
+        )
+        self.assertEqual(detail.status_code, 200)
+        update = self.client.patch(
+            f'/api/v1/brands/{self.mid.id}/?ordering=-product_count',
+            {'description': 'Updated'},
+        )
+        self.assertEqual(update.status_code, 200)
