@@ -530,3 +530,24 @@ class SalesByBrandDataSerializer(serializers.Serializer):
 class SalesByBrandReportSerializer(serializers.Serializer):
     success = serializers.BooleanField(default=True)
     data = SalesByBrandDataSerializer()
+
+
+class SalePeriodCountSerializer(serializers.Serializer):
+    current = serializers.IntegerField()
+    previous = serializers.IntegerField()
+    growth_percentage = serializers.FloatField(allow_null=True)
+    start_date = serializers.DateField()
+    end_date = serializers.DateField()
+    previous_start_date = serializers.DateField()
+    previous_end_date = serializers.DateField()
+
+
+class SalePeriodCountsDataSerializer(serializers.Serializer):
+    today = SalePeriodCountSerializer()
+    week = SalePeriodCountSerializer()
+    month = SalePeriodCountSerializer()
+
+
+class SalePeriodCountsSerializer(serializers.Serializer):
+    success = serializers.BooleanField(default=True)
+    data = SalePeriodCountsDataSerializer()
