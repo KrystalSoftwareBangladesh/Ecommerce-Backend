@@ -551,3 +551,24 @@ class SalePeriodCountsDataSerializer(serializers.Serializer):
 class SalePeriodCountsSerializer(serializers.Serializer):
     success = serializers.BooleanField(default=True)
     data = SalePeriodCountsDataSerializer()
+
+
+class SaleMonthlyOrdersPeriodSerializer(serializers.Serializer):
+    months = serializers.IntegerField()
+    start_date = serializers.DateField()
+    end_date = serializers.DateField()
+
+
+class SaleMonthlyOrdersTrendSerializer(serializers.Serializer):
+    month = serializers.CharField()
+    count = serializers.IntegerField()
+
+
+class SaleMonthlyOrdersDataSerializer(serializers.Serializer):
+    period = SaleMonthlyOrdersPeriodSerializer()
+    monthly_trend = SaleMonthlyOrdersTrendSerializer(many=True)
+
+
+class SaleMonthlyOrdersSerializer(serializers.Serializer):
+    success = serializers.BooleanField(default=True)
+    data = SaleMonthlyOrdersDataSerializer()
