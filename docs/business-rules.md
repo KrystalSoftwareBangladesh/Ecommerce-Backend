@@ -826,6 +826,14 @@ a finished one. `growth_percentage` is `null` when `previous` is zero.
 "Today" is the server date, like the performance report. It honours no
 list filters and is not paginated.
 
+`GET /api/v1/sales/reports/monthly-orders/` (`view_sale`, issue #991)
+returns the order count per calendar month for the admin analytics bar
+chart: the last 12 months including the current, unfinished month, oldest
+first, zero-filled, as `data.monthly_trend` (`month` as `YYYY-MM`, `count`)
+with `data.period`. Only active orders that are not `CANCELLED` or
+`RETURNED` count, by `sale_date`. It takes no parameters and honours no
+list filters; months are UTC dates like the other reports.
+
 `GET /api/v1/sales/reports/by-category/` returns the sales amount
 grouped by top-level product category for a reporting period ending
 today (`days`, default `90`, max `365`). `CANCELLED` and `RETURNED`
@@ -1144,6 +1152,17 @@ with no signups and grouped by the account's registration date
 `customer_api.view_customerprofile` (issue #652), is not paginated, and does not honour the list endpoint's filters, search
 or ordering, since `days` already defines the window — mirroring
 `GET /api/v1/sales/reports/performance/`.
+
+### Monthly signup report
+
+`GET /api/v1/customers/reports/monthly-signups/` (`view_customerprofile`,
+issue #991) returns new customers per calendar month for the admin
+analytics bar chart: the last 12 months including the current, unfinished
+month, oldest first, zero-filled, as `data.monthly_trend` (`month` as
+`YYYY-MM`, `count`) with `data.period`. Counted by the account's
+registration date (`User.date_joined`), soft-deleted profiles excluded, so
+imported customers fall in the month their account was originally created.
+No parameters, not paginated.
 
 ### Login
 

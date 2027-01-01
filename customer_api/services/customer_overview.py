@@ -4,9 +4,10 @@ from datetime import timedelta
 from decimal import Decimal
 
 from django.db.models import Count
-from django.db.models.functions import TruncDate
+from django.db.models.functions import TruncDate, TruncMonth
 from django.utils import timezone
 
+from EcommerceBackend.core.months import last_month_starts, monthly_trend
 from customer_api.models import CustomerProfile
 from customer_api.phone_query import (
     annotate_user_phone,
@@ -131,4 +132,39 @@ def get_signup_report(days, today=None):
             "end_date": end_date,
         },
         "daily_trend": daily_trend,
+    }
+
+
+def get_monthly_signup_report(today=None):
+    """
+    New active customers per calendar month, last 12 months.
+
+    A customer registers on ``User.date_joined``. The newest month is the
+    current, unfinished one; months with no signups are present with 0.
+    """
+    today = today or timezone.now().date()
+    months = last_month_starts(today)
+
+    rows = (
+        CustomerProfile.objects.filter(
+            is_active=True,
+            user__date_joined__date__gte=months[0],
+            user__date_joined__date__lte=today,
+        )
+        .annotate(month=TruncMonth("user__date_joined"))
+        .order_by()
+        .values("month")
+        .annotate(count=Count("id"))
+    )
+    counts = {
+        (row["month"].year, row["month"].month): row["count"]
+        for row in rows
+    }
+    return {
+        "period": {
+            "months": len(months),
+            "start_date": months[0],
+            "end_date": today,
+        },
+        "monthly_trend": monthly_trend(months, counts),
     }

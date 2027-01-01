@@ -3428,8 +3428,8 @@ class PaymentMethodAuthorizationTests(APITestCase):
         self.assertEqual(self.client.delete(self.base).status_code, 204)
 
 
-class SalePeriodCountsTests(APITestCase):
-    URL = '/api/v1/sales/reports/period-counts/'
+class SaleReportTestBase(APITestCase):
+    """Staff user with view_sale, a customer and a sale factory."""
 
     def setUp(self):
         from sale_api.views.v1.sale import _period_count_windows
@@ -3452,6 +3452,10 @@ class SalePeriodCountsTests(APITestCase):
             subtotal_amount=Decimal('10.00'), total_amount=Decimal('10.00'),
             is_active=is_active, created_by=self.staff,
             updated_by=self.staff)
+
+
+class SalePeriodCountsTests(SaleReportTestBase):
+    URL = '/api/v1/sales/reports/period-counts/'
 
     def test_windows_midweek_and_midmonth(self):
         # Wednesday 15 Jan 2025
@@ -3498,5 +3502,40 @@ class SalePeriodCountsTests(APITestCase):
     def test_requires_view_sale_permission(self):
         self.client.force_authenticate(user=User.objects.create_user(
             username='cust2', email='cust2@example.com',
+            password='test-pass-123', role='CUSTOMER'))
+        self.assertIn(self.client.get(self.URL).status_code, (401, 403))
+
+
+class SaleMonthlyOrdersTests(SaleReportTestBase):
+    URL = '/api/v1/sales/reports/monthly-orders/'
+
+    def test_twelve_months_count_excludes_cancelled_returned_inactive(self):
+        self._sale(self.today)
+        self._sale(self.today, SaleStatus.DELIVERED)
+        self._sale(self.today, SaleStatus.CANCELLED)
+        self._sale(self.today, SaleStatus.RETURNED)
+        self._sale(self.today, is_active=False)
+        first = self.today.replace(day=1) - timedelta(days=1)
+        self._sale(first)  # last day of the previous month
+
+        data = self.client.get(self.URL).data['data']
+
+        trend = data['monthly_trend']
+        self.assertEqual(len(trend), 12)
+        self.assertEqual(data['period']['months'], 12)
+        self.assertEqual(
+            trend[-1]['month'], f'{self.today.year}-{self.today.month:02d}')
+        self.assertEqual(trend[-1]['count'], 2)
+        self.assertEqual(trend[-2]['count'], 1)
+        self.assertEqual(sum(row['count'] for row in trend[:-2]), 0)
+
+    def test_older_than_twelve_months_is_left_out(self):
+        self._sale(self.today - timedelta(days=400))
+        trend = self.client.get(self.URL).data['data']['monthly_trend']
+        self.assertEqual(sum(row['count'] for row in trend), 0)
+
+    def test_requires_view_sale_permission(self):
+        self.client.force_authenticate(user=User.objects.create_user(
+            username='cust3', email='cust3@example.com',
             password='test-pass-123', role='CUSTOMER'))
         self.assertIn(self.client.get(self.URL).status_code, (401, 403))

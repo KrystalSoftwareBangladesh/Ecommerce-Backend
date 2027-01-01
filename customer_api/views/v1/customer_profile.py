@@ -20,6 +20,7 @@ from customer_api.services import (
     get_customer_summary,
     get_customer_verification,
     get_signup_report,
+    get_monthly_signup_report,
     list_customer_wishlist,
 )
 from customer_api.serializers import (
@@ -30,6 +31,7 @@ from customer_api.serializers import (
     CustomerProfileDetailSerializer,
     CustomerSignupReportQuerySerializer,
     CustomerSignupReportSerializer,
+    CustomerMonthlySignupReportSerializer,
     CustomerSummarySerializer,
     CustomerOverviewSerializer,
     CustomerVerificationSerializer,
@@ -300,6 +302,33 @@ class CustomerViewSet(viewsets.ModelViewSet):
         serializer = CustomerSignupReportSerializer({
             "success": True,
             "data": report,
+        })
+        return Response(serializer.data)
+
+    @extend_schema(
+        tags=["Customers"],
+        summary="Monthly customer signups report",
+        description=(
+            "New customers per calendar month for the last 12 months "
+            "including the current (unfinished) month, zero-filled, "
+            "oldest first. Counted by account registration date "
+            "(`User.date_joined`); soft-deleted profiles are excluded. "
+            "Requires `customer_api.view_customerprofile`."
+        ),
+        request=None,
+        responses={200: CustomerMonthlySignupReportSerializer},
+    )
+    @action(
+        detail=False,
+        methods=["get"],
+        url_path="reports/monthly-signups",
+        filter_backends=[],
+        pagination_class=None,
+    )
+    def monthly_signups_report(self, request):
+        serializer = CustomerMonthlySignupReportSerializer({
+            "success": True,
+            "data": get_monthly_signup_report(),
         })
         return Response(serializer.data)
 

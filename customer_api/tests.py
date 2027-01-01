@@ -10,7 +10,7 @@ from rest_framework import status
 
 from user_api.models import User
 from customer_api.models import CustomerProfile, CustomerAddress
-from customer_api.services import get_signup_report
+from customer_api.services import get_monthly_signup_report, get_signup_report
 from shipping_api.models import ShippingZone
 from sale_api.models import Sale, SaleStatus
 from cart_api.models import Cart, CartItem
@@ -2494,3 +2494,66 @@ class CustomerRegistrationDateTestCase(TestCase):
         ids = [r["id"] for r in resp.data["results"]]
         self.assertEqual(ids, [old.pk, new.pk])
 
+
+class MonthlySignupReportTests(TestCase):
+    """GET /api/v1/customers/reports/monthly-signups/ and its service."""
+
+    URL = "/api/v1/customers/reports/monthly-signups/"
+
+    def _signup(self, name, joined, **profile):
+        user = User.objects.create_user(
+            username=f"{name}@example.com",
+            email=f"{name}@example.com",
+            password="TestPass123!",
+        )
+        CustomerProfile.objects.create(
+            user=user, customer_type="WEBSITE", **profile
+        )
+        User.objects.filter(pk=user.pk).update(date_joined=joined)
+
+    def _at(self, year, month, day):
+        return timezone.make_aware(
+            timezone.datetime(year, month, day, 12, 0))
+
+    def test_twelve_months_zero_filled_oldest_first(self):
+        today = date(2026, 12, 20)
+        self._signup("a", self._at(2026, 12, 1))
+        self._signup("b", self._at(2026, 12, 19))
+        self._signup("c", self._at(2026, 1, 31))
+        self._signup("old", self._at(2025, 12, 31))  # before the window
+        self._signup("gone", self._at(2026, 12, 5), is_active=False)
+
+        report = get_monthly_signup_report(today=today)
+
+        trend = report["monthly_trend"]
+        self.assertEqual(len(trend), 12)
+        self.assertEqual(trend[0], {"month": "2026-01", "count": 1})
+        self.assertEqual(trend[-1], {"month": "2026-12", "count": 2})
+        self.assertEqual(
+            sum(row["count"] for row in trend[1:-1]), 0)
+        self.assertEqual(report["period"]["start_date"], date(2026, 1, 1))
+        self.assertEqual(report["period"]["end_date"], today)
+
+    def test_window_crosses_a_year_boundary(self):
+        report = get_monthly_signup_report(today=date(2026, 2, 10))
+        months = [row["month"] for row in report["monthly_trend"]]
+        self.assertEqual(months[0], "2025-03")
+        self.assertEqual(months[-1], "2026-02")
+
+    def test_endpoint_requires_view_permission(self):
+        client = APIClient()
+        self.assertEqual(
+            client.get(self.URL).status_code, status.HTTP_401_UNAUTHORIZED)
+        user = User.objects.create_user(
+            username="nop@example.com", email="nop@example.com",
+            password="TestPass123!")
+        client.force_authenticate(user=user)
+        self.assertEqual(
+            client.get(self.URL).status_code, status.HTTP_403_FORBIDDEN)
+        user.user_permissions.add(
+            Permission.objects.get(codename="view_customerprofile"))
+        user = User.objects.get(pk=user.pk)
+        client.force_authenticate(user=user)
+        resp = client.get(self.URL)
+        self.assertEqual(resp.status_code, status.HTTP_200_OK)
+        self.assertEqual(len(resp.data["data"]["monthly_trend"]), 12)

@@ -225,3 +225,24 @@ class CustomerSignupReportDataSerializer(serializers.Serializer):
 class CustomerSignupReportSerializer(serializers.Serializer):
     success = serializers.BooleanField(default=True)
     data = CustomerSignupReportDataSerializer()
+
+
+class CustomerMonthlySignupPeriodSerializer(serializers.Serializer):
+    months = serializers.IntegerField()
+    start_date = serializers.DateField()
+    end_date = serializers.DateField()
+
+
+class CustomerMonthlySignupTrendSerializer(serializers.Serializer):
+    month = serializers.CharField()
+    count = serializers.IntegerField()
+
+
+class CustomerMonthlySignupReportDataSerializer(serializers.Serializer):
+    period = CustomerMonthlySignupPeriodSerializer()
+    monthly_trend = CustomerMonthlySignupTrendSerializer(many=True)
+
+
+class CustomerMonthlySignupReportSerializer(serializers.Serializer):
+    success = serializers.BooleanField(default=True)
+    data = CustomerMonthlySignupReportDataSerializer()

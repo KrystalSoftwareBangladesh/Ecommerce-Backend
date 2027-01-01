@@ -14,6 +14,7 @@ from .customer_summary import get_customer_summary  # noqa: F401
 from .customer_overview import (  # noqa: F401
     get_customer_overview,
     get_signup_report,
+    get_monthly_signup_report,
 )
 from .customer_verification import (  # noqa: F401
     get_customer_verification,

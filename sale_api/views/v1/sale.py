@@ -4,6 +4,7 @@ from calendar import monthrange
 from datetime import timedelta
 from decimal import ROUND_HALF_UP, Decimal
 from django.db.models import Count, Prefetch, Q, Sum
+from django.db.models.functions import TruncMonth
 from django.http import HttpResponse
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
@@ -22,6 +23,7 @@ from drf_spectacular.utils import (
 import django_filters
 import logging
 
+from EcommerceBackend.core.months import last_month_starts, monthly_trend
 from product_api.services.product_image import thumbnail_images_prefetch
 from sale_api.invoice import build_invoice_pdf, get_invoice_filename
 from sale_api.packing_slip import (
@@ -33,6 +35,7 @@ from sale_api.models import (
 )
 from sale_api.serializers import (
     SalePeriodCountsSerializer,
+    SaleMonthlyOrdersSerializer,
     SaleCreateSerializer, SaleUpdateSerializer, SaleListSerializer,
     SaleDetailSerializer, SaleChannelListSerializer, SaleStatusListSerializer,
     SaleStatusUpdateSerializer, SaleCountSummarySerializer,
@@ -622,6 +625,55 @@ class SaleViewSet(CustomPermissionAccessMixin, viewsets.ModelViewSet):
             }
         return Response(
             SalePeriodCountsSerializer({'success': True, 'data': data}).data)
+
+    @extend_schema(
+        tags=["Sales"],
+        summary="Orders per month",
+        description=(
+            "Active orders (not cancelled or returned) per calendar "
+            "month for the last 12 months including the current "
+            "(unfinished) month, zero-filled, oldest first."
+        ),
+        request=None,
+        responses={200: SaleMonthlyOrdersSerializer},
+    )
+    @action(
+        detail=False,
+        methods=['get'],
+        url_path='reports/monthly-orders',
+        filter_backends=[],
+        pagination_class=None,
+    )
+    def monthly_orders_report(self, request):
+        today = timezone.now().date()
+        months = last_month_starts(today)
+        rows = (
+            Sale.objects.filter(
+                is_active=True,
+                sale_date__gte=months[0],
+                sale_date__lte=today,
+            )
+            .exclude(status__in=[SaleStatus.CANCELLED, SaleStatus.RETURNED])
+            .annotate(month=TruncMonth('sale_date'))
+            .order_by()
+            .values('month')
+            .annotate(count=Count('id'))
+        )
+        counts = {
+            (row['month'].year, row['month'].month): row['count']
+            for row in rows
+        }
+        return Response(SaleMonthlyOrdersSerializer({
+            'success': True,
+            'data': {
+                'period': {
+                    'months': len(months),
+                    'start_date': months[0],
+                    'end_date': today,
+                },
+                'monthly_trend': monthly_trend(months, counts),
+            },
+        }).data)
 
     @extend_schema(
         tags=["Sales"],

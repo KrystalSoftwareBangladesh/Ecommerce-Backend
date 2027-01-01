@@ -9,6 +9,7 @@ from .customer_profile import (
     CustomerPhoneChangeSerializer,
     CustomerSignupReportQuerySerializer,
     CustomerSignupReportSerializer,
+    CustomerMonthlySignupReportSerializer,
 )
 from .customer_activity import (  # noqa: F401
     CustomerCartSerializer,
@@ -36,6 +37,7 @@ __all__ = [
     "CustomerPhoneChangeSerializer",
     "CustomerSignupReportQuerySerializer",
     "CustomerSignupReportSerializer",
+    "CustomerMonthlySignupReportSerializer",
     "CustomerAddressListSerializer",
     "CustomerAddressDetailSerializer",
     "CustomerAddressCreateUpdateSerializer",
